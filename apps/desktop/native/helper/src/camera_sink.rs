@@ -1,4 +1,5 @@
-//! Back-to-back JPEG frames on stdin -> the v4l2loopback "MeshDrop camera" (YUYV).
+//! Back-to-back JPEG frames on stdin -> the v4l2loopback "MeshDrop camera" and/or a PipeWire
+//! camera node, in YUYV. JPEGs decode straight to YCbCr (SIMD) and are drawn on all cores.
 //! Only the newest frame is decoded: frames that arrive while one is being converted are dropped,
 //! so the phone's upload never waits on this PC (the gst pipeline's leaky queue did the same).
 
@@ -45,13 +46,24 @@ pub(crate) struct Look {
     pub rotate: u16,
 }
 
-pub(crate) fn parse(args: &[String]) -> Result<(String, Look)> {
+/// What to feed: the V4L2 loopback device and/or a PipeWire camera node (name, description).
+#[derive(Default, PartialEq, Debug)]
+pub(crate) struct Outputs {
+    pub device: Option<String>,
+    pub node: Option<(String, String)>,
+}
+
+pub(crate) fn parse(args: &[String]) -> Result<(Outputs, Look)> {
     let mut device = None;
+    let mut node = None;
+    let mut description = None;
     let mut look = Look::default();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--device" => device = args.next().cloned(),
+            "--node" => node = args.next().cloned(),
+            "--description" => description = args.next().cloned(),
             "--mirror" => look.mirror = true,
             "--rotate" => {
                 look.rotate = args.next().and_then(|v| v.parse().ok()).filter(|r| [0, 90, 180, 270].contains(r)).context("--rotate takes 0, 90, 180 or 270")?
@@ -59,7 +71,12 @@ pub(crate) fn parse(args: &[String]) -> Result<(String, Look)> {
             other => bail!("unknown argument {other}"),
         }
     }
-    Ok((device.context("--device is required")?, look))
+    let node = node.map(|n| {
+        let d = description.unwrap_or_else(|| n.clone());
+        (n, d)
+    });
+    ensure!(device.is_some() || node.is_some(), "--device or --node is required");
+    Ok((Outputs { device, node }, look))
 }
 
 /// Splits a JPEG stream into whole images. Marker segments are skipped by their length (so an
@@ -135,33 +152,87 @@ fn end_of_image(data: &[u8]) -> Option<usize> {
     None
 }
 
-/// RGB to packed YUYV (BT.601, limited range).
-pub(crate) fn yuyv(rgb: &[u8], width: usize, out: &mut Vec<u8>) {
-    out.clear();
-    for row in rgb.chunks_exact(width * 3) {
-        for pair in row.chunks_exact(6) {
-            let (r0, g0, b0) = (pair[0] as i32, pair[1] as i32, pair[2] as i32);
-            let (r1, g1, b1) = (pair[3] as i32, pair[4] as i32, pair[5] as i32);
-            let y = |r: i32, g: i32, b: i32| (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16).clamp(0, 255) as u8;
-            let (r, g, b) = ((r0 + r1) / 2, (g0 + g1) / 2, (b0 + b1) / 2);
-            let u = (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128).clamp(0, 255) as u8;
-            let v = (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128).clamp(0, 255) as u8;
-            out.extend_from_slice(&[y(r0, g0, b0), u, y(r1, g1, b1), v]);
-        }
-    }
+/// Full-range YCbCr (JPEG) to the limited range YUYV carries (BT.601).
+#[inline]
+fn luma(y: u8) -> u8 {
+    (16 + (y as u32 * 219 + 127) / 255) as u8
+}
+#[inline]
+fn chroma(c: u32) -> u8 {
+    (128 + ((c as i32 - 128) * 224) / 255) as u8
 }
 
-/// Scales `rgb` to fit `width`x`height` with its shape kept, centred on black.
-pub(crate) fn fit(rgb: &image::RgbImage, width: u32, height: u32) -> image::RgbImage {
-    if rgb.dimensions() == (width, height) {
-        return rgb.clone();
-    }
-    let scale = (width as f64 / rgb.width() as f64).min(height as f64 / rgb.height() as f64);
-    let (w, h) = (((rgb.width() as f64 * scale).round() as u32).clamp(1, width), ((rgb.height() as f64 * scale).round() as u32).clamp(1, height));
-    let scaled = image::imageops::resize(rgb, w, h, image::imageops::FilterType::Triangle);
-    let mut canvas = image::RgbImage::new(width, height);
-    image::imageops::replace(&mut canvas, &scaled, ((width - w) / 2) as i64, ((height - h) / 2) as i64);
-    canvas
+/// Draws the decoded YCbCr picture (`sw`x`sh`, 3 bytes a pixel) turned and mirrored as `look` says,
+/// scaled to fit `w`x`h` with its shape kept and centred on black, as packed YUYV into `out`.
+/// Rows are drawn on all cores.
+pub(crate) fn render(src: &[u8], sw: usize, sh: usize, look: Look, w: usize, h: usize, out: &mut [u8]) {
+    use rayon::prelude::*;
+    let (rw, rh) = if look.rotate % 180 == 90 { (sh, sw) } else { (sw, sh) };
+    let scale = (w as f64 / rw as f64).min(h as f64 / rh as f64);
+    let pw = ((rw as f64 * scale).round() as usize).clamp(1, w);
+    let ph = ((rh as f64 * scale).round() as usize).clamp(1, h);
+    let (ox, oy) = ((w - pw) / 2, (h - ph) / 2);
+    // a source pixel's index is a column part plus a row part: both looked up from tables
+    const BLACK: usize = usize::MAX;
+    let col: Vec<usize> = (0..w)
+        .map(|x| {
+            if x < ox || x >= ox + pw {
+                return BLACK;
+            }
+            let rx = (x - ox) * rw / pw;
+            let rx = if look.mirror { rw - 1 - rx } else { rx };
+            match look.rotate {
+                90 => (sh - 1 - rx) * sw,
+                180 => sw - 1 - rx,
+                270 => rx * sw,
+                _ => rx,
+            }
+        })
+        .collect();
+    let row_part = |ry: usize| match look.rotate {
+        90 => ry,
+        180 => (sh - 1 - ry) * sw,
+        270 => sw - 1 - ry,
+        _ => ry * sw,
+    };
+    // blocks of rows: a few threads with real work each (one per row costs more in handing out)
+    let rows = 32;
+    POOL.install(|| {
+        out.par_chunks_mut(w * 2 * rows).enumerate().for_each(|(block, part)| {
+            for (i, line) in part.chunks_exact_mut(w * 2).enumerate() {
+                let y = block * rows + i;
+                if y < oy || y >= oy + ph {
+                    for px in line.chunks_exact_mut(4) {
+                        px.copy_from_slice(&[16, 128, 16, 128]);
+                    }
+                    continue;
+                }
+                let base = row_part((y - oy) * rh / ph);
+                for (pair, px) in line.chunks_exact_mut(4).enumerate() {
+                    let (ca, cb) = (col[pair * 2], col[pair * 2 + 1]);
+                    let a = if ca == BLACK { [0, 128, 128] } else { let i = (base + ca) * 3; [src[i], src[i + 1], src[i + 2]] };
+                    let b = if cb == BLACK { [0, 128, 128] } else { let i = (base + cb) * 3; [src[i], src[i + 1], src[i + 2]] };
+                    px.copy_from_slice(&[luma(a[0]), chroma((a[1] as u32 + b[1] as u32) / 2), luma(b[0]), chroma((a[2] as u32 + b[2] as u32) / 2)]);
+                }
+            }
+        });
+    });
+}
+
+static POOL: std::sync::LazyLock<rayon::ThreadPool> = std::sync::LazyLock::new(|| {
+    let n = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 4);
+    rayon::ThreadPoolBuilder::new().num_threads(n).build().expect("thread pool")
+});
+
+/// A JPEG frame as full-range YCbCr, 3 bytes a pixel.
+pub(crate) fn decode(jpeg: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
+    use zune_jpeg::zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
+    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::YCbCr);
+    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(jpeg), options);
+    let pixels = decoder.decode().ok()?;
+    let info = decoder.info()?;
+    let (w, h) = (info.width as usize, info.height as usize);
+    (w > 0 && h > 0 && pixels.len() == w * h * 3).then_some((w, h, pixels))
 }
 
 fn set_format(fd: i32, width: u32, height: u32) -> bool {
@@ -214,9 +285,14 @@ fn take_over(device: &str) {
 }
 
 pub fn run(args: &[String]) -> Result<()> {
-    let (path, look) = parse(args)?;
-    take_over(&path);
-    let mut device = OpenOptions::new().write(true).open(&path).with_context(|| format!("open {path}"))?;
+    let (outputs, look) = parse(args)?;
+    let mut device = match &outputs.device {
+        Some(path) => {
+            take_over(path);
+            Some(OpenOptions::new().write(true).open(path).with_context(|| format!("open {path}"))?)
+        }
+        None => None,
+    };
     let latest: Arc<(Mutex<(Option<Vec<u8>>, bool)>, Condvar)> = Arc::default();
     {
         let latest = Arc::clone(&latest);
@@ -240,10 +316,11 @@ pub fn run(args: &[String]) -> Result<()> {
             }
         });
     }
-    // the size the device takes our frames in (it may be locked while an app watches)
-    let mut size: Option<(u32, u32)> = None;
-    let mut wanted = (0, 0);
-    let mut out = Vec::new();
+    // one output size, chosen at the first frame: a later frame of another shape (the other lens) is
+    // fitted into it, so apps watching never see the camera change size (which stalls them)
+    let mut size: Option<(usize, usize)> = None;
+    let shared: crate::pw_camera::Latest = Arc::default();
+    let mut wake = None;
     loop {
         let frame = {
             let (lock, ready) = &*latest;
@@ -253,42 +330,49 @@ pub fn run(args: &[String]) -> Result<()> {
                 None => return Ok(()),
             }
         };
-        let Ok(image) = image::load_from_memory_with_format(&frame, image::ImageFormat::Jpeg) else { continue };
-        let mut image = match look.rotate {
-            90 => image.rotate90(),
-            180 => image.rotate180(),
-            270 => image.rotate270(),
-            _ => image,
+        let Some((sw, sh, ycc)) = decode(&frame) else { continue };
+        let (w, h) = match size {
+            Some(size) => size,
+            None => {
+                let (rw, rh) = if look.rotate % 180 == 90 { (sh, sw) } else { (sw, sh) };
+                let wanted = ((rw & !1) as u32, rh as u32);
+                let chosen = match &device {
+                    Some(file) => {
+                        // the last writer may still be letting go: try for a moment, then keep the size
+                        // the device has (an app watching the camera locks it)
+                        let fd = file.as_raw_fd();
+                        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                        let got = loop {
+                            if set_format(fd, wanted.0, wanted.1) {
+                                break Some(wanted);
+                            }
+                            if std::time::Instant::now() >= deadline {
+                                break current_format(fd);
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                        };
+                        got.with_context(|| format!("the camera device refused {}x{}: {}", wanted.0, wanted.1, std::io::Error::last_os_error()))?
+                    }
+                    None => wanted,
+                };
+                if let Some((node, description)) = &outputs.node {
+                    wake = Some(crate::pw_camera::spawn(node.clone(), description.clone(), chosen.0, chosen.1, Arc::clone(&shared)));
+                }
+                let chosen = (chosen.0 as usize, chosen.1 as usize);
+                size = Some(chosen);
+                chosen
+            }
         };
-        if look.mirror {
-            image = image.fliph();
-        }
-        let mut rgb = image.to_rgb8();
-        if rgb.width() % 2 == 1 {
-            rgb = image::imageops::crop_imm(&rgb, 0, 0, rgb.width() - 1, rgb.height()).to_image();
-        }
-        if (rgb.width(), rgb.height()) != wanted {
-            wanted = (rgb.width(), rgb.height());
-            let fd = device.as_raw_fd();
-            // the last writer may still be letting go: try for a moment, then keep the size the
-            // device has (an app watching the camera locks it) and fit the picture into it
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-            size = loop {
-                if set_format(fd, wanted.0, wanted.1) {
-                    break Some(wanted);
-                }
-                if std::time::Instant::now() >= deadline {
-                    break current_format(fd);
-                }
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            };
-            ensure!(size.is_some(), "the camera device refused {}x{}: {}", wanted.0, wanted.1, std::io::Error::last_os_error());
-        }
-        let (width, height) = size.unwrap_or(wanted);
-        let rgb = fit(&rgb, width, height);
-        yuyv(rgb.as_raw(), width as usize, &mut out);
+        let mut out = vec![0u8; w * h * 2];
+        render(&ycc, sw, sh, look, w, h, &mut out);
         // nobody watching is not an error: the frame is skipped
-        let _ = device.write(&out);
+        if let Some(file) = device.as_mut() {
+            let _ = file.write(&out);
+        }
+        if let Some(wake) = &wake {
+            *shared.lock().unwrap() = Some(Arc::new(out));
+            let _ = wake.send(());
+        }
     }
 }
 
@@ -322,25 +406,48 @@ mod tests {
     }
 
     #[test]
-    fn yuyv_and_layout() {
-        let mut out = Vec::new();
-        yuyv(&[255, 255, 255, 0, 0, 0], 2, &mut out);
-        assert_eq!(out, vec![235, 128, 16, 128]);
+    fn layout_and_colours() {
         assert_eq!(std::mem::size_of::<Format>(), 208);
+        // white then black, 2x1: Y 235 and 16, chroma neutral
+        let mut out = vec![0; 4];
+        render(&[255, 128, 128, 0, 128, 128], 2, 1, Look::default(), 2, 1, &mut out);
+        assert_eq!(out, vec![235, 128, 16, 128]);
     }
 
     #[test]
-    fn fits_into_a_locked_size() {
-        let tall = image::RgbImage::from_pixel(720, 1280, image::Rgb([255, 255, 255]));
-        let wide = fit(&tall, 1280, 720);
-        assert_eq!(wide.dimensions(), (1280, 720));
-        assert_eq!(wide.get_pixel(0, 360).0, [0, 0, 0]); // black bar
-        assert_eq!(wide.get_pixel(640, 360).0, [255, 255, 255]); // the picture
+    fn turns_mirrors_and_fits() {
+        // 4x2 source, only its top-left pixel white
+        let mut src = vec![0u8; 4 * 2 * 3];
+        src[0] = 255;
+        let white = |out: &[u8], w: usize| -> Vec<(usize, usize)> {
+            (0..out.len() / 2).filter(|i| out[(i / 2) * 4 + (i % 2) * 2] == 235).map(|i| (i % w, i / w)).collect()
+        };
+        let mut out = vec![0; 2 * 4 * 2];
+        render(&src, 4, 2, Look { rotate: 90, mirror: false }, 2, 4, &mut out);
+        assert_eq!(white(&out, 2), vec![(1, 0)]); // clockwise: top-left goes top-right
+        render(&src, 4, 2, Look { rotate: 270, mirror: false }, 2, 4, &mut out);
+        assert_eq!(white(&out, 2), vec![(0, 3)]);
+        render(&src, 4, 2, Look { rotate: 90, mirror: true }, 2, 4, &mut out);
+        assert_eq!(white(&out, 2), vec![(0, 0)]);
+        // a 4x2 picture fitted into 4x4: black bars above and below, picture in rows 1-2
+        let mut out = vec![0; 4 * 4 * 2];
+        render(&src, 4, 2, Look::default(), 4, 4, &mut out);
+        assert_eq!(white(&out, 4), vec![(0, 1)]);
+        assert_eq!(out[0], 16);
+    }
+
+    #[test]
+    fn decodes_jpeg_to_ycbcr() {
+        let (w, h, ycc) = decode(&jpeg(16, [255, 255, 255])).unwrap();
+        assert_eq!((w, h, ycc.len()), (16, 8, 16 * 8 * 3));
+        assert!(ycc[0] > 250 && (ycc[1] as i32 - 128).abs() < 3);
     }
 
     #[test]
     fn parses_look() {
         let args: Vec<String> = ["--device", "/dev/video0", "--mirror", "--rotate", "90"].map(String::from).to_vec();
-        assert_eq!(parse(&args).unwrap(), ("/dev/video0".into(), Look { mirror: true, rotate: 90 }));
+        assert_eq!(parse(&args).unwrap(), (Outputs { device: Some("/dev/video0".into()), node: None }, Look { mirror: true, rotate: 90 }));
+        let args: Vec<String> = ["--node", "meshdrop-camera", "--description", "Phone camera (MeshDrop)"].map(String::from).to_vec();
+        assert_eq!(parse(&args).unwrap().0.node, Some(("meshdrop-camera".into(), "Phone camera (MeshDrop)".into())));
     }
 }

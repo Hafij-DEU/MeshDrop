@@ -247,6 +247,8 @@ export function WebcamPc({ state, run, phones }: { state: AppState; run: Run; ph
  */
 function CameraTest() {
   const [on, setOn] = useState(false);
+  // a Back/Front switch or a rotation restarts the virtual camera, which ends the capture: open it again
+  const [attempt, setAttempt] = useState(0);
   const [info, setInfo] = useState<{ size: string; fps: number; error?: string }>({ size: '', fps: 0 });
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
@@ -255,12 +257,20 @@ function CameraTest() {
     let stopped = false;
     let frames = 0;
     let handle = 0;
+    let idle = 0;
+    let seen = false;
+    const reopen = () => {
+      if (!stopped) setTimeout(() => setAttempt((n) => n + 1), 700);
+    };
     const count = () => {
       frames++;
       if (!stopped && video.current) handle = video.current.requestVideoFrameCallback(count);
     };
     const tick = setInterval(() => {
       const v = video.current;
+      if (frames > 0) seen = true;
+      idle = frames > 0 ? 0 : idle + 1;
+      if (seen && idle === 2) reopen();
       setInfo((old) => ({ ...old, fps: frames, size: v && v.videoWidth ? `${v.videoWidth}×${v.videoHeight}` : old.size }));
       frames = 0;
     }, 1000);
@@ -271,11 +281,14 @@ function CameraTest() {
         if (!camera) throw new Error(t('"MeshDrop camera" was not found on this PC.'));
         stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: camera.deviceId } }, audio: false });
         if (stopped || !video.current) return stream.getTracks().forEach((track) => track.stop());
+        stream.getVideoTracks()[0]?.addEventListener('ended', reopen);
         video.current.srcObject = stream;
         await video.current.play();
         handle = video.current.requestVideoFrameCallback(count);
       } catch (e) {
         setInfo({ size: '', fps: 0, error: e instanceof Error ? e.message : String(e) });
+        // the camera is being started again: try once more in a moment
+        if (attempt < 1000) setTimeout(() => !stopped && setAttempt((n) => n + 1), 1500);
       }
     })();
     return () => {
@@ -284,8 +297,10 @@ function CameraTest() {
       video.current?.cancelVideoFrameCallback(handle);
       stream?.getTracks().forEach((track) => track.stop());
       if (video.current) video.current.srcObject = null;
-      setInfo({ size: '', fps: 0 });
     };
+  }, [on, attempt]);
+  useEffect(() => {
+    if (!on) setInfo({ size: '', fps: 0 });
   }, [on]);
   return (
     <div className="cam-options cam-test">

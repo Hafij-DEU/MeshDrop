@@ -8,6 +8,14 @@ interface PageChange { page: PageId; kind: Stamp; text: string }
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.3-nightly.20261213.11',
+    changes: [
+      { page: 'Webcam', kind: 'modified', text: 'The phone camera on this PC now runs in Rust, GStreamer no longer needed: the phone shows as its own camera in call apps, and switching Back/Front keeps the same picture size, so apps keep showing it.' },
+      { page: 'Webcam', kind: 'modified', text: 'Test preview opens the camera again by itself after a Back/Front switch or a rotation.' },
+      { page: 'Remote', kind: 'modified', text: 'Two-finger scrolling on the phone touchpad now scrolls in every app on this PC, GNOME apps included.' },
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261213.10',
     changes: [
       { page: 'Webcam', kind: 'modified', text: 'The PC side of the camera is back on GStreamer, as in 0.13.2: the phone camera shows again as its own camera in call apps, and the picture no longer lags. The Rust sink is used only when GStreamer is missing.' },
@@ -50,6 +58,15 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.3-nightly.20261213.11',
+    items: [
+      ['Improved', 'Phone as webcam: the PC side now runs in Rust: the phone shows as its own camera in call apps again, without GStreamer.'],
+      ['Fixed', 'Phone as webcam: switching Back/Front no longer freezes the picture in apps that are watching it.'],
+      ['Fixed', 'Phone as webcam: Test preview comes back by itself after a switch or a rotation.'],
+      ['Fixed', 'Remote: two-finger scrolling on the phone touchpad works in GNOME apps.'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261213.10',
     items: [

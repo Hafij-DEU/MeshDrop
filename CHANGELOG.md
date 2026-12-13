@@ -1,3 +1,44 @@
+# MeshDrop v0.13.3-nightly.20261213.11 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.11` · Base: `nightly-0.13.3-nightly.20261213.10`
+
+## Replaced with Rust (Ubuntu desktop): the PC side of Phone as webcam, GStreamer removed
+
+| Part | .10 | Now |
+| --- | --- | --- |
+| JPEG decode | GStreamer `jpegdec` | `zune-jpeg` (SIMD), decoded straight to YCbCr |
+| Rotate, mirror, YUYV | `videoflip` + `videoconvert` | one table-driven pass, 4 threads (`rayon`) |
+| PipeWire camera "<phone> camera (MeshDrop)" | `pipewiresink` | `pipewire` crate: a Video/Source node (`pw_camera.rs`) |
+| V4L2 "MeshDrop camera" | `v4l2sink` | Rust writer (since .5) |
+
+- The output size is chosen at the first frame. A later frame of another shape (the other lens) is fitted into it with black bars, so apps watching do not stall on a size change.
+- GStreamer (`gst-launch-1.0`) is only a fallback when the helper is missing.
+- New runtime need: `libpipewire-0.3` (part of every Ubuntu desktop since 22.04).
+- Files: `apps/desktop/native/helper/src/camera_sink.rs`, `src/pw_camera.rs` (new), `Cargo.toml`/`Cargo.lock` (zune-jpeg, rayon, pipewire), `apps/desktop/src/main/remote.ts` (`cameraSink`, `helperCameraArgs`).
+
+## Fixed (Ubuntu desktop): two-finger scroll from the phone touchpad
+
+- `meshdrop-helper remote-input` sent "finish" with every scroll event. GTK apps took that as a scroll that ended before it moved and ignored it.
+- Now a scroll is a run of events closed by one "finish" 120 ms after the last one, as a real touchpad does.
+- File: `apps/desktop/native/helper/src/remote_input.rs`.
+
+## Fixed (Ubuntu desktop): Test preview after a switch
+
+- The preview opens the camera again when the picture stops for 2 s, the camera ends, or opening fails.
+- File: `apps/desktop/src/renderer/components/Webcam.tsx` (`CameraTest`).
+
+## Tested
+
+- Rust unit tests: 10 pass (render: turn, mirror, fit, colours; JPEG to YCbCr; splitter; arguments).
+- PipeWire camera: a test pattern appeared as a Video/Source node, and `pipewiresrc` read a correct picture (turned 90°, colours right).
+- CPU: 1280x720 at 30 fps, turned 90°, used about 31% of one core (92% before the table-driven pass).
+- Scroll: a GTK 4 window got 0 events from .10 and 30 from .11. Chromium got wheel events from both.
+- Preview: Chromium (Electron 42) reads "MeshDrop camera" at 29 fps.
+
+Not tested: a real call app on the new PipeWire node, and two-finger scrolling from the phone itself.
+
+Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 82), `apps/browser-extension/manifest.json` (0.13.3.11).
+
 # MeshDrop v0.13.3-nightly.20261213.10 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.10` · Base: `nightly-0.13.3-nightly.20261213.9`

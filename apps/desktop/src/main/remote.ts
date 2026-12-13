@@ -301,16 +301,14 @@ export function cameraArgs(name: string, node = 'meshdrop-camera', device: strin
 }
 
 /** Media for M10b: this PC's sound out, a phone's camera and microphone in (PipeWire, no root). */
-let gst: boolean | undefined;
-/** gst-launch-1.0 is installed (looked up once). */
-function hasGst(): boolean {
-  gst ??= (process.env.PATH ?? '/usr/bin').split(':').some((dir) => existsSync(join(dir, 'gst-launch-1.0')));
-  return gst;
-}
-
 /** Arguments of the Rust helper's camera sink (meshdrop-helper camera-sink), which replaced the gst-launch pipeline. */
-export function helperCameraArgs(device: string, look?: CameraLook): string[] {
-  return ['camera-sink', '--device', device, ...(look?.mirror ? ['--mirror'] : []), ...(look?.rotate ? ['--rotate', String(look.rotate)] : [])];
+export function helperCameraArgs(device: string | null, look?: CameraLook, name?: string): string[] {
+  return [
+    'camera-sink',
+    ...(device ? ['--device', device] : []),
+    '--node', 'meshdrop-camera',
+    '--description', `${label(name ?? 'Phone')} camera (MeshDrop)`,
+    ...(look?.mirror ? ['--mirror'] : []), ...(look?.rotate ? ['--rotate', String(look.rotate)] : [])];
 }
 
 /** `helper`: the Rust meshdrop-helper binary; without it (or without a writable V4L2 loopback) the camera uses gst-launch. */
@@ -324,10 +322,10 @@ export function mediaPlatform(helper?: string): Required<Pick<Platform, 'capture
     // back-to-back JPEG frames -> a PipeWire video source that browsers and call apps can pick
     cameraSink: (name, look) => {
       const device = writable(loopbackDevice());
-      // GStreamer gives the PipeWire camera ("<phone> camera (MeshDrop)") as well as the V4L2 one, and
-      // decodes faster: it stays first. The Rust sink (V4L2 only) is the fallback without gst-launch.
-      return !hasGst() && helper && device && existsSync(helper)
-        ? mediaPipe(helper, helperCameraArgs(device, look), 'in')
+      // the Rust sink feeds the PipeWire camera ("<phone> camera (MeshDrop)") and the V4L2 one;
+      // gst-launch is the fallback without the helper
+      return helper && existsSync(helper)
+        ? mediaPipe(helper, helperCameraArgs(device, look, name), 'in')
         : mediaPipe('gst-launch-1.0', cameraArgs(name, undefined, device, look), 'in');
     },
     // s16le 48 kHz mono -> a virtual microphone (a null-sink loopback whose source side apps record from)

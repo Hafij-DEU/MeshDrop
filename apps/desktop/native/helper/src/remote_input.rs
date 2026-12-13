@@ -101,8 +101,36 @@ pub fn run(args: &[String]) -> Result<()> {
 
     let session: ObjectPath<'_> = session.as_ref();
     let none = || HashMap::<&str, Value>::new();
-    for line in std::io::stdin().lock().lines() {
-        let Ok(line) = line else { break };
+    // lines come from their own thread, so a scroll can be closed once it pauses
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    // a scroll is a run of axis events closed by one "finish" (as a touchpad's fingers lifting): apps
+    // such as GTK ones take a finish on every event as a scroll that ended before it moved
+    let mut scrolling = false;
+    loop {
+        let line = if scrolling {
+            match rx.recv_timeout(std::time::Duration::from_millis(120)) {
+                Ok(line) => line,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    scrolling = false;
+                    let _ = portal.proxy.call_method("NotifyPointerAxis", &(&session, HashMap::from([("finish", Value::from(true))]), 0.0f64, 0.0f64));
+                    continue;
+                }
+                Err(_) => break,
+            }
+        } else {
+            match rx.recv() {
+                Ok(line) => line,
+                Err(_) => break,
+            }
+        };
         let Ok(m) = serde_json::from_str::<Json>(&line) else { continue };
         let f = |k: &str| m.get(k).and_then(Json::as_f64).unwrap_or(0.0);
         let down = u32::from(m.get("down").and_then(Json::as_bool).unwrap_or(false));
@@ -112,10 +140,10 @@ pub fn run(args: &[String]) -> Result<()> {
                 Some(b) => portal.proxy.call_method("NotifyPointerButton", &(&session, none(), b as i32, down)),
                 None => continue,
             },
-            Some("axis") => portal.proxy.call_method(
-                "NotifyPointerAxis",
-                &(&session, HashMap::from([("finish", Value::from(true))]), f("dx"), f("dy")),
-            ),
+            Some("axis") => {
+                scrolling = true;
+                portal.proxy.call_method("NotifyPointerAxis", &(&session, none(), f("dx"), f("dy")))
+            }
             Some("key") => match m.get("keysym").and_then(Json::as_i64) {
                 Some(k) => portal.proxy.call_method("NotifyKeyboardKeysym", &(&session, none(), k as i32, down)),
                 None => continue,

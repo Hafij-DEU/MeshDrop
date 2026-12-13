@@ -16,6 +16,7 @@ mod adb_discovery;
 mod bluetooth;
 mod camera_sink;
 mod kvm_capture;
+mod pw_camera;
 mod phone_media;
 mod remote_input;
 
