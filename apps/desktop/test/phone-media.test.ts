@@ -28,7 +28,7 @@ it('uses only authorized devices, dispatches media keys and clears state when di
     media.setEnabled(true);
     await vi.waitFor(() => expect(media.view()).toMatchObject({ device: 'My Phone', status: 'Playing', canNext: true }));
     await media.control('PlayPause');
-    expect(run).toHaveBeenCalledWith(['-s', 'phone', 'shell', 'cmd', 'media_session', 'dispatch', 'pause']);
+    expect(run).toHaveBeenCalledWith(['-s', 'phone', 'shell', 'input', 'keyevent', '127']);
     expect(run.mock.calls.every(([args]) => !args.includes('unknown'))).toBe(true);
     await expect(media.control('shell')).rejects.toThrow('Unknown');
     media.setEnabled(false);
@@ -53,7 +53,7 @@ it('keeps separate tablet and phone controls and targets the chosen player', asy
       expect.objectContaining({ serial: 'tablet', title: 'Tablet song' }),
     ])));
     await media.control('Next', 'tablet');
-    expect(run).toHaveBeenCalledWith(['-s', 'tablet', 'shell', 'cmd', 'media_session', 'dispatch', 'next']);
+    expect(run).toHaveBeenCalledWith(['-s', 'tablet', 'shell', 'input', 'keyevent', '87']);
     await expect(media.control('Next', 'unknown')).rejects.toThrow('No phone music');
   } finally {
     media.setEnabled(false);

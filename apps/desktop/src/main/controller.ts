@@ -1403,6 +1403,23 @@ export class AppController extends EventEmitter {
         }
         return { status: 200, body: { ok: true } };
       }
+      case 'webcam': {
+        // a phone works this PC's "Phone as webcam": Start/Stop, Back/Front, Rotate, Mirror. The phone
+        // that is (or would become) the webcam may, unless another phone's camera is on; a phone
+        // allowed to control this PC always may
+        const cur: NonNullable<Settings['webcam']> = s.webcam ?? { on: false, camera: 'back', mirror: false, rotate: 0 };
+        if (!may && cur.on && cur.deviceId && cur.deviceId !== peer) return { status: 403, body: { error: 'remote-off' } };
+        const q = (typeof msg.set === 'object' && msg.set !== null ? msg.set : {}) as Record<string, unknown>;
+        const patch: Partial<NonNullable<Settings['webcam']>> = {};
+        if (typeof q.on === 'boolean') patch.on = q.on;
+        if (q.camera === 'front' || q.camera === 'back') patch.camera = q.camera;
+        if (typeof q.mirror === 'boolean') patch.mirror = q.mirror;
+        if (q.rotate === 0 || q.rotate === 90 || q.rotate === 180 || q.rotate === 270) patch.rotate = q.rotate;
+        if (Object.keys(patch).length) await this.setSettings({ webcam: { ...cur, ...patch, deviceId: peer } });
+        const w = this.#settings.get().webcam ?? cur;
+        const live = [...this.#streams.values()].some((st) => st.kind === 'camera' && st.peer === peer);
+        return { status: 200, body: { on: w.on, camera: w.camera, mirror: w.mirror, rotate: w.rotate, mine: w.deviceId === peer, live } };
+      }
       case 'ring':
         if (msg.on === false) await this.ringStop();
         else this.#ring(alias());

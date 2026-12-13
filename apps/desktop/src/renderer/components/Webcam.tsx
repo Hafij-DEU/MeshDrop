@@ -324,3 +324,110 @@ function CameraTest() {
     </div>
   );
 }
+
+type PcWebcam = { on: boolean; camera: 'front' | 'back'; mirror: boolean; rotate: 0 | 90 | 180 | 270; mine: boolean; live: boolean };
+
+/**
+ * On the phone: this phone as a PC's webcam, worked from here with the same controls as the PC's page
+ * (Start/Stop, Back/Front, Rotate, Mirror). The PC keeps the settings; this card asks it every 3 s.
+ */
+export function WebcamPhone({ pcs }: { pcs: DeviceView[] }) {
+  const online = pcs.filter((p) => p.reach !== 'offline');
+  const [pcId, setPcId] = useState<string>();
+  const pc = online.find((p) => p.deviceId === pcId) ?? online[0];
+  const [look, setLook] = useState<PcWebcam | null>(null);
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const ask = async (set?: Partial<PcWebcam>) => {
+    if (!pc) return;
+    if (set) setBusy(true);
+    try {
+      const r = await window.meshdrop.appSend(pc.deviceId, { kind: 'webcam', ...(set ? { set } : {}) });
+      if (r.status === 200) {
+        setLook(r.body as PcWebcam);
+        setError(undefined);
+      } else if (r.status === 400 || r.status === 404) {
+        setError(t('Update MeshDrop on {name} to work its webcam from here.', { name: pc.alias }));
+      } else if (r.status === 403) {
+        setError(t("{name} uses another phone's camera. Stop it on {name} first.", { name: pc.alias }));
+      } else setError(t('{name} could not do it.', { name: pc.alias }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    setLook(null);
+    if (!pc) return;
+    void ask();
+    const timer = setInterval(() => void ask(), 3000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pc?.deviceId]);
+  if (!pc) return <p className="muted">{t('Turn on a paired PC to use this phone as its webcam.')}</p>;
+  const on = !!look?.on && look.mine;
+  const rotate = look?.rotate ?? 0;
+  return (
+    <div className="rcard cam-main-card cam-phone-card">
+      {online.length > 1 && (
+        <div className="cam-phone-pills" role="radiogroup" aria-label={t('PC')}>
+          {online.map((p) => (
+            <button key={p.deviceId} type="button" role="radio" aria-checked={p.deviceId === pc.deviceId}
+              className={`cam-phone-pill${p.deviceId === pc.deviceId ? ' selected' : ''}`} onClick={() => setPcId(p.deviceId)}>
+              <span className="status-dot on" aria-hidden="true" />
+              <Peer text={p.alias} />
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="cam-controls">
+        <div className="cam-ctrl-left">
+          <div className="row">
+            <span className="cam-ctrl-name">{t('Webcam on {name}', { name: pc.alias })}</span>
+            {on && look?.live && (
+              <span className="cam-live-pill">
+                <span className="cam-live-dot" aria-hidden="true" />
+                {t('Live')} · {look.camera === 'front' ? t('Front') : t('Back')}
+                {rotate !== 0 ? ` · ${rotate}°` : ''}
+                {look.mirror ? ` · ${t('Mirror')}` : ''}
+              </span>
+            )}
+          </div>
+          <p className="muted rcard-sub">
+            {!look ? t('Asking {name}…', { name: pc.alias }) : on ? (look.live ? t('This camera is the webcam on {name}.', { name: pc.alias }) : t('Starting…')) : t('Press Start to use this camera on {name}.', { name: pc.alias })}
+          </p>
+          {error && <p className="error-text cam-err-inline">{error}</p>}
+        </div>
+        <div className="cam-ctrl-actions">
+          <button type="button" className={on ? '' : 'primary'} disabled={!look || busy} onClick={() => void ask({ on: !on })}>
+            {on ? t('Stop') : t('Start')}
+          </button>
+          <div className="segmented" role="radiogroup" aria-label={t('Camera')}>
+            {(['back', 'front'] as const).map((c) => (
+              <button key={c} type="button" role="radio" aria-checked={look?.camera === c} className={look?.camera === c ? 'active' : ''}
+                disabled={!look || busy} onClick={() => void ask({ camera: c })}>
+                {c === 'back' ? t('Back') : t('Front')}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="cam-rotate-btn" disabled={!look || busy} onClick={() => void ask({ rotate: (((rotate + 90) % 360) as PcWebcam['rotate']) })}>
+            <Glyph d={ROTATE_ICON} className="cam-tab-ico" />
+            <span>{rotate === 0 ? t('Rotate') : `${rotate}°`}</span>
+          </button>
+        </div>
+      </div>
+      <div className="cam-options">
+        <label className="srow srow-click">
+          <span className="srow-text">
+            <span className="srow-label">{t('Mirror')}</span>
+            <span className="srow-hint">{t('Flipped left to right, as in a mirror, in the virtual camera.')}</span>
+          </span>
+          <span className="srow-ctrl">
+            <Switch checked={!!look?.mirror} label={t('Mirror')} onChange={(mirror) => void ask({ mirror })} />
+          </span>
+        </label>
+      </div>
+    </div>
+  );
+}

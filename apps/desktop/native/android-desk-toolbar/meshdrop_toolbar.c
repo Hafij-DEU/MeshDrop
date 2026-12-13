@@ -67,10 +67,17 @@ grouped(void) {
     return mode && !strcmp(mode, "group");
 }
 
+/* A mirror of the phone's own screen: only Back, Home and Recents (no app to turn or close). */
+static bool
+mirrored(void) {
+    const char *mode = getenv("MESHDROP_TOOLBAR");
+    return mode && !strcmp(mode, "mirror");
+}
+
 bool
 meshdrop_toolbar_enabled(void) {
     const char *mode = getenv("MESHDROP_TOOLBAR");
-    return mode && (!strcmp(mode, "app") || !strcmp(mode, "group"));
+    return mode && (!strcmp(mode, "app") || !strcmp(mode, "group") || !strcmp(mode, "mirror"));
 }
 
 static bool
@@ -527,8 +534,8 @@ meshdrop_toolbar_draw(SDL_Renderer *renderer) {
     snprintf(title, sizeof(title), "Android Desk%s%s", device && *device ? "  /  " : "", device ? device : "");
     draw_text(renderer, title, (SDL_Rect) {12, 0, l.tools.x - 20, l.title.h}, theme.ink, false);
     const int turn = portrait_now() ? LANDSCAPE : PORTRAIT;
-    button(renderer, control(&l, turn), pointer, turn == LANDSCAPE ? "Landscape" : "Portrait", turn, false, false);
-    if (!grouped() || l.active >= 0) {
+    if (!mirrored()) button(renderer, control(&l, turn), pointer, turn == LANDSCAPE ? "Landscape" : "Portrait", turn, false, false);
+    if (!mirrored() && (!grouped() || l.active >= 0)) {
         button(renderer, control(&l, CLOSE), pointer, "Close app", CLOSE, false, false);
         if (grouped()) button(renderer, control(&l, SEPARATE), pointer, "Opt out", SEPARATE, false, false);
     }
@@ -545,8 +552,8 @@ hit(const struct layout *l, SDL_Point point) {
     for (int i = BACK; i <= RECENTS; ++i) if (inside(point, control(l, i))) return i;
     if (grouped() && inside(point, control(l, APPS))) return APPS;
     const int turn = portrait_now() ? LANDSCAPE : PORTRAIT;
-    if (inside(point, control(l, turn))) return turn;
-    if ((!grouped() || l->active >= 0) && inside(point, control(l, CLOSE))) return CLOSE;
+    if (!mirrored() && inside(point, control(l, turn))) return turn;
+    if (!mirrored() && (!grouped() || l->active >= 0) && inside(point, control(l, CLOSE))) return CLOSE;
     if (grouped() && l->active >= 0 && inside(point, control(l, SEPARATE))) return SEPARATE;
     if (custom_frame) {
         for (int i = WINDOW_MIN; i <= WINDOW_CLOSE; ++i) if (inside(point, control(l, i))) return i;

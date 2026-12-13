@@ -1,3 +1,41 @@
+# MeshDrop v0.13.3-nightly.20261213.15 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.15` · Base: `nightly-0.13.3-nightly.20261213.14`
+
+## New (phone app): webcam controls on the phone
+
+- The phone's Phone as webcam page has a "Webcam on <PC>" card: Start/Stop, Back/Front, Rotate, Mirror, plus a Live pill. These are the same controls as the PC page.
+- The PC answers a new app message, `{kind: "webcam", set?: {on, camera, rotate, mirror}}`, with its current webcam settings. The phone asks every 3 s while the page is open.
+- Who may: the phone that is (or becomes) the webcam, unless another phone's camera is on. A phone allowed to control the PC always may. An older PC answers 400 and the card says to update it.
+- Files: `apps/desktop/src/main/controller.ts` (`#onApp` case `webcam`), `apps/desktop/src/renderer/components/Webcam.tsx` (`WebcamPhone`), `apps/desktop/src/renderer/pages/Remote.tsx`.
+
+## New (phone app): New/Modified tags on the phone
+
+- Page changes now say where they show (`on: 'pc' | 'phone'`, default PC). The phone app shows tags and notes only for phone changes, the PC only for PC ones.
+- A nightly with no page changes no longer hides the tags: the newest entry at or before the installed version is used.
+- File: `apps/desktop/src/renderer/components/ReleaseNotes.tsx` (`changesFor`, `atOrBefore`).
+
+## Fixed (desktop): phone music Play/Pause/Next/Previous
+
+- `adb shell cmd media_session dispatch` fails on newer Android ("packageName may not be empty"). The PC now sends media key events (`input keyevent` 126/127/85/87/88/86), which reach the same active player. The taskbar (MPRIS) uses the same path.
+- Files: `apps/desktop/src/main/phone-media.ts`, `apps/desktop/test/phone-media.test.ts`.
+
+## Fixed (desktop): Back/Home/Recents in Android Desk mirror windows
+
+- Mirror windows now run MeshDrop's scrcpy with its toolbar in a new `mirror` mode: the rail with Back, Home and Recents only, no turn or close-app buttons. Keys go to the phone's own screen.
+- Files: `apps/desktop/native/android-desk-toolbar/meshdrop_toolbar.c` (`mirrored`), `apps/desktop/src/main/engines.ts` (`deskLaunch`, `useDeskToolbar`). `meshdrop-scrcpy` was rebuilt from the pinned scrcpy 3.3.4 source.
+- `scripts/build-android-desk-toolbar.sh`: no longer deletes `scrcpy-server` when it is given by a relative path.
+
+## Tested
+
+- `phone-media.test.ts` passes. Desktop tests: 173/185; the 9 i18n failures were there before, and the 3 cliphelper ones fail only under full-suite load (13/13 alone).
+- A media key event reached the phone (rc 0).
+- Mirror window: `meshdrop-scrcpy` with `MESHDROP_TOOLBAR=mirror` ran against the phone with no errors.
+
+Not tested: the toolbar's look, the phone webcam card on the phone, the phone tags.
+
+Version: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 86), `apps/browser-extension/manifest.json` (0.13.3.15).
+
 # MeshDrop v0.13.3-nightly.20261213.14 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.14` · Base: `nightly-0.13.3-nightly.20261213.13`

@@ -9,6 +9,12 @@ const actions = {
   PlayPause: [512 | 4 | 2, 'play-pause'], Stop: [1, 'stop'],
 } satisfies Record<PhoneMediaAction, readonly [number, string]>;
 
+/**
+ * Android media key codes. `cmd media_session dispatch` fails on newer Android ("packageName may not
+ * be empty"); a media key event reaches the same active player everywhere.
+ */
+const KEYCODES: Record<string, number> = { play: 126, pause: 127, 'play-pause': 85, next: 87, previous: 88, stop: 86 };
+
 export interface PhoneSession {
   serial: string;
   model: string;
@@ -92,7 +98,7 @@ export class PhoneMedia {
     if (!(session.actions & mask)) throw new Error('The phone music player does not support this action.');
     const toggle = session.status === 'Playing' ? actions.Pause : actions.Play;
     const command = action === 'PlayPause' && (session.actions & (toggle[0] & ~512)) ? toggle[1] : key;
-    await this.run(['-s', session.serial, 'shell', 'cmd', 'media_session', 'dispatch', command]);
+    await this.run(['-s', session.serial, 'shell', 'input', 'keyevent', String(KEYCODES[command])]);
     await this.poll();
   }
 

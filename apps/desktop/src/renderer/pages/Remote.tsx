@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 
 import type { AppState, DeskWindowView, DeviceView, RemoteEvent } from '../../shared/api.ts';
 import type { Run } from '../App.tsx';
 import { KvmPc, KvmPhone } from '../components/Kvm.tsx';
-import { WebcamPc } from '../components/Webcam.tsx';
+import { WebcamPc, WebcamPhone } from '../components/Webcam.tsx';
 import { SoundView } from '../components/Sound.tsx';
 import { AndroidDeskView } from '../components/AndroidDesk.tsx';
 import { ExtendoView } from '../components/Extendo.tsx';
@@ -602,6 +602,7 @@ export function WebcamPage({ state, run }: { state: AppState; run: Run }) {
   if (state.platform === 'android') {
     return (
       <section>
+        <WebcamPhone pcs={pcsOf(state)} />
         <DeviceDeck state={state} run={run} only={['webcam', 'flip', 'mic']} />
       </section>
     );

@@ -296,7 +296,8 @@ export async function deskLaunch(opts: DeskLaunchOpts, replaces?: number): Promi
     if (existing) return existing.view.id;
   }
   const appWindow = opts.mode === 'group' || (opts.mode === 'app' && !!opts.pkg);
-  const toolbar = appWindow ? findBundled('android-desk', 'meshdrop-scrcpy') : undefined;
+  // the toolbar (Back, Home, Recents) comes with every window but the desktop one; a mirror gets the rail only
+  const toolbar = opts.mode !== 'desktop' ? findBundled('android-desk', 'meshdrop-scrcpy') : undefined;
   const hit = toolbar ?? findBundled('android-desk', 'meshdrop-scrcpy') ?? findBundled('android-desk', 'scrcpy');
   if (!hit) throw new Error('Built-in mirroring engine (scrcpy) is not available.');
   if (!/^[\w.:[\]-]{1,80}$/.test(opts.serial)) throw new Error('Unknown phone.');
@@ -349,10 +350,10 @@ export async function deskLaunch(opts: DeskLaunchOpts, replaces?: number): Promi
   const plain = findBundled('android-desk', 'scrcpy');
   await legacyBeforeLaunch(opts.serial, !!opts.stayAwake, !!opts.turnScreenOff, plain ? { bin: plain.bin, env: scrcpyEnv(plain.dir) } : undefined)
     .catch(() => undefined);
-  const toolbarDir = toolbar ? mkdtempSync(join(tmpdir(), 'meshdrop-desk-')) : undefined;
+  const toolbarDir = toolbar && appWindow ? mkdtempSync(join(tmpdir(), 'meshdrop-desk-')) : undefined;
   if (toolbarDir) env.MESHDROP_TOOLBAR_APPS = join(toolbarDir, 'apps');
   if (toolbar) {
-    env.MESHDROP_TOOLBAR = opts.mode;
+    env.MESHDROP_TOOLBAR = appWindow ? opts.mode : 'mirror';
     env.MESHDROP_TOOLBAR_ORIENT = view.orient ?? 'landscape';
     env.MESHDROP_TOOLBAR_DEVICE = dockLabel({ pkg: opts.serial, label: opts.deviceLabel || opts.serial, system: false });
     env.MESHDROP_TOOLBAR_THEME = nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
@@ -544,7 +545,8 @@ async function useDeskToolbar(id: number, action: string, requested?: string): P
   const keycodes: Record<string, number> = { back: 4, home: 3, recents: 187 };
   const keycode = keycodes[action];
   if (keycode !== undefined) {
-    await deskKey(desk.view.serial, keycode, await waitForDeskDisplay(id));
+    // a mirror shows the phone's own screen (display 0); app windows have their own display
+    await deskKey(desk.view.serial, keycode, desk.view.kind === 'mirror' ? undefined : await waitForDeskDisplay(id));
     return;
   }
   if (action === 'apps' && desk.view.kind === 'group') {

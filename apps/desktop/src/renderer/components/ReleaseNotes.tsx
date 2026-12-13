@@ -3,10 +3,33 @@ import type { PageId } from '../registry.ts';
 
 /** What a nightly build changed on a page: shown as a New or Modified tag in the sidebar and on the page. */
 type Stamp = 'new' | 'modified';
-interface PageChange { page: PageId; kind: Stamp; text: string }
+/** `on`: where the change shows, the PC app (the default) or the phone app. */
+interface PageChange { page: PageId; kind: Stamp; text: string; on?: 'pc' | 'phone' }
+
+const ON_PHONE = /Android/i.test(navigator.userAgent);
+
+/** "0.13.3-nightly.20261213.14" as comparable numbers (a version without them sorts first). */
+function order(version: string): number[] {
+  return version.split(/[.-]/).map((part) => Number(part)).filter((n) => Number.isFinite(n));
+}
+
+function atOrBefore(a: string, b: string): boolean {
+  const x = order(a);
+  const y = order(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0);
+  return true;
+}
 
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
+  {
+    version: '0.13.3-nightly.20261213.15',
+    changes: [
+      { page: 'Webcam', kind: 'new', text: 'Work the PC webcam from here: Start/Stop, Back/Front, Rotate and Mirror, the same controls as on the PC.', on: 'phone' },
+      { page: 'Home', kind: 'modified', text: 'Phone music: Play, Pause, Next and Previous work again (here and in the taskbar).' },
+      { page: 'Android Desk', kind: 'modified', text: 'Mirror windows have Back, Home and Recents buttons.' },
+    ],
+  },
   {
     version: '0.13.3-nightly.20261213.14',
     changes: [
@@ -48,7 +71,7 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
   {
     version: '0.13.3-nightly.20261213.7',
     changes: [
-      { page: 'Webcam', kind: 'modified', text: 'On the phone, the camera and microphone for the webcam are captured in Rust (Android NDK) instead of Java.' },
+      { page: 'Webcam', kind: 'modified', text: 'The camera and microphone for the webcam are captured in Rust (Android NDK) instead of Java.', on: 'phone' },
     ],
   },
   {
@@ -70,6 +93,15 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.3-nightly.20261213.15',
+    items: [
+      ['New', 'Phone as webcam: the phone app has the same controls as the PC (Start/Stop, Back/Front, Rotate, Mirror).'],
+      ['New', 'New and Modified tags in the phone app too, for what changed on the phone.'],
+      ['Fixed', 'Phone music: Play, Pause, Next and Previous work again, in the app and the taskbar.'],
+      ['Fixed', 'Android Desk: mirror windows have Back, Home and Recents buttons.'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261213.14',
     items: [
@@ -337,11 +369,13 @@ function useBadgeVisible(active: boolean): boolean {
 
 /** The changes to a page in this nightly line: the installed build and the nightlies before it. */
 export function changesFor(page: PageId, version = __APP_VERSION__.replace('~', '-')): (PageChange & { version: string })[] {
-  const start = pageChanges.findIndex((release) => release.version === version);
+  // the installed nightly, or the newest one before it (a nightly that changed no page has no entry)
+  const start = pageChanges.findIndex((release) => atOrBefore(release.version, version));
   if (start < 0) return [];
-  // only the latest edit: the newest nightly (up to the installed one) that changed this page
+  const here = ON_PHONE ? 'phone' : 'pc';
+  // only the latest edit: the newest nightly (up to the installed one) that changed this page here
   for (const release of pageChanges.slice(start)) {
-    const changes = release.changes.filter((c) => c.page === page);
+    const changes = release.changes.filter((c) => c.page === page && (c.on ?? 'pc') === here);
     if (changes.length) return changes.map((c) => ({ ...c, version: release.version }));
   }
   return [];

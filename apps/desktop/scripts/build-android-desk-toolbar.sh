@@ -29,6 +29,7 @@ if [ ! -f "$server" ]; then
   curl --fail --location --retry 2 https://github.com/Genymobile/scrcpy/releases/download/v3.3.4/scrcpy-server-v3.3.4 -o "$server"
 fi
 printf '8588238c9a5a00aa542906b6ec7e6d5541d9ffb9b5d0f6e1bc0e365e2303079e  %s\n' "$server" | sha256sum -c -
-if [ "$server" != "$target" ]; then
+# the same file by another path (a relative MESHDROP_SCRCPY_SERVER): install would delete it first
+if [ "$(realpath -m "$server")" != "$(realpath -m "$target")" ]; then
   install -Dm644 "$server" "$target"
 fi
