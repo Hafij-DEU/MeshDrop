@@ -66,8 +66,12 @@ export function parsePhoneSession(serial: string, model: string, full: string): 
   const sounding = [...audio.matchAll(/^pid \d+ ([A-Za-z][\w.]*)\s*$/gm)].map((m) => m[1]!.split(':')[0]!)
     .find((pkg) => pkg.includes('.') && pkg !== 'io.github.hafijbge.meshdrop');
   if (sounding) {
+    // the app's own session (stopped or inactive) still carries the current title
+    const block = dump.split(/^\s*package=/m).slice(1).find((x) => x.split('\n', 1)[0]!.trim() === sounding) ?? '';
+    const description = /^\s*metadata:[^\n]*?description=([^\n]*)/m.exec(block)?.[1] ?? '';
+    const [title = '', artist = '', album = ''] = (/^(.*), (.*), (.*)$/.exec(description)?.slice(1) ?? [description]).map((x) => (x.trim() === 'null' ? '' : x.trim().slice(0, 250)));
     return {
-      serial, model, package: sounding, status: 'Playing', title: `Playing in ${appName(sounding)}`, artist: appName(sounding), album: '',
+      serial, model, package: sounding, status: 'Playing', title: title || `Playing in ${appName(sounding)}`, artist: artist || appName(sounding), album,
       actions: actions.PlayPause[0] | actions.Next[0] | actions.Previous[0],
     };
   }

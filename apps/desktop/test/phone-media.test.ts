@@ -23,6 +23,8 @@ it('shows an app whose sound plays while its session says stopped', () => {
     package: 'app.morphe.android.youtube', status: 'Playing', title: 'Playing in YouTube', artist: 'YouTube',
   });
   expect(parsePhoneSession('phone', 'Pixel', `${stopped}${AUDIO_MARK}\n`)).toBeNull();
+  const own = `  package=app.morphe.android.youtube\n    active=false\n    state=PlaybackState {state=1, actions=8192}\n    metadata: size=3, description=Video title | x, Channel, Channel\n${AUDIO_MARK}\npid 5 app.morphe.android.youtube\n`;
+  expect(parsePhoneSession('phone', 'Pixel', own)).toMatchObject({ title: 'Video title | x', artist: 'Channel' });
 });
 
 it('uses only authorized devices, dispatches media keys and clears state when disabled', async () => {

@@ -1,3 +1,16 @@
+# MeshDrop v0.13.3-nightly.20261213.22 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.22` · Base: `nightly-0.13.3-nightly.20261213.21`
+
+## Fixed (Ubuntu desktop): video title missing
+
+| Component | .21 | Now |
+| --- | --- | --- |
+| `parsePhoneSession` fallback (`phone-media.ts`) | "Playing in YouTube" | the title and channel from that app's own media session (stopped sessions keep the current metadata), "Playing in <App>" only when it has none |
+
+- Test: `apps/desktop/test/phone-media.test.ts` (new case with a stopped session that has a title). Not tested in the installed app.
+- Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 93), `apps/browser-extension/manifest.json` (0.13.3.22). The phone is unchanged from `.21`.
+
 # MeshDrop v0.13.3-nightly.20261213.21 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.21` · Base: `nightly-0.13.3-nightly.20261213.20`
