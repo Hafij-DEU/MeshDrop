@@ -13,6 +13,7 @@ jni = { version = "0.21", default-features = false }
 ndk = { version = "0.9", features = ["api-level-29", "audio", "media"] }
 ndk-sys = "0.6"
 sha2 = "0.10"
+hmac = "0.12"
 md-5 = "0.10"
 
 [profile.release]

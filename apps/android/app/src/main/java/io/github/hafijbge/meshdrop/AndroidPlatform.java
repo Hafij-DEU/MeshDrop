@@ -34,6 +34,7 @@ public class AndroidPlatform implements Platform {
     private final List<Map<String, Object>> shared = new ArrayList<>();
 
     AndroidPlatform(Context ctx) {
+        NativeEngine.installScrypt(); // link passwords (scrypt) in the Rust core
         this.ctx = ctx;
         this.btAudio = new BtAudio(ctx, () -> {
             AppController c = controller;

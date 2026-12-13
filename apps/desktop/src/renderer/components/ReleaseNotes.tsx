@@ -23,6 +23,12 @@ function atOrBefore(a: string, b: string): boolean {
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.3-nightly.20261213.25',
+    changes: [
+      { page: 'Devices', kind: 'modified', on: 'phone', text: 'Link passwords are checked by the Rust core, faster.' },
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261213.24',
     changes: [
       { page: 'Home', kind: 'modified', on: 'phone', text: 'Scan to PDF is now made by the Rust core.' },
@@ -148,6 +154,12 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.3-nightly.20261213.25',
+    items: [
+      ['Improved', 'Link passwords on the phone are processed in Rust (about three times faster).'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261213.24',
     items: [

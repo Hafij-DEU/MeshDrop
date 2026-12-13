@@ -1,3 +1,24 @@
+# MeshDrop v0.13.3-nightly.20261213.25 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.25` · Base: `nightly-0.13.3-nightly.20261213.24`
+
+## Replaced with Rust (Android): scrypt for link passwords
+
+| Component | .24 | Now |
+| --- | --- | --- |
+| scrypt (RFC 7914), link password records (`MemberLinks`, N = 2^15, r = 8) | `engine/.../util/Scrypt.java` | `rust-core/src/scrypt.rs`, JNI `NativeEngine.nativeScrypt`, installed by `AndroidPlatform` through `Scrypt.useFast` |
+
+- The Java code stays as the fallback (library missing, or Rust refuses the parameters).
+- Same key as Java: both give `d09c3873…829d` for the same password and salt. Both RFC 7914 test vectors pass. On the PC, Java 162 ms, Rust 52 ms (the phone gap is expected to be larger).
+- Files: `apps/android/rust-core/src/scrypt.rs` (new), `rust-core/src/lib.rs`, `rust-core/Cargo.toml` (`hmac`), `engine/.../util/Scrypt.java` (`useFast`), `NativeEngine.java`, `AndroidPlatform.java`.
+
+## Tested
+
+- RFC 7914 vectors and a Java/Rust comparison on the PC. `cargo check --target aarch64-linux-android` passes.
+- Not tested on the phone: needs the new APK (create or join a link with a password).
+
+Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 96), `apps/browser-extension/manifest.json` (0.13.3.25). The PC is unchanged from `.23`.
+
 # MeshDrop v0.13.3-nightly.20261213.24 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.24` · Base: `nightly-0.13.3-nightly.20261213.23`

@@ -144,6 +144,19 @@ final class NativeEngine {
     }
 
     private static native byte[] nativeJpegToPdf(byte[] jpeg);
+    private static native byte[] nativeScrypt(byte[] password, byte[] salt, int n, int r, int p, int dkLen);
+
+    /** Makes the engine's scrypt (link passwords) run in Rust; the Java stays as the fallback. */
+    static void installScrypt() {
+        if (!LOADED) return;
+        io.github.hafijbge.meshdrop.engine.util.Scrypt.useFast((pw, salt, n, r, p, len) -> {
+            try {
+                return nativeScrypt(pw, salt, n, r, p, len);
+            } catch (Throwable t) {
+                return null;
+            }
+        });
+    }
     private static native String nativeInfo();
     private static native String nativeSha256File(String path);
     private static native String nativeHashFileBoth(String path);

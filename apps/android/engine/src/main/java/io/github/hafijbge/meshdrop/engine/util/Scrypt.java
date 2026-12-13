@@ -8,7 +8,23 @@ import javax.crypto.spec.SecretKeySpec;
 public final class Scrypt {
     private Scrypt() {}
 
+    /** A faster implementation (the Rust core, installed by the Android app); null result: use the code below. */
+    public interface Fast {
+        byte[] derive(byte[] password, byte[] salt, int n, int r, int p, int dkLen);
+    }
+
+    private static volatile Fast fast;
+
+    public static void useFast(Fast f) {
+        fast = f;
+    }
+
     public static byte[] derive(byte[] password, byte[] salt, int n, int r, int p, int dkLen) throws GeneralSecurityException {
+        Fast f = fast;
+        if (f != null) {
+            byte[] out = f.derive(password, salt, n, r, p, dkLen);
+            if (out != null) return out;
+        }
         if (n < 2 || (n & (n - 1)) != 0) throw new IllegalArgumentException("N must be a power of 2");
         byte[] b = pbkdf2(password, salt, p * 128 * r);
         int[] xy = new int[64 * r];

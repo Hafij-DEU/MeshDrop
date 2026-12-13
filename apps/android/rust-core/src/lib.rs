@@ -1,7 +1,9 @@
 mod media;
 mod pdf;
+mod scrypt;
 
 use jni::objects::{JByteArray, JClass, JString};
+use jni::sys::jint as JInt;
 use jni::sys::{jint, jlong, jstring};
 use jni::JNIEnv;
 use md5::{Digest, Md5};
@@ -194,6 +196,29 @@ pub extern "system" fn Java_io_github_hafijbge_meshdrop_NativeEngine_nativeJpegT
     let null = || unsafe { JByteArray::from_raw(std::ptr::null_mut()) };
     let Ok(bytes) = env.convert_byte_array(&jpeg) else { return null() };
     match pdf::from_jpeg(&bytes) {
+        Ok(out) => env.byte_array_from_slice(&out).unwrap_or_else(|_| null()),
+        Err(_) => null(),
+    }
+}
+
+/// scrypt (rust-core/src/scrypt.rs). Null on bad parameters.
+#[no_mangle]
+pub extern "system" fn Java_io_github_hafijbge_meshdrop_NativeEngine_nativeScrypt<'l>(
+    env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    password: JByteArray<'l>,
+    salt: JByteArray<'l>,
+    n: JInt,
+    r: JInt,
+    p: JInt,
+    dk_len: JInt,
+) -> JByteArray<'l> {
+    let null = || unsafe { JByteArray::from_raw(std::ptr::null_mut()) };
+    let (Ok(pw), Ok(salt)) = (env.convert_byte_array(&password), env.convert_byte_array(&salt)) else { return null() };
+    if n <= 0 || r <= 0 || p <= 0 || !(1..=1024).contains(&dk_len) {
+        return null();
+    }
+    match scrypt::derive(&pw, &salt, n as u32, r as u32, p as u32, dk_len as usize) {
         Ok(out) => env.byte_array_from_slice(&out).unwrap_or_else(|_| null()),
         Err(_) => null(),
     }
