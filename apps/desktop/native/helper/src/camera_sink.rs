@@ -9,6 +9,7 @@ use std::os::fd::AsRawFd;
 use std::sync::{Arc, Condvar, Mutex};
 
 const VIDIOC_S_FMT: libc::c_ulong = 0xc0d0_5605;
+const VIDIOC_G_FMT: libc::c_ulong = 0xc0d0_5604;
 const BUF_TYPE_VIDEO_OUTPUT: u32 = 2;
 const PIX_FMT_YUYV: u32 = u32::from_le_bytes(*b"YUYV");
 
@@ -150,8 +151,71 @@ pub(crate) fn yuyv(rgb: &[u8], width: usize, out: &mut Vec<u8>) {
     }
 }
 
+/// Scales `rgb` to fit `width`x`height` with its shape kept, centred on black.
+pub(crate) fn fit(rgb: &image::RgbImage, width: u32, height: u32) -> image::RgbImage {
+    if rgb.dimensions() == (width, height) {
+        return rgb.clone();
+    }
+    let scale = (width as f64 / rgb.width() as f64).min(height as f64 / rgb.height() as f64);
+    let (w, h) = (((rgb.width() as f64 * scale).round() as u32).clamp(1, width), ((rgb.height() as f64 * scale).round() as u32).clamp(1, height));
+    let scaled = image::imageops::resize(rgb, w, h, image::imageops::FilterType::Triangle);
+    let mut canvas = image::RgbImage::new(width, height);
+    image::imageops::replace(&mut canvas, &scaled, ((width - w) / 2) as i64, ((height - h) / 2) as i64);
+    canvas
+}
+
+fn set_format(fd: i32, width: u32, height: u32) -> bool {
+    let mut format: Format = unsafe { std::mem::zeroed() };
+    format.kind = BUF_TYPE_VIDEO_OUTPUT;
+    format.pix = PixFormat {
+        width,
+        height,
+        pixelformat: PIX_FMT_YUYV,
+        field: 1,
+        bytesperline: width * 2,
+        sizeimage: width * height * 2,
+        colorspace: 8,
+        ..Default::default()
+    };
+    unsafe { libc::ioctl(fd, VIDIOC_S_FMT, &mut format) == 0 }
+}
+
+/// The size the device has now, when it already carries YUYV.
+fn current_format(fd: i32) -> Option<(u32, u32)> {
+    let mut format: Format = unsafe { std::mem::zeroed() };
+    format.kind = BUF_TYPE_VIDEO_OUTPUT;
+    let ok = unsafe { libc::ioctl(fd, VIDIOC_G_FMT, &mut format) == 0 };
+    (ok && format.pix.pixelformat == PIX_FMT_YUYV && format.pix.width > 0 && format.pix.height > 0).then_some((format.pix.width, format.pix.height))
+}
+
+/// One writer per camera device: an older camera sink (a restart, a rotation) is stopped first.
+fn take_over(device: &str) {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let name = std::path::Path::new(device).file_name().and_then(|n| n.to_str()).unwrap_or("video");
+    let pid_file = dir.join(format!("meshdrop-camera-sink-{name}.pid"));
+    let me = std::process::id();
+    if let Some(old) = std::fs::read_to_string(&pid_file).ok().and_then(|s| s.trim().parse::<u32>().ok()).filter(|p| *p != me) {
+        let cmdline = std::fs::read(format!("/proc/{old}/cmdline")).unwrap_or_default();
+        let text = String::from_utf8_lossy(&cmdline);
+        if text.contains("meshdrop-helper") && text.contains("camera-sink") {
+            unsafe { libc::kill(old as i32, libc::SIGTERM) };
+            for step in 0..40 {
+                if !std::path::Path::new(&format!("/proc/{old}")).exists() {
+                    break;
+                }
+                if step == 30 {
+                    unsafe { libc::kill(old as i32, libc::SIGKILL) };
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+    let _ = std::fs::write(&pid_file, me.to_string());
+}
+
 pub fn run(args: &[String]) -> Result<()> {
     let (path, look) = parse(args)?;
+    take_over(&path);
     let mut device = OpenOptions::new().write(true).open(&path).with_context(|| format!("open {path}"))?;
     let latest: Arc<(Mutex<(Option<Vec<u8>>, bool)>, Condvar)> = Arc::default();
     {
@@ -176,7 +240,9 @@ pub fn run(args: &[String]) -> Result<()> {
             }
         });
     }
-    let mut size = (0, 0);
+    // the size the device takes our frames in (it may be locked while an app watches)
+    let mut size: Option<(u32, u32)> = None;
+    let mut wanted = (0, 0);
     let mut out = Vec::new();
     loop {
         let frame = {
@@ -201,24 +267,25 @@ pub fn run(args: &[String]) -> Result<()> {
         if rgb.width() % 2 == 1 {
             rgb = image::imageops::crop_imm(&rgb, 0, 0, rgb.width() - 1, rgb.height()).to_image();
         }
-        let (width, height) = (rgb.width(), rgb.height());
-        if (width, height) != size {
-            let mut format: Format = unsafe { std::mem::zeroed() };
-            format.kind = BUF_TYPE_VIDEO_OUTPUT;
-            format.pix = PixFormat {
-                width,
-                height,
-                pixelformat: PIX_FMT_YUYV,
-                field: 1,
-                bytesperline: width * 2,
-                sizeimage: width * height * 2,
-                colorspace: 8,
-                ..Default::default()
+        if (rgb.width(), rgb.height()) != wanted {
+            wanted = (rgb.width(), rgb.height());
+            let fd = device.as_raw_fd();
+            // the last writer may still be letting go: try for a moment, then keep the size the
+            // device has (an app watching the camera locks it) and fit the picture into it
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            size = loop {
+                if set_format(fd, wanted.0, wanted.1) {
+                    break Some(wanted);
+                }
+                if std::time::Instant::now() >= deadline {
+                    break current_format(fd);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
             };
-            let done = unsafe { libc::ioctl(device.as_raw_fd(), VIDIOC_S_FMT, &mut format) };
-            ensure!(done == 0, "the camera device refused {width}x{height}: {}", std::io::Error::last_os_error());
-            size = (width, height);
+            ensure!(size.is_some(), "the camera device refused {}x{}: {}", wanted.0, wanted.1, std::io::Error::last_os_error());
         }
+        let (width, height) = size.unwrap_or(wanted);
+        let rgb = fit(&rgb, width, height);
         yuyv(rgb.as_raw(), width as usize, &mut out);
         // nobody watching is not an error: the frame is skipped
         let _ = device.write(&out);
@@ -260,6 +327,15 @@ mod tests {
         yuyv(&[255, 255, 255, 0, 0, 0], 2, &mut out);
         assert_eq!(out, vec![235, 128, 16, 128]);
         assert_eq!(std::mem::size_of::<Format>(), 208);
+    }
+
+    #[test]
+    fn fits_into_a_locked_size() {
+        let tall = image::RgbImage::from_pixel(720, 1280, image::Rgb([255, 255, 255]));
+        let wide = fit(&tall, 1280, 720);
+        assert_eq!(wide.dimensions(), (1280, 720));
+        assert_eq!(wide.get_pixel(0, 360).0, [0, 0, 0]); // black bar
+        assert_eq!(wide.get_pixel(640, 360).0, [255, 255, 255]); // the picture
     }
 
     #[test]

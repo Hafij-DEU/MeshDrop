@@ -8,6 +8,12 @@ interface PageChange { page: PageId; kind: Stamp; text: string }
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.3-nightly.20261213.8',
+    changes: [
+      { page: 'Webcam', kind: 'modified', text: 'Fixed: after Back/Front or rotation the PC camera stopped, and old camera processes kept running. One camera process now takes over from the last, and a size an app has locked is kept, with black bars.' },
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261213.7',
     changes: [
       { page: 'Webcam', kind: 'modified', text: 'On the phone, the camera and microphone for the webcam are captured in Rust (Android NDK) instead of Java.' },
@@ -32,6 +38,12 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.3-nightly.20261213.8',
+    items: [
+      ['Fixed', 'Phone as webcam: the PC camera kept working after switching Back/Front or rotating, even while a call app is open.'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261213.7',
     items: [

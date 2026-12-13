@@ -1,3 +1,25 @@
+# MeshDrop v0.13.3-nightly.20261213.8 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.8` · Base: `nightly-0.13.3-nightly.20261213.7`
+
+## Fixed (Ubuntu desktop): Phone as webcam stopped after rotating or switching camera
+
+Cause: the Rust camera sink from build .5 (`meshdrop-helper camera-sink`) set the virtual camera's size once and quit when the device refused a new size ("the camera device refused 720x1280: Invalid argument"). v4l2loopback refuses a new size while the last writer is still closing, or while an app (Zoom, Meet, Brave, OBS) is watching. Old sinks could also stay running and fight over /dev/video0. Four were seen at once.
+
+Fix, in `apps/desktop/native/helper/src/camera_sink.rs`:
+- One writer per device. A new camera sink stops the older one (pid file `/run/user/1000/meshdrop-camera-sink-<device>.pid`, SIGTERM, then SIGKILL after 1.5 s).
+- It retries the size change for 2 seconds.
+- If the size stays locked, the picture is fitted into the size the device has, with black bars, instead of the sink quitting.
+
+Tested:
+- 9 Rust unit tests pass, including fitting a tall picture into a wide locked size.
+- A second sink stopped the first.
+- The installed app's camera fed /dev/video0 again (720×1280, rotate 270).
+
+What's new and the Phone as webcam page note describe this fix.
+
+Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 79), `apps/browser-extension/manifest.json` (0.13.3.8). Android code is the same as .7.
+
 # MeshDrop v0.13.3-nightly.20261213.7 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.7` · Base: `nightly-0.13.3-nightly.20261213.6`
