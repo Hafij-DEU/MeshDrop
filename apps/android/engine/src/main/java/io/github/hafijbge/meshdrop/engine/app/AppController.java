@@ -1747,6 +1747,14 @@ public final class AppController {
         try {
             if (!kind.equals("camera") && e().viaBluetooth(deviceId)) {
                 codec = kind.equals("audio") ? platform.opusDecoder(ch) : platform.opusEncoder(ch, io.github.hafijbge.meshdrop.engine.bt.OpusRtp.bitrate(settings.get().btSoundKbps));
+            } else if (kind.equals("sound") || kind.equals("mic")) {
+                // over Wi-Fi too: raw PCM needs 1.5 Mbit/s, and next to the webcam on a weak link the sound
+                // starved (the PC got 70% of real time). Opus is ~1/10 of that. Raw PCM if Opus fails here.
+                try {
+                    codec = platform.opusEncoder(ch, io.github.hafijbge.meshdrop.engine.bt.OpusRtp.bitrate(kind.equals("sound") ? Math.max(128, settings.get().btSoundKbps) : 64));
+                } catch (IOException | RuntimeException x) {
+                    java.util.logging.Logger.getLogger("MeshDropBt").info("opus over wifi unavailable: " + x);
+                }
             }
             String pcm = "audio/L16; rate=48000; channels=" + ch;
             String type = codec != null ? io.github.hafijbge.meshdrop.engine.bt.OpusRtp.contentType(ch) : pcm;
@@ -1761,7 +1769,9 @@ public final class AppController {
         final io.github.hafijbge.meshdrop.engine.bt.OpusRtp.Codec opus = codec;
         final java.io.InputStream sin = opus != null && s.in != null && kind.equals("audio") ? io.github.hafijbge.meshdrop.engine.bt.OpusRtp.decoding(s.in, opus) : s.in;
         final java.io.OutputStream sout;
-        if (opus != null && s.out != null) {
+        if (opus != null && s.out != null && !e().viaBluetooth(deviceId)) {
+            sout = io.github.hafijbge.meshdrop.engine.bt.OpusRtp.encoding(s.out, opus, ch);
+        } else if (opus != null && s.out != null) {
             // drop frames once about 1 s queues on the link, so the PC hears it live after a slow spell
             String peer = e().resolveDeviceId(deviceId);
             int port = s.localPort();

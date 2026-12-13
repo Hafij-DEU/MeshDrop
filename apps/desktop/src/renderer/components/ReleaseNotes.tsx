@@ -23,6 +23,12 @@ function atOrBefore(a: string, b: string): boolean {
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.3-nightly.20261213.19',
+    changes: [
+      { page: 'Remote', kind: 'modified', on: 'phone', text: 'Sound and microphone sent to a PC over Wi-Fi now go as Opus (about a tenth of the data), so they keep up next to the webcam.' },
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261213.18',
     changes: [
       { page: 'Remote', kind: 'modified', on: 'pc', text: 'Phone sound on this PC adapts its buffer to your Wi-Fi, so it no longer breaks up.' },
@@ -111,6 +117,13 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.3-nightly.20261213.19',
+    items: [
+      ['Fixed', 'Phone sound and microphone on the PC no longer fall behind while the phone webcam is on.'],
+      ['Improved', 'Phone sound and microphone over Wi-Fi use Opus: about a tenth of the data.'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261213.18',
     items: [

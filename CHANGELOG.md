@@ -1,3 +1,27 @@
+# MeshDrop v0.13.3-nightly.20261213.19 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.19` · Base: `nightly-0.13.3-nightly.20261213.18`
+
+## Fixed (Android): phone sound and microphone starved on Wi-Fi
+
+| Component | .18 | Now |
+| --- | --- | --- |
+| Phone sound → PC over Wi-Fi | raw PCM, 1536 kbit/s | Opus RTP, 128 kbit/s (or the Settings value if higher), as over Bluetooth |
+| Phone microphone → PC over Wi-Fi | raw PCM, 768 kbit/s | Opus RTP, 64 kbit/s |
+
+- Cause: the `.18` stats file showed the PC got 11.1 s of sound in 16 s (about 70% of real time), so every buffer ran dry: 29 gaps, the target pinned at 400 ms. The phone's measured throughput to the PC was 3.9 Mbit/s (RSSI −71), and the webcam's JPEG stream was using most of it.
+- Opus over Wi-Fi does not drop frames: only a Bluetooth link has the backlog check. If the phone's Opus encoder fails, raw PCM is used as before.
+- The PC needs no change: it already decodes Opus uploads by content type (`audio/opus-rtp`, `opusdec`).
+- Files: `apps/android/engine/src/main/java/io/github/hafijbge/meshdrop/engine/app/AppController.java` (`streamStart`).
+
+## Tested
+
+- `:engine:compileJava` passes. The phone has `c2.android.opus.encoder`.
+
+Not tested: sound with the new APK.
+
+Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 90), `apps/browser-extension/manifest.json` (0.13.3.19).
+
 # MeshDrop v0.13.3-nightly.20261213.18 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.18` · Base: `nightly-0.13.3-nightly.20261213.17`
