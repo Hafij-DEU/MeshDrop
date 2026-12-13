@@ -23,6 +23,13 @@ function atOrBefore(a: string, b: string): boolean {
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.3-nightly.20261213.20',
+    changes: [
+      { page: 'Home', kind: 'modified', on: 'pc', text: 'Phone music also shows apps that play without saying so, such as a video in YouTube.' },
+      { page: 'Android Desk', kind: 'modified', on: 'pc', text: 'App icons appear as they load, 40 at a time.' },
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261213.19',
     changes: [
       { page: 'Remote', kind: 'modified', on: 'phone', text: 'Sound and microphone sent to a PC over Wi-Fi now go as Opus (about a tenth of the data), so they keep up next to the webcam.' },
@@ -117,6 +124,13 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.3-nightly.20261213.20',
+    items: [
+      ['Fixed', 'Phone music and the taskbar now show a video playing on the phone.'],
+      ['Fixed', 'Phone apps & screen: app icons replace the letters as they load.'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261213.19',
     items: [

@@ -1,3 +1,36 @@
+# MeshDrop v0.13.3-nightly.20261213.20 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.20` · Base: `nightly-0.13.3-nightly.20261213.19`
+
+## Fixed (Ubuntu desktop): phone music missed a playing video
+
+| Component | .19 | Now |
+| --- | --- | --- |
+| Phone playback poll (`phone-media.ts`) | `dumpsys media_session` only: playing = an active session in a play state | one adb shell call (`POLL_SCRIPT`): the sessions, then each app with media sound started now (`dumpsys audio`, pid → package via `/proc/PID/cmdline`) |
+
+- Cause: YouTube (`app.morphe.android.youtube`) played a video with its session left at `state=1` (stopped) and `active=false`. MeshDrop saw nothing: the Phone music card said "Play something…", there was no MPRIS player, so the Fusion Desk taskbar showed nothing.
+- Now, when no session says it is playing but an app's media sound is playing, that app shows as "Playing in <App>". Its media keys work (they reach the media-button session); the session's stale title is not shown. MeshDrop's own sound is ignored.
+- Files: `apps/desktop/src/main/phone-media.ts` (`POLL_SCRIPT`, `AUDIO_MARK`, `appName`, `parsePhoneSession`), `apps/desktop/test/phone-media.test.ts`.
+
+## Fixed (Ubuntu desktop): Android Desk icons stayed letters
+
+| Component | .19 | Now |
+| --- | --- | --- |
+| Icon loading (`AndroidDesk.tsx` `loadApps`) | every missing icon in one request (~25 s), shown only if the page had not changed meanwhile | batches of 40, each shown as it arrives |
+
+- The icons were fetched (112 in `~/.cache/android-desk/icons`) but the grid kept the letters.
+- Files: `apps/desktop/src/renderer/components/AndroidDesk.tsx`.
+
+## Tested
+
+- phone-media tests: 4 pass (new: sound playing with a stopped session; the app's own sound ignored).
+- `POLL_SCRIPT` on the phone (TECNO LG7n, Android 12) while YouTube played: "Playing in YouTube".
+- tsc passes.
+
+Not tested: the icon grid and the taskbar in the installed app.
+
+Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 91), `apps/browser-extension/manifest.json` (0.13.3.20).
+
 # MeshDrop v0.13.3-nightly.20261213.19 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.19` · Base: `nightly-0.13.3-nightly.20261213.18`

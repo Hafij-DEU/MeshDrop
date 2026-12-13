@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { parsePhoneSession, PhoneMedia } from '../src/main/phone-media.ts';
+import { AUDIO_MARK, parsePhoneSession, PhoneMedia } from '../src/main/phone-media.ts';
 
 const playing = `
   Media button session is example.music/Player/1
@@ -16,10 +16,19 @@ it('parses Android playback, including a comma in the title', () => {
   expect(parsePhoneSession('phone', 'Pixel', playing.replace('active=true', 'active=false'))).toBeNull();
 });
 
+it('shows an app whose sound plays while its session says stopped', () => {
+  const stopped = playing.replace('active=true', 'active=false').replace('PLAYING(3)', 'STOPPED(1)');
+  const dump = `${stopped}${AUDIO_MARK}\npid 99 io.github.hafijbge.meshdrop\npid 30636 app.morphe.android.youtube\n`;
+  expect(parsePhoneSession('phone', 'Pixel', dump)).toMatchObject({
+    package: 'app.morphe.android.youtube', status: 'Playing', title: 'Playing in YouTube', artist: 'YouTube',
+  });
+  expect(parsePhoneSession('phone', 'Pixel', `${stopped}${AUDIO_MARK}\n`)).toBeNull();
+});
+
 it('uses only authorized devices, dispatches media keys and clears state when disabled', async () => {
   const run = vi.fn(async (args: string[]) => {
     if (args[0] === 'devices') return 'List of devices attached\nunknown unauthorized\nphone device model:My_Phone\n';
-    if (args.includes('dumpsys')) return playing;
+    if (args.some((a) => a.includes('dumpsys'))) return playing;
     return '';
   });
   const update = vi.fn();
@@ -42,7 +51,7 @@ it('uses only authorized devices, dispatches media keys and clears state when di
 it('keeps separate tablet and phone controls and targets the chosen player', async () => {
   const run = vi.fn(async (args: string[]) => {
     if (args[0] === 'devices') return 'phone device model:TECNO\ntablet device model:Redmi_Pad\n';
-    if (args.includes('dumpsys')) return args.includes('tablet') ? playing.replace('Song, live', 'Tablet song') : playing;
+    if (args.some((a) => a.includes('dumpsys'))) return args.includes('tablet') ? playing.replace('Song, live', 'Tablet song') : playing;
     return '';
   });
   const media = new PhoneMedia(() => {}, run);

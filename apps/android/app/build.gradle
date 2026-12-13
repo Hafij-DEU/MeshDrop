@@ -32,8 +32,8 @@ android {
         applicationId 'io.github.hafijbge.meshdrop'
         minSdk 29
         targetSdk 35
-        versionCode 90
-        versionName '0.13.3-nightly.20261213.19'
+        versionCode 91
+        versionName '0.13.3-nightly.20261213.20'
         buildConfigField 'String', 'GDRIVE_CLIENT_ID', "\"${gdClientId.replace('"', '\\"')}\""
         buildConfigField 'String', 'GDRIVE_CLIENT_SECRET', "\"${gdClientSecret.replace('"', '\\"')}\""
     }

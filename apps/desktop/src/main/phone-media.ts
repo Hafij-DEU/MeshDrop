@@ -26,7 +26,25 @@ export interface PhoneSession {
   actions: number;
 }
 
-export function parsePhoneSession(serial: string, model: string, dump: string): PhoneSession | null {
+/** Marks the playing-audio part of the poll's output (after the media sessions). */
+export const AUDIO_MARK = '@@MESHDROP_AUDIO@@';
+
+/**
+ * One adb shell call: the media sessions, then "pid PID PACKAGE" for each app whose media sound is
+ * playing now (`dumpsys audio`). Some players (modded YouTube while showing a video) play with their
+ * session left stopped and inactive; the second part still shows them.
+ */
+export const POLL_SCRIPT = `dumpsys media_session; echo ${AUDIO_MARK}; for p in $(dumpsys audio | grep 'state:started' | grep -E 'usage=USAGE_(MEDIA|GAME)' | sed -n 's/.*u\\/pid:[0-9]*\\/\\([0-9]*\\) .*/\\1/p'); do echo "pid $p $(tr '\\0' ' ' < /proc/$p/cmdline | cut -d' ' -f1)"; done`;
+
+/** "com.example.my_app" -> "My App" (the last part of the name that says something). */
+function appName(pkg: string): string {
+  const skip = new Set(['com', 'org', 'net', 'io', 'app', 'apps', 'android', 'google', 'mobile', 'client', 'morphe', 'vanced', 'revanced']);
+  const part = pkg.split('.').filter((p) => !skip.has(p)).pop() ?? pkg;
+  return part.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).replace(/^Youtube/, 'YouTube');
+}
+
+export function parsePhoneSession(serial: string, model: string, full: string): PhoneSession | null {
+  const [dump = '', audio = ''] = full.split(AUDIO_MARK);
   const preferred = /^\s*Media button session is\s+(\S+?)\//m.exec(dump)?.[1];
   const records = dump.split(/^\s*package=/m).slice(1).flatMap((block): PhoneSession[] => {
     if (!/^\s*active=true\s*$/m.test(block)) return [];
@@ -41,8 +59,19 @@ export function parsePhoneSession(serial: string, model: string, dump: string): 
       actions: Number(/\bactions=(\d+)\b/.exec(state[2]!)?.[1] ?? 0),
     }];
   });
-  return records.find((item) => item.status === 'Playing' && item.package === preferred)
-    ?? records.find((item) => item.status === 'Playing') ?? records.find((item) => item.package === preferred) ?? records[0] ?? null;
+  const playing = records.find((item) => item.status === 'Playing' && item.package === preferred) ?? records.find((item) => item.status === 'Playing');
+  if (playing) return playing;
+  // sound playing without a session that says so: the app's name, and media keys (they reach it as
+  // the media-button session) rather than its session's old title
+  const sounding = [...audio.matchAll(/^pid \d+ ([A-Za-z][\w.]*)\s*$/gm)].map((m) => m[1]!.split(':')[0]!)
+    .find((pkg) => pkg.includes('.') && pkg !== 'io.github.hafijbge.meshdrop');
+  if (sounding) {
+    return {
+      serial, model, package: sounding, status: 'Playing', title: `Playing in ${appName(sounding)}`, artist: appName(sounding), album: '',
+      actions: actions.PlayPause[0] | actions.Next[0] | actions.Previous[0],
+    };
+  }
+  return records.find((item) => item.package === preferred) ?? records[0] ?? null;
 }
 
 const adb = async (args: string[]) => (await exec('adb', args, { timeout: 3500, maxBuffer: 2 * 1024 * 1024, windowsHide: true })).stdout;
@@ -131,7 +160,7 @@ export class PhoneMedia {
       return serial && state === 'device' ? [{ serial, model }] : [];
     }).sort((a, b) => Number(b.serial === prior) - Number(a.serial === prior));
     const result = await Promise.all(devices.map(async ({ serial, model }) => {
-      const dump = await this.run(['-s', serial, 'shell', 'dumpsys', 'media_session']).catch(() => '');
+      const dump = await this.run(['-s', serial, 'shell', POLL_SCRIPT]).catch(() => '');
       return parsePhoneSession(serial, model, dump);
     }));
     return result.filter((session): session is PhoneSession => session !== null);

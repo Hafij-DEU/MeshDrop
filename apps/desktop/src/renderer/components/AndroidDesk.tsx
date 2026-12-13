@@ -219,12 +219,16 @@ export function AndroidDeskView({
         setLoading(false);
         if (!window.meshdrop.deskIcons) return;
         const pkgs = list.map((a) => a.pkg).filter((p) => !iconCache.has(p));
-        // cached icons at once, then the missing ones from the phone
-        for (const fetch of [false, true]) {
-          const got = await window.meshdrop.deskIcons(s, pkgs.filter((p) => !iconCache.has(p)), fetch).catch(() => ({}) as Record<string, string>);
+        // cached icons at once, then the missing ones from the phone, 40 at a time so they show as
+        // they come (all at once took ~25 s of letters, and a page change in between lost them)
+        const ask = async (want: string[], fetch: boolean) => {
+          const got = await window.meshdrop.deskIcons!(s, want, fetch).catch(() => ({}) as Record<string, string>);
           for (const [k, v] of Object.entries(got)) iconCache.set(k, v);
-          if (seq === loadSeq.current) setIconTick((n) => n + 1);
-        }
+          setIconTick((n) => n + 1);
+        };
+        await ask(pkgs, false);
+        const missing = pkgs.filter((p) => !iconCache.has(p));
+        for (let i = 0; i < missing.length; i += 40) await ask(missing.slice(i, i + 40), true);
       })
       .catch(() => {
         if (seq === loadSeq.current) setLoading(false);
