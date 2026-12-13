@@ -231,6 +231,7 @@ final class MediaCast {
             throw new IOException("The microphone is busy.");
         }
         try {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO);
             r.startRecording();
             // adb shell setprop log.tag.MeshDropTrace DEBUG turns on per-stage timing for this session
             Trace.on = android.util.Log.isLoggable("MeshDropTrace", android.util.Log.DEBUG);
@@ -265,6 +266,9 @@ final class MediaCast {
             throw new IOException("The phone's sound cannot be captured now.");
         }
         try {
+            // audio priority: with MeshDrop in the background (another app open) a normal thread was
+            // starved for CPU, fell behind, and the PC heard gaps
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO);
             r.startRecording();
             byte[] buf = new byte[RATE / 50 * 4]; // 20 ms of stereo
             while (!stop.getAsBoolean() && projection != null) {

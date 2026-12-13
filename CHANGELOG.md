@@ -1,3 +1,20 @@
+# MeshDrop v0.13.3-nightly.20261213.21 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.21` · Base: `nightly-0.13.3-nightly.20261213.20`
+
+## Fixed (Android): sound breaks up when another app is opened
+
+| Component | .20 | Now |
+| --- | --- | --- |
+| Sound and mic capture threads (`MediaCast.sound`, `MediaCast.mic`) | normal thread priority | `THREAD_PRIORITY_URGENT_AUDIO` |
+
+- Cause: with MeshDrop in the background, the capture and Opus encoding thread got less CPU and fell behind. The `.19` stats showed the gaps climbing from 6 to 21 while the stream was otherwise steady at real time.
+- Files: `apps/android/app/src/main/java/io/github/hafijbge/meshdrop/MediaCast.java`.
+
+Not tested: needs the new APK.
+
+Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 92), `apps/browser-extension/manifest.json` (0.13.3.21). No deb for this nightly: the PC side is unchanged from `.20`.
+
 # MeshDrop v0.13.3-nightly.20261213.20 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.20` · Base: `nightly-0.13.3-nightly.20261213.19`
