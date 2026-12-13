@@ -65,3 +65,56 @@ describe('Device files WebDAV bridge', () => {
     expect((await fetch(dev + 'Phone', { method: 'DELETE' })).status).toBe(405);
   });
 });
+
+describe('Device files WebDAV bridge over a slow link', () => {
+  // a link with 20 to 60 ms of delay per request, answers arriving out of order
+  const slow = (dir: string) => {
+    const roots = [{ name: 'Phone', dir }];
+    let flight = 0;
+    let maxFlight = 0;
+    const dav = new FsDav(
+      async (_id, msg) => {
+        flight++;
+        maxFlight = Math.max(maxFlight, flight);
+        await new Promise((ok) => setTimeout(ok, 20 + Math.random() * 40));
+        flight--;
+        return fsReply(true, roots, msg);
+      },
+      () => [{ deviceId: 'a'.repeat(64), alias: 'Pad' }],
+      tmp(),
+      0,
+    );
+    daves.push(dav);
+    return { dav, maxFlight: () => maxFlight };
+  };
+
+  it('downloads and uploads big files correctly, with several pieces in flight', async () => {
+    const d = tmp();
+    const size = FS_READ * 9 + 1234; // a short last piece
+    const body = Buffer.alloc(size);
+    for (let i = 0; i < size; i++) body[i] = (i * 31 + (i >> 8)) & 255;
+    writeFileSync(join(d, 'big.bin'), body);
+    const { dav, maxFlight } = slow(d);
+    const base = (await dav.start()).replace(/^dav:/, 'http:') + 'Pad/Phone/';
+
+    const t0 = Date.now();
+    const got = Buffer.from(await (await fetch(base + 'big.bin')).arrayBuffer());
+    const down = Date.now() - t0;
+    expect(got.equals(body)).toBe(true);
+    if (!process.env.DAV_TIMING) expect(maxFlight()).toBeGreaterThan(1);
+
+    const part = Buffer.from(await (await fetch(base + 'big.bin', { headers: { Range: `bytes=${FS_READ + 5}-${FS_READ * 3 + 9}` } })).arrayBuffer());
+    expect(part.equals(body.subarray(FS_READ + 5, FS_READ * 3 + 10))).toBe(true);
+
+    const t1 = Date.now();
+    const put = await fetch(base + 'up.bin', { method: 'PUT', body });
+    const up = Date.now() - t1;
+    expect(put.status).toBe(201);
+    expect(readFileSync(join(d, 'up.bin')).equals(body)).toBe(true);
+    expect(existsSync(join(d, 'up.bin.meshdrop-part'))).toBe(false);
+    if (process.env.DAV_TIMING) writeFileSync(process.env.DAV_TIMING, `${process.env.DAV_WIN} ${down} ${up}\n`, { flag: 'a' });
+    console.log(`slow link, ${(size / 1e6).toFixed(1)} MB: download ${down} ms, upload ${up} ms, max in flight ${maxFlight()}`);
+    // one piece at a time would need about 10 downloads x 40 ms and 30 uploads x 40 ms of waiting
+    expect(down).toBeLessThan(900);
+  }, 30_000);
+});

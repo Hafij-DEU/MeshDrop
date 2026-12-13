@@ -14,6 +14,12 @@ export interface DavDevice {
   alias: string;
 }
 
+/**
+ * Pieces in flight at once. One piece at a time made the speed one piece per round trip of the mesh
+ * link (a 512 KB read every 30 to 80 ms on Wi-Fi); a few at once keep the link busy.
+ */
+export const DAV_WINDOW = 4;
+
 /** The port the bridge tries first, so sidebar bookmarks keep working across restarts. */
 export const DAV_PORT = 47820;
 
@@ -297,16 +303,38 @@ export class FsDav {
       ...(status === 206 ? { 'Content-Range': `bytes ${start}-${end}/${e.size}` } : {}),
     });
     if (head || len === 0) return void res.end();
-    let off = start;
     let closed = false;
     res.on('close', () => (closed = true));
-    while (off <= end && !closed) {
-      const want = Math.min(FS_READ, end - off + 1);
-      const r = await this.#fs(p.deviceId!, { op: 'read', path: p.vpath, off, len: want }, 60_000);
-      const data = Buffer.from(String(r.data ?? ''), 'base64');
-      if (data.length === 0) break;
-      if (!res.write(data)) await new Promise<void>((ok) => res.once('drain', ok).once('close', ok));
-      off += data.length;
+    // read ahead: up to DAV_WINDOW pieces requested, written in order
+    const ahead: Promise<Buffer>[] = [];
+    const piece = (at: number) => {
+      const want = Math.min(FS_READ, end - at + 1);
+      const job = this.#fs(p.deviceId!, { op: 'read', path: p.vpath, off: at, len: want }, 60_000).then((r) => Buffer.from(String(r.data ?? ''), 'base64'));
+      job.catch(() => undefined); // an error is raised where the piece is awaited
+      return job;
+    };
+    let next = start;
+    let sent = start;
+    try {
+      while (!closed && sent <= end) {
+        while (ahead.length < DAV_WINDOW && next <= end) {
+          ahead.push(piece(next));
+          next += Math.min(FS_READ, end - next + 1);
+        }
+        const data = await ahead.shift()!;
+        if (data.length === 0) break;
+        if (!res.write(data)) await new Promise<void>((ok) => res.once('drain', ok).once('close', ok));
+        // a short piece (the phone sent less than asked): continue from where it stopped
+        if (data.length < Math.min(FS_READ, end - sent + 1)) {
+          sent += data.length;
+          ahead.length = 0;
+          next = sent;
+        } else {
+          sent += data.length;
+        }
+      }
+    } finally {
+      await Promise.allSettled(ahead);
     }
     res.end();
   }
@@ -315,6 +343,14 @@ export class FsDav {
     let off = 0;
     let pend: Buffer[] = [];
     let pendLen = 0;
+    // pieces in flight. The first (offset 0) goes alone: it creates the part file; the last (done) waits
+    // for all the others, because it moves the file into place
+    const flying = new Set<Promise<unknown>>();
+    let failed: unknown;
+    const settle = async () => {
+      await Promise.allSettled([...flying]);
+      if (failed) throw failed;
+    };
     const flush = async (done: boolean) => {
       const all = Buffer.concat(pend, pendLen);
       pend = [];
@@ -322,8 +358,20 @@ export class FsDav {
       for (let i = 0; i < all.length || (done && i === 0); i += FS_WRITE) {
         const piece = all.subarray(i, i + FS_WRITE);
         const last = done && i + FS_WRITE >= all.length;
-        await this.#fs(p.deviceId!, { op: 'write', path: p.vpath, off, data: piece.toString('base64'), done: last }, 60_000);
+        const at = off;
         off += piece.length;
+        const send = () => this.#fs(p.deviceId!, { op: 'write', path: p.vpath, off: at, data: piece.toString('base64'), done: last }, 60_000);
+        if (at === 0 || last) {
+          await settle();
+          await send();
+        } else {
+          while (flying.size >= DAV_WINDOW) await Promise.race([...flying]).catch(() => undefined);
+          if (failed) throw failed;
+          const job: Promise<unknown> = send().catch((e: unknown) => {
+            failed ??= e;
+          }).finally(() => flying.delete(job));
+          flying.add(job);
+        }
         if (last) break;
       }
     };

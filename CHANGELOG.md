@@ -1,3 +1,21 @@
+# MeshDrop v0.13.3-nightly.20261213.26 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.26` · Base: `nightly-0.13.3-nightly.20261213.25`
+
+## Improved (Ubuntu desktop): phone files through the WebDAV address
+
+| Component | .25 | Now |
+| --- | --- | --- |
+| `fsdav.ts` download (`#get`) | one 512 KB piece asked, awaited, then the next | `DAV_WINDOW` = 4 pieces requested ahead, written in order |
+| `fsdav.ts` upload (`#put`) | one 160 KB piece at a time | up to 4 pieces in flight; the first (offset 0) alone, the last (`done`) after all others |
+
+- Not converted to Rust. The bridge is a `127.0.0.1` front for the mesh link: the bytes still go through the controller, so Rust there would gain almost nothing. The slowness was one round trip of the link per piece, and the fix is in TypeScript.
+- Tested on the PC with a link simulated at 20 to 60 ms per request, answers out of order, 4.7 MB: download 515 ms -> 190 ms (2.7x), upload 1315 ms -> 406 ms (3.2x). Whole-file and range downloads and the upload are byte-identical to the source. `fsdav` and `fsshare` tests: all pass.
+- Not tested: on a real phone over Wi-Fi. The phone is unchanged from `.25`.
+- Files: `apps/desktop/src/main/fsdav.ts`, `apps/desktop/test/fsdav.test.ts` (new slow-link test).
+
+Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 97), `apps/browser-extension/manifest.json` (0.13.3.26).
+
 # MeshDrop v0.13.3-nightly.20261213.25 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.25` · Base: `nightly-0.13.3-nightly.20261213.24`
