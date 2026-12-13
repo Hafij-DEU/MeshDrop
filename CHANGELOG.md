@@ -1,3 +1,21 @@
+# MeshDrop v0.13.3-nightly.20261213.13 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.13` · Base: `nightly-0.13.3-nightly.20261213.12`
+
+## Fixed (Ubuntu desktop): phone camera lag in camera apps
+
+- Cause: the PipeWire camera from .11 sent frames without a timestamp. Apps that pace frames by time (GNOME Camera, anything GStreamer-based) got every frame stamped `0.006 s` and showed them late or in bursts.
+- Now each buffer carries a header with its time (`CLOCK_MONOTONIC`) and number, as GStreamer's `pipewiresink` did.
+- Check: through `pipewiresrc ! fakesink sync=true`, .12 gave the same pts on every frame. The new build gives rising pts at the same 32 frames a second.
+- File: `apps/desktop/native/helper/src/pw_camera.rs` (`header_meta`; `process` writes the raw buffer).
+
+## Improved (desktop): close button on page change notes
+
+- The New/Modified note at the top of a changed page has a ✕. Closed, it stays closed until a later nightly changes that page again (kept per page in local storage).
+- Files: `apps/desktop/src/renderer/components/ReleaseNotes.tsx` (`PageChanges`), `apps/desktop/src/renderer/styles.css` (`.page-changes-close`).
+
+Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 84), `apps/browser-extension/manifest.json` (0.13.3.13).
+
 # MeshDrop v0.13.3-nightly.20261213.12 (local nightly)
 
 Tag:  · Base: 

@@ -65,6 +65,25 @@ fn buffers(size: u32, stride: u32) -> Vec<u8> {
     }))
 }
 
+/// Asks for a header on each buffer: its time and number (apps such as GNOME Camera pace frames by it).
+fn header_meta() -> Vec<u8> {
+    use spa::sys::*;
+    bytes(Value::Object(Object {
+        type_: SPA_TYPE_OBJECT_ParamMeta,
+        id: SPA_PARAM_Meta,
+        properties: vec![
+            prop(SPA_PARAM_META_type, Value::Id(spa::utils::Id(SPA_META_Header))),
+            prop(SPA_PARAM_META_size, Value::Int(std::mem::size_of::<spa_meta_header>() as i32)),
+        ],
+    }))
+}
+
+fn monotonic_ns() -> i64 {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    ts.tv_sec * 1_000_000_000 + ts.tv_nsec
+}
+
 fn serve(node: &str, description: &str, width: u32, height: u32, latest: Latest, rx: pw::channel::Receiver<()>) -> Result<()> {
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None)?;
@@ -84,28 +103,47 @@ fn serve(node: &str, description: &str, width: u32, height: u32, latest: Latest,
     let stride = width * 2;
     let size = stride * height;
     let _listener = stream
-        .add_local_listener_with_user_data(latest)
+        .add_local_listener_with_user_data((latest, 0u64))
         .param_changed(move |stream, _, id, param| {
             if id == spa::param::ParamType::Format.as_raw() && param.is_some() {
-                let b = buffers(size, stride);
-                if let Some(pod) = Pod::from_bytes(&b) {
-                    let _ = stream.update_params(&mut [pod]);
+                let (b, m) = (buffers(size, stride), header_meta());
+                if let (Some(b), Some(m)) = (Pod::from_bytes(&b), Pod::from_bytes(&m)) {
+                    let _ = stream.update_params(&mut [b, m]);
                 }
             }
         })
-        .process(move |stream, latest| {
-            let Some(mut buffer) = stream.dequeue_buffer() else { return };
-            let frame = latest.lock().ok().and_then(|f| f.clone());
-            let Some(data) = buffer.datas_mut().first_mut() else { return };
-            let mut n = 0;
-            if let (Some(frame), Some(slice)) = (frame, data.data()) {
-                n = frame.len().min(slice.len());
-                slice[..n].copy_from_slice(&frame[..n]);
+        .process(move |stream, state: &mut (Latest, u64)| {
+            // the raw buffer: the header meta is not reachable through pipewire-rs for writing
+            unsafe {
+                let raw = pw::sys::pw_stream_dequeue_buffer(stream.as_raw_ptr());
+                if raw.is_null() {
+                    return;
+                }
+                let buf = (*raw).buffer;
+                let frame = state.0.lock().ok().and_then(|f| f.clone());
+                let mut n = 0u32;
+                if (*buf).n_datas > 0 {
+                    let d = &mut *(*buf).datas;
+                    if let (Some(frame), false) = (frame, d.data.is_null()) {
+                        n = (frame.len() as u32).min(d.maxsize);
+                        std::ptr::copy_nonoverlapping(frame.as_ptr(), d.data as *mut u8, n as usize);
+                    }
+                    let c = &mut *d.chunk;
+                    c.offset = 0;
+                    c.stride = stride as i32;
+                    c.size = n;
+                }
+                let h = spa::sys::spa_buffer_find_meta_data(buf, spa::sys::SPA_META_Header, std::mem::size_of::<spa::sys::spa_meta_header>()) as *mut spa::sys::spa_meta_header;
+                if !h.is_null() {
+                    (*h).flags = 0;
+                    (*h).offset = 0;
+                    (*h).pts = monotonic_ns();
+                    (*h).dts_offset = 0;
+                    (*h).seq = state.1;
+                }
+                state.1 += 1;
+                pw::sys::pw_stream_queue_buffer(stream.as_raw_ptr(), raw);
             }
-            let chunk = data.chunk_mut();
-            *chunk.offset_mut() = 0;
-            *chunk.stride_mut() = stride as i32;
-            *chunk.size_mut() = n as u32;
         })
         .register()?;
     let f = format(width, height);

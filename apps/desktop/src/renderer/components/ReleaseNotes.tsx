@@ -8,6 +8,12 @@ interface PageChange { page: PageId; kind: Stamp; text: string }
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.3-nightly.20261213.13',
+    changes: [
+      { page: 'Webcam', kind: 'modified', text: 'The phone camera no longer lags in camera apps: each frame now carries its real time, so apps show frames as they come.' },
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261213.11',
     changes: [
       { page: 'Webcam', kind: 'modified', text: 'The phone camera on this PC now runs in Rust, GStreamer no longer needed: the phone shows as its own camera in call apps, and switching Back/Front keeps the same picture size, so apps keep showing it.' },
@@ -58,6 +64,13 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.3-nightly.20261213.13',
+    items: [
+      ['Fixed', 'Phone as webcam: no more lag in camera apps such as GNOME Camera.'],
+      ['Improved', 'The change note on a page can be closed with its ✕ button. It comes back only when a later version changes that page again.'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261213.12',
     items: [
@@ -339,9 +352,31 @@ export function PageStamp({ page }: { page: PageId }) {
 /** On the page itself: exactly what this nightly line changed in it. */
 export function PageChanges({ page }: { page: PageId }) {
   const changes = changesFor(page);
-  if (!useBadgeVisible(changes.length > 0)) return null;
+  // closed with its ✕: stays closed until a later nightly changes this page again
+  const key = `meshdrop.pageNoteClosed.${page}`;
+  const latest = changes[0]?.version ?? '';
+  const [closed, setClosed] = useState(() => {
+    try {
+      return localStorage.getItem(key) === latest;
+    } catch {
+      return false;
+    }
+  });
+  const visible = useBadgeVisible(changes.length > 0);
+  if (!visible || closed) return null;
+  const close = () => {
+    try {
+      localStorage.setItem(key, latest);
+    } catch {
+      // private storage off: closed for this visit only
+    }
+    setClosed(true);
+  };
   return (
     <div className="page-changes" role="note">
+      <button type="button" className="page-changes-close" aria-label="Close" title="Close" onClick={close}>
+        ✕
+      </button>
       {changes.map((c) => (
         <p key={c.version + c.text}>
           <StampTag kind={c.kind} /> {c.text} <span className="muted">({c.version})</span>
