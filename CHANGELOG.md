@@ -1,3 +1,44 @@
+# MeshDrop v0.13.3-nightly.20261213.6 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.6` · Base: `nightly-0.13.3-nightly.20261213.5`
+
+## Moved to Rust in this build (Ubuntu desktop)
+
+The last three Python helpers are now subcommands of the Rust program **meshdrop-helper** (`apps/desktop/native/helper`). Each one keeps the old helper's input and output exactly. The Python script stays as a fallback when the binary is missing.
+
+| Feature | Before | Now |
+| --- | --- | --- |
+| Control this PC from the phone (remote mouse and keyboard, through GNOME's RemoteDesktop portal) | `meshdrop-input.py` (Python) | `meshdrop-helper remote-input` |
+| Bluetooth links with phones and PCs (BlueZ RFCOMM profile, bonded list, dial, Bluetooth audio, scanning and busy state) | `meshdrop-bt.py` (Python) | `meshdrop-helper bluetooth` |
+| Shared keyboard and mouse (reads /dev/input, virtual pointer through /dev/uinput, edges, switch shortcut) | `meshdrop-evdev.py` (Python) | `meshdrop-helper kvm-capture` |
+
+Files changed:
+- New: `apps/desktop/native/helper/src/remote_input.rs`, `src/bluetooth.rs`, `src/kvm_capture.rs`.
+- `apps/desktop/native/helper/src/main.rs`: three new subcommands.
+- `apps/desktop/src/main/remote.ts`: remote input starts the helper.
+- `apps/desktop/src/main/bluetooth.ts`: Bluetooth starts the helper.
+- `apps/desktop/src/main/controller.ts`: shared keyboard and mouse starts the helper.
+- `apps/desktop/src/main/main.ts`: passes the helper path to all three.
+- What's new now lists build .5's three changes one per line.
+- Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 77), `apps/browser-extension/manifest.json` (0.13.3.6).
+
+Differences from the Python helpers:
+- Shared keyboard and mouse reads GNOME's pointer settings with the `gsettings` command, when the dconf database changes, instead of through PyGObject.
+- The `MESHDROP_EVDEV_OPENER` restart path is not ported. The app does not set it.
+
+Tested:
+- Rust unit tests: 8 pass, including the kernel ioctl numbers and the shortcut parser.
+- Shared keyboard and mouse: a fake uinput mouse drove the Python and Rust helpers the same way. The output was identical: start, edge activation, motion, click, wheel, release.
+- Bluetooth: a test build under another UUID, so it could run next to the installed MeshDrop. It registered with BlueZ and reported audio, busy and scanning. Earbuds and headphones were left out of the bonded list. A dial to an unknown device answered "not paired". The profile was removed when stdin closed.
+- Remote input: started from the saved portal token without a GNOME prompt, saved the new token, and sent pointer moves without errors.
+- Desktop typecheck passes. 176 of 185 desktop tests pass.
+
+Not tested: a real Bluetooth connection with a phone, a real touchpad, or the switch shortcut keys.
+
+Not changed: Android app code.
+
+Known, already in 0.13.2: 9 translation-completeness tests fail (untranslated strings).
+
 # MeshDrop v0.13.3-nightly.20261213.5 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.5` · Base: `nightly-0.13.3-nightly.20261213.4`

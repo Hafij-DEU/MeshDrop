@@ -20,6 +20,8 @@ export interface BluezOptions {
   script: string;
   /** Tests: another interpreter or fake helper. */
   python?: string;
+  /** The Rust helper (meshdrop-helper bluetooth), which replaced the Python script; the script stays as a fallback. */
+  helper?: string;
 }
 
 /** A device playing its sound on this PC as Bluetooth audio. */
@@ -215,7 +217,8 @@ export function bluezPlatform(opts: BluezOptions): BluezPlatform {
 
   return {
     async listen(cb) {
-      if (!existsSync(opts.script)) throw new Error('Bluetooth is not installed in this build.');
+      const native = !opts.python && opts.helper && existsSync(opts.helper) ? opts.helper : null;
+      if (!native && !existsSync(opts.script)) throw new Error('Bluetooth is not installed in this build.');
       stop();
       dir = mkdtempSync(join(tmpdir(), 'meshdrop-bt-')); // 0700: only this user reaches the bridge
       const sock = join(dir, 'bridge');
@@ -225,7 +228,9 @@ export function bluezPlatform(opts: BluezOptions): BluezPlatform {
         srv.once('error', reject);
         srv.listen(sock, () => resolve());
       });
-      const p = spawn(opts.python ?? 'python3', [opts.script, sock], { stdio: ['pipe', 'pipe', 'ignore'] });
+      const p = native
+        ? spawn(native, ['bluetooth', sock], { stdio: ['pipe', 'pipe', 'ignore'] })
+        : spawn(opts.python ?? 'python3', [opts.script, sock], { stdio: ['pipe', 'pipe', 'ignore'] });
       proc = p;
       await new Promise<void>((resolve, reject) => {
         let settled = false;

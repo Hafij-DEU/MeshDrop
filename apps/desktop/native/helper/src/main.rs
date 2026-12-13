@@ -7,10 +7,17 @@
 //!   meshdrop-phone-media.py).
 //! - `adb-discovery`: a JSON list of paired ADB names on stdin, the matching Avahi announcements of
 //!   `_adb-tls-connect._tcp` as JSON on stdout (was meshdrop-adb-discovery.py).
+//! - `remote-input TOKEN_FILE`: input from a phone through the RemoteDesktop portal (was
+//!   meshdrop-input.py).
+//! - `bluetooth SOCKET`: the MeshDrop RFCOMM profile with BlueZ (was meshdrop-bt.py).
+//! - `kvm-capture`: shared keyboard and mouse from /dev/input (was meshdrop-evdev.py).
 
 mod adb_discovery;
+mod bluetooth;
 mod camera_sink;
+mod kvm_capture;
 mod phone_media;
+mod remote_input;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -18,7 +25,10 @@ fn main() {
         Some("camera-sink") => camera_sink::run(&args[1..]),
         Some("phone-media") => phone_media::run(),
         Some("adb-discovery") => adb_discovery::run(),
-        _ => Err(anyhow::anyhow!("usage: meshdrop-helper camera-sink|phone-media|adb-discovery")),
+        Some("remote-input") => remote_input::run(&args[1..]),
+        Some("bluetooth") => bluetooth::run(&args[1..]),
+        Some("kvm-capture") => kvm_capture::run(),
+        _ => Err(anyhow::anyhow!("usage: meshdrop-helper camera-sink|phone-media|adb-discovery|remote-input|bluetooth|kvm-capture")),
     };
     if let Err(error) = result {
         eprintln!("meshdrop-helper: {error:#}");

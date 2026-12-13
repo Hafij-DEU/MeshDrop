@@ -23,17 +23,23 @@ class InputHelper {
 
   readonly script: string;
   readonly tokenFile: string;
+  /** The Rust helper (meshdrop-helper remote-input), which replaced the Python script; the script stays as a fallback. */
+  readonly helper: string | undefined;
 
-  constructor(script: string, tokenFile: string) {
+  constructor(script: string, tokenFile: string, helper?: string) {
     this.script = script;
     this.tokenFile = tokenFile;
+    this.helper = helper;
   }
 
   #start(): Promise<void> {
     if (this.#ready) return this.#ready;
     this.#ready = new Promise<void>((resolve, reject) => {
-      if (!existsSync(this.script)) return reject(new Error('Remote control is not installed in this build.'));
-      const p = spawn('python3', [this.script, this.tokenFile], { stdio: ['pipe', 'pipe', 'ignore'] });
+      const native = this.helper && existsSync(this.helper) ? this.helper : null;
+      if (!native && !existsSync(this.script)) return reject(new Error('Remote control is not installed in this build.'));
+      const p = native
+        ? spawn(native, ['remote-input', this.tokenFile], { stdio: ['pipe', 'pipe', 'ignore'] })
+        : spawn('python3', [this.script, this.tokenFile], { stdio: ['pipe', 'pipe', 'ignore'] });
       this.#proc = p;
       let buf = '';
       let settled = false;
@@ -338,8 +344,8 @@ export function mediaPlatform(helper?: string): Required<Pick<Platform, 'capture
 }
 
 /** The M10 part of the Electron platform. */
-export function remotePlatform(opts: { home: string; script: string; inbox: () => string; openUrl: (u: string) => Promise<void> }): Required<Pick<Platform, 'input' | 'laser' | 'pcAction' | 'apps' | 'openApp' | 'ring' | 'openUrl' | 'status' | 'dispose'>> {
-  const input = new InputHelper(opts.script, join(opts.home, 'input-token'));
+export function remotePlatform(opts: { home: string; script: string; helper?: string; inbox: () => string; openUrl: (u: string) => Promise<void> }): Required<Pick<Platform, 'input' | 'laser' | 'pcAction' | 'apps' | 'openApp' | 'ring' | 'openUrl' | 'status' | 'dispose'>> {
+  const input = new InputHelper(opts.script, join(opts.home, 'input-token'), opts.helper);
   const laser = new Laser();
   let ringing: ChildProcess | null = null;
   let ringLoop = false;

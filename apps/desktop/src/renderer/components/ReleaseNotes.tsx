@@ -2,9 +2,19 @@ import { useEffect, useRef, useState } from 'react';
 
 const releases = [
   {
+    version: '0.13.3-nightly.20261213.6',
+    items: [
+      ['Rust', 'Control this PC from the phone (remote mouse and keyboard) now runs in Rust instead of Python.'],
+      ['Rust', 'Bluetooth links with phones and PCs now run in Rust instead of Python.'],
+      ['Rust', 'Shared keyboard and mouse (moving the pointer onto a phone) now runs in Rust instead of Python.'],
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261213.5',
     items: [
-      ['Rust', 'The phone webcam, the phone media player for media keys, and wireless ADB discovery now run in a Rust helper.'],
+      ['Rust', 'Phone webcam on the PC now runs in Rust instead of GStreamer.'],
+      ['Rust', 'Phone music in GNOME media controls now runs in Rust instead of Python.'],
+      ['Rust', 'Reconnecting wireless ADB phones now runs in Rust instead of Python.'],
     ],
   },
   {

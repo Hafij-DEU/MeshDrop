@@ -355,13 +355,14 @@ const platform: Platform = {
         home: HOME,
         // packaged: resources/meshdrop-input.py; from the source tree: build/
         script: app.isPackaged ? join(process.resourcesPath, 'meshdrop-input.py') : join(__dirname, '../../build/meshdrop-input.py'),
+        helper: nativeHelper(),
         inbox: () => ctl().state().settings.inbox,
         openUrl: (u) => shell.openExternal(u),
       })),
   // sound, camera and microphone go through PipeWire: Linux only for now (absent: the UI says so)
   ...(WIN ? {} : mediaPlatform(nativeHelper())),
   // shared keyboard and mouse: reads /dev/input (Linux; packaged: resources/meshdrop-evdev.py)
-  ...(WIN || TEST ? {} : { kvmCaptureScript: app.isPackaged ? join(process.resourcesPath, 'meshdrop-evdev.py') : join(__dirname, '../../build/meshdrop-evdev.py') }),
+  ...(WIN || TEST ? {} : { kvmCaptureScript: app.isPackaged ? join(process.resourcesPath, 'meshdrop-evdev.py') : join(__dirname, '../../build/meshdrop-evdev.py'), kvmCaptureHelper: nativeHelper() }),
   openWindow: (url) => {
     // the watch-party player: an ordinary web page in its own window (no app powers)
     const w = new BrowserWindow({ width: 1280, height: 800, title: t('Watch party'), autoHideMenuBar: true, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } });
@@ -992,7 +993,7 @@ async function startController(): Promise<void> {
     if (transports.length > 0) engineOptions.addons = transports;
   }
   // M14: Bluetooth links through BlueZ (Linux; e2e tests run without a radio)
-  const bt = WIN || TEST ? undefined : bluezPlatform({ script: app.isPackaged ? join(process.resourcesPath, 'meshdrop-bt.py') : join(__dirname, '../../build/meshdrop-bt.py') });
+  const bt = WIN || TEST ? undefined : bluezPlatform({ script: app.isPackaged ? join(process.resourcesPath, 'meshdrop-bt.py') : join(__dirname, '../../build/meshdrop-bt.py'), helper: nativeHelper() });
   // M14: hotspots and the tether guard through NetworkManager (Linux desktops)
   const net = process.platform === 'linux' && !TEST ? (onChange: () => void) => new NetMan(nmRun, onChange) : undefined;
   controller = new AppController({ home: HOME, settings: settings!, history, platform, engineOptions, ...(bt ? { bt } : {}), ...(net ? { net } : {}) });

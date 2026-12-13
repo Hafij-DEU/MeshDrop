@@ -80,6 +80,8 @@ export interface Platform {
   dispose?(): void;
   /** Shared keyboard and mouse: the capture helper (build/meshdrop-evdev.py); absent: not here. */
   kvmCaptureScript?: string;
+  /** The Rust capture helper (meshdrop-helper kvm-capture), which replaced the Python script; the script stays as a fallback. */
+  kvmCaptureHelper?: string;
 }
 
 /** A media helper process: read from `out` or write to `in`; stop() ends it. */
@@ -408,7 +410,12 @@ export class AppController extends EventEmitter {
         settings: () => this.#settings.get().kvm,
         appSend: (id, msg) => this.#e.appSend(id, msg, 5000),
         lanHost: (id) => this.#e.lanHost(id),
-        spawnCapture: () => spawnChild('python3', [script], { stdio: ['pipe', 'pipe', 'ignore'] }),
+        spawnCapture: () => {
+          const helper = this.#platform.kvmCaptureHelper;
+          return helper && existsSync(helper)
+            ? spawnChild(helper, ['kvm-capture'], { stdio: ['pipe', 'pipe', 'ignore'] })
+            : spawnChild('python3', [script], { stdio: ['pipe', 'pipe', 'ignore'] });
+        },
         direct: () => ({ on: directInputAccess(), rule: existsSync(DIRECT_RULE) }),
         adb: new Adb(),
         changed: () => this.#changed(),
