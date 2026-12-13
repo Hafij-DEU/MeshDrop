@@ -1,3 +1,25 @@
+# MeshDrop v0.13.3-nightly.20261213.10 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.10` · Base: `nightly-0.13.3-nightly.20261213.9`
+
+## Reverted to non-Rust (Ubuntu desktop): the PC side of Phone as webcam
+
+| Feature | .5 to .9 | Now |
+| --- | --- | --- |
+| Turning the phone's JPEG frames into a webcam on the PC | `meshdrop-helper camera-sink` (Rust, V4L2 loopback only) | `gst-launch-1.0` (GStreamer, as in 0.13.2), feeding both the PipeWire camera and the V4L2 loopback |
+
+Why:
+- The Rust sink fed only /dev/video0. GStreamer also creates the PipeWire camera "<phone> camera (MeshDrop)", the second camera that call apps could switch to. That switch disappeared in .5.
+- The Rust sink decodes and converts every frame on one CPU core, so the picture lagged. GStreamer decodes faster.
+
+The Rust sink stays as a fallback when `gst-launch-1.0` is not installed.
+
+Still in Rust: the phone side of the camera and microphone (.7), and every other helper from .5 and .6.
+
+File: `apps/desktop/src/main/remote.ts` (`cameraSink`, `hasGst`).
+
+Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 81), `apps/browser-extension/manifest.json` (0.13.3.10).
+
 # MeshDrop v0.13.3-nightly.20261213.9 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.9` · Base: `nightly-0.13.3-nightly.20261213.8`

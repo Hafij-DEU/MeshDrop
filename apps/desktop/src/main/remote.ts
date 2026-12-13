@@ -301,6 +301,13 @@ export function cameraArgs(name: string, node = 'meshdrop-camera', device: strin
 }
 
 /** Media for M10b: this PC's sound out, a phone's camera and microphone in (PipeWire, no root). */
+let gst: boolean | undefined;
+/** gst-launch-1.0 is installed (looked up once). */
+function hasGst(): boolean {
+  gst ??= (process.env.PATH ?? '/usr/bin').split(':').some((dir) => existsSync(join(dir, 'gst-launch-1.0')));
+  return gst;
+}
+
 /** Arguments of the Rust helper's camera sink (meshdrop-helper camera-sink), which replaced the gst-launch pipeline. */
 export function helperCameraArgs(device: string, look?: CameraLook): string[] {
   return ['camera-sink', '--device', device, ...(look?.mirror ? ['--mirror'] : []), ...(look?.rotate ? ['--rotate', String(look.rotate)] : [])];
@@ -317,7 +324,9 @@ export function mediaPlatform(helper?: string): Required<Pick<Platform, 'capture
     // back-to-back JPEG frames -> a PipeWire video source that browsers and call apps can pick
     cameraSink: (name, look) => {
       const device = writable(loopbackDevice());
-      return helper && device && existsSync(helper)
+      // GStreamer gives the PipeWire camera ("<phone> camera (MeshDrop)") as well as the V4L2 one, and
+      // decodes faster: it stays first. The Rust sink (V4L2 only) is the fallback without gst-launch.
+      return !hasGst() && helper && device && existsSync(helper)
         ? mediaPipe(helper, helperCameraArgs(device, look), 'in')
         : mediaPipe('gst-launch-1.0', cameraArgs(name, undefined, device, look), 'in');
     },

@@ -8,6 +8,12 @@ interface PageChange { page: PageId; kind: Stamp; text: string }
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.3-nightly.20261213.10',
+    changes: [
+      { page: 'Webcam', kind: 'modified', text: 'The PC side of the camera is back on GStreamer, as in 0.13.2: the phone camera shows again as its own camera in call apps, and the picture no longer lags. The Rust sink is used only when GStreamer is missing.' },
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261213.9',
     changes: [
       { page: 'Webcam', kind: 'new', text: 'Test preview: shows what video calls get from "MeshDrop camera", with its size and frames a second, and says when no picture arrives.' },
@@ -44,6 +50,12 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.3-nightly.20261213.10',
+    items: [
+      ['Fixed', 'Phone as webcam: the phone camera shows again as its own camera in call apps (camera switch), and the picture no longer lags.'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261213.9',
     items: [
