@@ -1,3 +1,27 @@
+# MeshDrop v0.13.3-nightly.20261213.17 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.17` · Base: `nightly-0.13.3-nightly.20261213.16`
+
+## Replaced with Rust (Ubuntu desktop): phone sound on the PC speakers
+
+| Component | .16 | Now |
+| --- | --- | --- |
+| Phone sound → PC speakers (`meshdrop-sound` node) | `pw-cat --latency 20ms` | `meshdrop-helper sound-sink` (Rust, PipeWire stream with a jitter buffer) |
+
+- Cause of the choppy sound: sound over Wi-Fi arrives in bursts. pw-cat played only what had arrived, so each late packet was an underrun (pw-top showed 922 errors on `meshdrop-sound` in one session).
+- Now playback starts once 80 ms is buffered. After a gap it refills to 80 ms rather than stuttering packet by packet. Beyond 250 ms it drops the oldest sound, so the delay stays short.
+- pw-cat stays as the fallback without the helper.
+- Files: `apps/desktop/native/helper/src/sound_sink.rs` (new), `src/main.rs`, `Cargo.toml` (pipewire feature `v0_3_49` for the requested buffer size), `apps/desktop/src/main/remote.ts` (`speakerSink`).
+
+## Tested
+
+- Rust unit tests: 15 pass (fill, play, refill, delay cap).
+- The same bursty feed (8 s, 5–70 ms gaps) played at once through both: pw-cat 29 underruns, the Rust sink 0 errors and 0 refills.
+
+Not tested: real phone sound in the installed app.
+
+Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 88), `apps/browser-extension/manifest.json` (0.13.3.17).
+
 # MeshDrop v0.13.3-nightly.20261213.16 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.16` · Base: `nightly-0.13.3-nightly.20261213.15`

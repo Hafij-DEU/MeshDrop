@@ -317,8 +317,11 @@ export function mediaPlatform(helper?: string): Required<Pick<Platform, 'capture
     // what the speakers play (the default sink's monitor)
     captureAudio: () => mediaPipe('pw-record', ['--raw', '--latency', '20ms', '-P', '{ stream.capture.sink=true node.name=meshdrop-cast }', '--format', 's16', '--rate', '48000', '--channels', '2', '-'], 'out'),
     // another device's sound (s16le 48 kHz stereo) -> this PC's speakers
+    // the Rust sink keeps a jitter buffer (sound over Wi-Fi comes in bursts); pw-cat without the helper
     speakerSink: (name) =>
-      mediaPipe('pw-cat', ['--playback', '--raw', '--latency', '20ms', '--format', 's16', '--rate', '48000', '--channels', '2', '-P', `{ node.name=meshdrop-sound media.name="Sound from ${label(name)}" }`, '-'], 'in', { stallMs: STALL_MS }),
+      helper && existsSync(helper)
+        ? mediaPipe(helper, ['sound-sink', '--node', 'meshdrop-sound', '--name', `Sound from ${label(name)}`], 'in', { stallMs: STALL_MS })
+        : mediaPipe('pw-cat', ['--playback', '--raw', '--latency', '20ms', '--format', 's16', '--rate', '48000', '--channels', '2', '-P', `{ node.name=meshdrop-sound media.name="Sound from ${label(name)}" }`, '-'], 'in', { stallMs: STALL_MS }),
     // back-to-back JPEG frames -> a PipeWire video source that browsers and call apps can pick
     cameraSink: (name, look) => {
       const device = writable(loopbackDevice());
