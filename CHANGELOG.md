@@ -1,3 +1,25 @@
+# MeshDrop v0.13.3-nightly.20261213.18 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.18` · Base: `nightly-0.13.3-nightly.20261213.17`
+
+## Fixed (Ubuntu desktop): phone sound still choppy on the PC
+
+| Component | .17 | Now |
+| --- | --- | --- |
+| Jitter buffer in `meshdrop-helper sound-sink` | fixed 80 ms target, 250 ms cap | adaptive target: starts at 120 ms, +40 ms after each gap (up to 400 ms), −40 ms after 20 s without one (down to 60 ms); cap = target + 200 ms |
+
+- Cause: the phone's ping to this PC measured 2–78 ms (35 ms average). Over TCP that gives bursts of 100–300 ms. The fixed 80 ms ran dry on each burst and refilled with silence. PipeWire counts no error for that silence, so pw-top showed 0 while the sound still broke up.
+- New: every 2 s the sink writes `target_ms buffered_ms gaps dropped_ms received_ms` to `$XDG_RUNTIME_DIR/meshdrop-sound.stats`, so the buffer can be checked live.
+- Files: `apps/desktop/native/helper/src/sound_sink.rs`.
+
+## Tested
+
+- Rust unit tests: 15 pass (fill, a gap raises the target, the delay cap, the target settling after 20 s).
+
+Not tested: real phone sound in the installed app (the stats file shows it once installed).
+
+Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 89), `apps/browser-extension/manifest.json` (0.13.3.18).
+
 # MeshDrop v0.13.3-nightly.20261213.17 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.17` · Base: `nightly-0.13.3-nightly.20261213.16`

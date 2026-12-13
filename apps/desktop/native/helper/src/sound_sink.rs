@@ -1,8 +1,10 @@
 //! `sound-sink`: a phone's sound (raw s16le PCM on stdin) played on this PC through PipeWire, with a
 //! jitter buffer (was `pw-cat --latency 20ms`). Sound over Wi-Fi arrives in bursts. pw-cat played
 //! whatever had arrived, so every late packet was a gap (an underrun). Here playback starts once
-//! TARGET_MS is buffered, refills to that after a gap, and drops the oldest sound when more than
-//! MAX_MS piles up, so the delay stays short.
+//! the target is buffered and refills to it after a gap. The target adapts: each gap raises it by
+//! STEP_MS (up to CEIL_MS), and every CALM_S seconds without a gap it comes down by STEP_MS (to
+//! FLOOR_MS). Sound beyond the target + SLACK_MS is dropped (oldest first), so the delay stays short.
+//! Every 2 s one line of numbers goes to $XDG_RUNTIME_DIR/meshdrop-sound.stats.
 //!
 //! `sound-sink --node NAME --name "MEDIA NAME" [--rate 48000] [--channels 2] [--target NODE]`
 
@@ -14,8 +16,12 @@ use std::collections::VecDeque;
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 
-const TARGET_MS: usize = 80;
-const MAX_MS: usize = 250;
+const FLOOR_MS: usize = 60;
+const START_MS: usize = 120;
+const CEIL_MS: usize = 400;
+const STEP_MS: usize = 40;
+const SLACK_MS: usize = 200;
+const CALM_S: u64 = 20;
 
 /// The buffered sound and whether it is playing (false: filling up to the target first).
 #[derive(Default)]
@@ -23,24 +29,38 @@ pub(crate) struct Jitter {
     queue: VecDeque<u8>,
     playing: bool,
     target: usize,
-    max: usize,
+    ms: usize,
     frame: usize,
+    /// bytes pulled since the last gap or the last lowering
+    calm: usize,
     pub(crate) gaps: u64,
+    pub(crate) dropped: usize,
+    pub(crate) received: usize,
 }
 
 impl Jitter {
     pub(crate) fn new(rate: usize, channels: usize) -> Self {
         let frame = 2 * channels;
-        let bytes = |ms: usize| rate * ms / 1000 * frame;
-        Jitter { queue: VecDeque::new(), playing: false, target: bytes(TARGET_MS), max: bytes(MAX_MS), frame, gaps: 0 }
+        let ms = rate / 1000 * frame;
+        Jitter { queue: VecDeque::new(), playing: false, target: START_MS * ms, ms, frame, calm: 0, gaps: 0, dropped: 0, received: 0 }
+    }
+
+    pub(crate) fn target_ms(&self) -> usize {
+        self.target / self.ms
+    }
+
+    pub(crate) fn buffered_ms(&self) -> usize {
+        self.queue.len() / self.ms
     }
 
     pub(crate) fn push(&mut self, data: &[u8]) {
+        self.received += data.len();
         self.queue.extend(data);
-        if self.queue.len() > self.max {
-            // too far behind: keep only the newest TARGET_MS (whole frames)
+        if self.queue.len() > self.target + SLACK_MS * self.ms {
+            // too far behind: keep only the newest target (whole frames)
             let drop = (self.queue.len() - self.target) / self.frame * self.frame;
             self.queue.drain(..drop);
+            self.dropped += drop;
         }
     }
 
@@ -56,9 +76,17 @@ impl Jitter {
                 *o = b;
             }
             if n < out.len() {
-                // ran dry: wait for TARGET_MS again rather than stutter packet by packet
+                // ran dry: a bigger cushion, and wait for it rather than stutter packet by packet
                 self.playing = false;
                 self.gaps += 1;
+                self.calm = 0;
+                self.target = (self.target + STEP_MS * self.ms).min(CEIL_MS * self.ms);
+            } else {
+                self.calm += n;
+                if self.calm >= CALM_S as usize * 1000 * self.ms && self.target > FLOOR_MS * self.ms {
+                    self.calm = 0;
+                    self.target = (self.target - STEP_MS * self.ms).max(FLOOR_MS * self.ms);
+                }
             }
         }
         out[n..].fill(0);
@@ -166,6 +194,18 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         let _ = quit_tx.send(());
     });
+    // numbers for checking it: target, buffered, gaps, dropped, received (ms)
+    let stats_path = std::env::var_os("XDG_RUNTIME_DIR").map(|d| std::path::PathBuf::from(d).join("meshdrop-sound.stats"));
+    let watch = Arc::clone(&jitter);
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let Some(path) = &stats_path else { break };
+        let line = match watch.lock() {
+            Ok(j) => format!("target_ms={} buffered_ms={} gaps={} dropped_ms={} received_ms={}\n", j.target_ms(), j.buffered_ms(), j.gaps, j.dropped / j.ms, j.received / j.ms),
+            Err(_) => break,
+        };
+        let _ = std::fs::write(path, line);
+    });
     let ml = mainloop.clone();
     let _attached = quit_rx.attach(mainloop.loop_(), move |()| ml.quit());
     mainloop.run();
@@ -179,11 +219,11 @@ mod tests {
     use super::Jitter;
 
     #[test]
-    fn fills_then_plays_then_refills() {
-        // 1000 Hz mono: 2 bytes a frame, target 80 frames, max 250
+    fn fills_then_plays_then_refills_bigger() {
+        // 1000 Hz mono: 2 bytes a frame, 1 ms = 2 bytes; target starts at 120 ms = 240 bytes
         let mut j = Jitter::new(1000, 1);
         let mut out = vec![9u8; 40];
-        j.push(&[1; 100]);
+        j.push(&[1; 200]);
         j.pull(&mut out);
         assert!(out.iter().all(|&b| b == 0), "silence until the target is buffered");
         j.push(&[1; 100]);
@@ -191,15 +231,22 @@ mod tests {
         assert!(out.iter().all(|&b| b == 1));
         let mut big = vec![9u8; 400];
         j.pull(&mut big);
-        assert_eq!(&big[..160], &[1; 160][..]);
-        assert!(big[160..].iter().all(|&b| b == 0));
-        assert_eq!(j.gaps, 1);
+        assert_eq!(&big[..260], &[1; 260][..]);
+        assert!(big[260..].iter().all(|&b| b == 0));
+        assert_eq!((j.gaps, j.target_ms()), (1, 160), "a gap raises the target");
     }
 
     #[test]
-    fn keeps_delay_short() {
+    fn keeps_delay_short_and_settles() {
         let mut j = Jitter::new(1000, 1);
-        j.push(&[1; 600]);
-        assert_eq!(j.queue.len(), 160, "dropped down to the target");
+        j.push(&[1; 1000]);
+        assert_eq!(j.buffered_ms(), 120, "dropped down to the target");
+        // 20 s without a gap: the target comes down a step
+        let mut out = vec![0u8; 200];
+        for _ in 0..200 {
+            j.push(&[1; 200]);
+            j.pull(&mut out);
+        }
+        assert_eq!((j.gaps, j.target_ms()), (0, 80));
     }
 }
