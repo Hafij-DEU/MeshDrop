@@ -8,6 +8,12 @@ interface PageChange { page: PageId; kind: Stamp; text: string }
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.3-nightly.20261213.9',
+    changes: [
+      { page: 'Webcam', kind: 'new', text: 'Test preview: shows what video calls get from "MeshDrop camera", with its size and frames a second, and says when no picture arrives.' },
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261213.8',
     changes: [
       { page: 'Webcam', kind: 'modified', text: 'Fixed: after Back/Front or rotation the PC camera stopped, and old camera processes kept running. One camera process now takes over from the last, and a size an app has locked is kept, with black bars.' },
@@ -38,6 +44,12 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.3-nightly.20261213.9',
+    items: [
+      ['New', 'Phone as webcam: a Test preview shows the camera picture inside MeshDrop, with its size and frames a second.'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261213.8',
     items: [

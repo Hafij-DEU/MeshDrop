@@ -1,6 +1,6 @@
 // Desktop Webcam & Microphone page: central on/off switch, phone picker pills, live camera/mic stage,
 // Back/Front lens toggle, Rotate, and Mirror — wired to settings.webcam and settings.phoneMic.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AppState, DeviceView, PhoneMicSettings, WebcamSettings } from '../../shared/api.ts';
 import type { Run } from '../App.tsx';
 import { Glyph, Switch } from './Kit.tsx';
@@ -193,6 +193,7 @@ export function WebcamPc({ state, run, phones }: { state: AppState; run: Run; ph
               </span>
             </label>
           </div>
+          {!WINDOWS && <CameraTest />}
         </div>
       )}
 
@@ -234,6 +235,75 @@ export function WebcamPc({ state, run, phones }: { state: AppState; run: Run; ph
               </button>
             </div>
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Test preview: opens "MeshDrop camera" here, as a call app would, and shows the picture, its size and
+ * how many frames a second arrive. No frames for a few seconds says so.
+ */
+function CameraTest() {
+  const [on, setOn] = useState(false);
+  const [info, setInfo] = useState<{ size: string; fps: number; error?: string }>({ size: '', fps: 0 });
+  const video = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    if (!on) return;
+    let stream: MediaStream | null = null;
+    let stopped = false;
+    let frames = 0;
+    let handle = 0;
+    const count = () => {
+      frames++;
+      if (!stopped && video.current) handle = video.current.requestVideoFrameCallback(count);
+    };
+    const tick = setInterval(() => {
+      const v = video.current;
+      setInfo((old) => ({ ...old, fps: frames, size: v && v.videoWidth ? `${v.videoWidth}×${v.videoHeight}` : old.size }));
+      frames = 0;
+    }, 1000);
+    void (async () => {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const camera = devices.find((d) => d.kind === 'videoinput' && /meshdrop/i.test(d.label));
+        if (!camera) throw new Error(t('"MeshDrop camera" was not found on this PC.'));
+        stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: camera.deviceId } }, audio: false });
+        if (stopped || !video.current) return stream.getTracks().forEach((track) => track.stop());
+        video.current.srcObject = stream;
+        await video.current.play();
+        handle = video.current.requestVideoFrameCallback(count);
+      } catch (e) {
+        setInfo({ size: '', fps: 0, error: e instanceof Error ? e.message : String(e) });
+      }
+    })();
+    return () => {
+      stopped = true;
+      clearInterval(tick);
+      video.current?.cancelVideoFrameCallback(handle);
+      stream?.getTracks().forEach((track) => track.stop());
+      if (video.current) video.current.srcObject = null;
+      setInfo({ size: '', fps: 0 });
+    };
+  }, [on]);
+  return (
+    <div className="cam-options cam-test">
+      <label className="srow srow-click">
+        <span className="srow-text">
+          <span className="srow-label">{t('Test preview')}</span>
+          <span className="srow-hint">{t('See what video calls get from "MeshDrop camera".')}</span>
+        </span>
+        <span className="srow-ctrl">
+          <Switch checked={on} label={t('Test preview')} onChange={setOn} />
+        </span>
+      </label>
+      {on && (
+        <div className="cam-test-view">
+          <video ref={video} muted playsInline />
+          <p className={`muted${info.error || (info.size && info.fps === 0) ? ' cam-test-bad' : ''}`}>
+            {info.error ?? (info.size ? `${info.size} · ${t('{fps} frames a second', { fps: String(info.fps) })}${info.fps === 0 ? ` · ${t('no picture is arriving')}` : ''}` : t('Waiting for the camera…'))}
+          </p>
         </div>
       )}
     </div>

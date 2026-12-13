@@ -657,3 +657,6 @@ body { background: var(--bg); }
 
 /* Android tablets take the wide (sidebar) layout at any width */
 html.tablet .app > .content { padding-top: 60px; }
+.cam-test-view { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0 4px; }
+.cam-test-view video { max-width: 100%; max-height: 360px; border-radius: var(--radius); background: #000; }
+.cam-test-bad { color: #dc2626; }

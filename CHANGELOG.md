@@ -1,3 +1,18 @@
+# MeshDrop v0.13.3-nightly.20261213.9 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.9` · Base: `nightly-0.13.3-nightly.20261213.8`
+
+## New (Ubuntu desktop): Test preview on Phone as webcam
+
+- A **Test preview** switch on the Phone as webcam page opens "MeshDrop camera" inside MeshDrop, the way a call app would.
+- It shows the picture, its size and how many frames a second arrive, in red when none arrive.
+- Files: `apps/desktop/src/renderer/components/Webcam.tsx` (`CameraTest`), `apps/desktop/src/renderer/styles.css`.
+- The Phone as webcam page and the sidebar show a red **New** tag for it.
+
+Found while testing: a black picture had a dark scene behind it, not a broken stream. The phone sent its Back camera at about 25 frames a second, but the scene was dark (average brightness 36 of 235). Back and Front are chosen in MeshDrop. The call app sees one camera, "MeshDrop camera", so it shows no switch.
+
+Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 80), `apps/browser-extension/manifest.json` (0.13.3.9). Android code is the same as .7.
+
 # MeshDrop v0.13.3-nightly.20261213.8 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.8` · Base: `nightly-0.13.3-nightly.20261213.7`
