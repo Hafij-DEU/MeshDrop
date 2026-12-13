@@ -59,6 +59,12 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 
 const releases = [
   {
+    version: '0.13.3-nightly.20261213.12',
+    items: [
+      ['Improved', 'The change note on a page shows only its latest change (the full list stays in What\'s new).'],
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261213.11',
     items: [
       ['Improved', 'Phone as webcam: the PC side now runs in Rust: the phone shows as its own camera in call apps again, without GStreamer.'],
@@ -308,7 +314,12 @@ function useBadgeVisible(active: boolean): boolean {
 export function changesFor(page: PageId, version = __APP_VERSION__.replace('~', '-')): (PageChange & { version: string })[] {
   const start = pageChanges.findIndex((release) => release.version === version);
   if (start < 0) return [];
-  return pageChanges.slice(start).flatMap((release) => release.changes.filter((c) => c.page === page).map((c) => ({ ...c, version: release.version })));
+  // only the latest edit: the newest nightly (up to the installed one) that changed this page
+  for (const release of pageChanges.slice(start)) {
+    const changes = release.changes.filter((c) => c.page === page);
+    if (changes.length) return changes.map((c) => ({ ...c, version: release.version }));
+  }
+  return [];
 }
 
 function stampOf(changes: readonly PageChange[]): Stamp | null {

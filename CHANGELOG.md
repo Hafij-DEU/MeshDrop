@@ -1,3 +1,15 @@
+# MeshDrop v0.13.3-nightly.20261213.12 (local nightly)
+
+Tag:  · Base: 
+
+## Improved (desktop): page change notes show only the latest change
+
+- The New/Modified note on a page (and its tag in the sidebar) now lists only the newest nightly that changed that page, not every nightly since .5.
+- What's new still lists every release.
+- File:  ().
+
+Version only: ,  (versionCode 83),  (0.13.3.12).
+
 # MeshDrop v0.13.3-nightly.20261213.11 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.11` · Base: `nightly-0.13.3-nightly.20261213.10`
