@@ -23,6 +23,12 @@ function atOrBefore(a: string, b: string): boolean {
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.3-nightly.20261213.16',
+    changes: [
+      { page: 'Android Desk', kind: 'modified', text: 'Real app icons in the app grid and the dock, and the phone side (app list, icons, keys, opening and closing apps) now runs in Rust.' },
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261213.15',
     changes: [
       { page: 'Webcam', kind: 'new', text: 'Work the PC webcam from here: Start/Stop, Back/Front, Rotate and Mirror, the same controls as on the PC.', on: 'phone' },
@@ -93,6 +99,13 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.3-nightly.20261213.16',
+    items: [
+      ['Fixed', 'Phone apps & screen: apps show their real icons instead of letters.'],
+      ['Improved', 'Phone apps & screen: the app list, icons, keys and opening or closing apps now run in Rust.'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261213.15',
     items: [

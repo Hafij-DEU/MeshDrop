@@ -24,6 +24,22 @@ function findBundled(dirName: 'android-desk', binName: string): { bin: string; d
   return sys ? { bin: sys } : undefined;
 }
 
+/** The Rust helper (meshdrop-helper android-desk): Android Desk's adb side. Without it, the code below. */
+let deskHelper: string | undefined;
+export function setDeskHelper(path: string | undefined): void {
+  deskHelper = path && existsSync(path) ? path : undefined;
+}
+
+async function viaHelper<T>(args: string[], timeout: number, env?: NodeJS.ProcessEnv): Promise<T> {
+  try {
+    const { stdout } = await execAsync(deskHelper!, ['android-desk', ...args], { timeout, maxBuffer: 8 * 1024 * 1024, ...(env ? { env } : {}) });
+    return JSON.parse(stdout) as T;
+  } catch (e) {
+    const stderr = (e as { stderr?: string }).stderr?.trim().split('\n').pop()?.replace(/^meshdrop-helper: /, '');
+    throw new Error(stderr || (e instanceof Error ? e.message : String(e)));
+  }
+}
+
 function prettyPkg(pkg: string): string {
   const known: Record<string, string> = {
     'com.android.settings': 'Settings',
@@ -91,6 +107,7 @@ export function parseListApps(out: string): DeskApp[] {
 /** The phone's launcher apps with their real names (scrcpy --list-apps), else package names from pm. */
 async function readDeskApps(serial: string): Promise<DeskApp[]> {
   const hit = findBundled('android-desk', 'meshdrop-scrcpy') ?? findBundled('android-desk', 'scrcpy');
+  if (deskHelper) return viaHelper<DeskApp[]>(['apps', serial, ...(hit ? [hit.bin] : [])], 40_000, scrcpyEnv(hit?.dir));
   if (hit) {
     try {
       const { stdout } = await execAsync(hit.bin, ['-s', serial, '--list-apps'], { timeout: 25_000, env: scrcpyEnv(hit.dir), maxBuffer: 4 * 1024 * 1024 });
@@ -150,6 +167,13 @@ export async function deskIcons(serial: string, pkgs: string[], fetchMissing = t
   }
   const dex = findBundled('android-desk', 'icon_dumper.dex')?.bin ?? [join(cacheRoot(), 'android-desk', 'icon_dumper.dex')].find((p) => existsSync(p));
   if (!fetchMissing || !missing.length || !dex) return result;
+  if (deskHelper) {
+    const files = await viaHelper<Record<string, string>>(['icons', serial, dir, dex, ...missing], 60_000 + missing.length * 1000);
+    for (const [pkg, file] of Object.entries(files)) {
+      if (PKG.test(pkg) && existsSync(file)) result[pkg] = `data:image/png;base64,${readFileSync(file).toString('base64')}`;
+    }
+    return result;
+  }
   if (!dexPushed.has(serial)) {
     await execAsync('adb', ['-s', serial, 'push', dex, DEX_REMOTE], { timeout: 20_000 });
     dexPushed.add(serial);
@@ -430,6 +454,7 @@ export async function deskLaunch(opts: DeskLaunchOpts, replaces?: number): Promi
 
 /** The launcher activity of an app ("pkg/.Activity"). */
 async function launcherOf(serial: string, pkg: string): Promise<string> {
+  if (deskHelper) return (await viaHelper<{ component: string }>(['launcher', serial, pkg], 8000)).component;
   const { stdout } = await execAsync('adb', ['-s', serial, 'shell', 'cmd', 'package', 'resolve-activity', '--brief', '-c', 'android.intent.category.LAUNCHER', pkg], { timeout: 6000 });
   const comp = stdout.trim().split('\n').pop()?.trim() ?? '';
   if (!/^[\w.]+\/[\w.$]+$/.test(comp)) throw new Error('That app has no window to open.');
@@ -456,7 +481,8 @@ async function openGroupedApp(opts: DeskLaunchOpts & { pkg: string }, replaces?:
   if (!group) return deskLaunch({ ...opts, mode: 'group' }, replaces);
   const displayId = await waitForDeskDisplay(group.view.id);
   const comp = await launcherOf(opts.serial, opts.pkg);
-  await execAsync('adb', ['-s', opts.serial, 'shell', 'am', 'start', '--display', String(displayId), '-f', '0x10200000', '-n', comp], { timeout: 8000 });
+  if (deskHelper) await viaHelper(['open', opts.serial, String(displayId), comp], 10_000);
+  else await execAsync('adb', ['-s', opts.serial, 'shell', 'am', 'start', '--display', String(displayId), '-f', '0x10200000', '-n', comp], { timeout: 8000 });
   const apps = group.view.apps ?? [];
   group.view.apps = apps.includes(opts.pkg) ? apps : [...apps, opts.pkg];
   group.view.active = opts.pkg;
@@ -466,6 +492,7 @@ async function openGroupedApp(opts: DeskLaunchOpts & { pkg: string }, replaces?:
 }
 
 async function stopDeskPackage(serial: string, pkg: string): Promise<void> {
+  if (deskHelper) return void (await viaHelper(['stop', serial, pkg], 8000));
   await execAsync('adb', ['-s', serial, 'shell', 'am', 'force-stop', '--user', 'current', pkg], { timeout: 6000 });
 }
 
@@ -626,6 +653,7 @@ export function deskStopAll(): void {
 
 export async function deskKey(serial: string, keycode: number, displayId?: number): Promise<void> {
   const d = Number.isInteger(displayId) && displayId! >= 0 ? ['-d', String(displayId)] : [];
+  if (deskHelper) return void (await viaHelper(['key', serial, String(Math.trunc(keycode)), ...d.slice(1)], 7000));
   await execAsync('adb', ['-s', serial, 'shell', 'input', ...d, 'keyevent', String(Math.trunc(keycode))], { timeout: 5000 });
 }
 

@@ -14,7 +14,7 @@ import { configDir } from '@meshdrop/core/src/paths.ts';
 import type { EngineOptions } from '@meshdrop/core/src/engine.ts';
 import type { AppState, DeskLaunchOpts, GDriveUploadProgress, LinkCreateInput, ReachInput, ReceivedRecord, SendItemInput, Settings } from '../shared/api.ts';
 import { AppController, type Platform } from './controller.ts';
-import { deskApps, deskClose, deskGroupClose, deskGroupOpen, deskIcons, deskKey, deskLaunch, deskOrient, deskStopAll, deskThemeSync, disposeEngines, engineStatus, phoneCalls, phoneDial, phoneQuickSetting, phoneQuickState, phoneSendSms, phoneSms } from './engines.ts';
+import { setDeskHelper, deskApps, deskClose, deskGroupClose, deskGroupOpen, deskIcons, deskKey, deskLaunch, deskOrient, deskStopAll, deskThemeSync, disposeEngines, engineStatus, phoneCalls, phoneDial, phoneQuickSetting, phoneQuickState, phoneSendSms, phoneSms } from './engines.ts';
 import { autostartDir, gnomeShortcutCommands, installNautilusScript, parseStrList, READ_KEYBINDINGS, sendArgs, setAutostart, validBinding } from './desktop.ts';
 import { HistoryStore } from './history.ts';
 import { Laser, mediaPlatform, remotePlatform } from './remote.ts';
@@ -638,6 +638,8 @@ function wireIpc(): void {
   handle('phoneMediaState', () => phoneMedia.view());
   handle('phoneMediaViews', () => phoneMedia.views());
   handle('phoneMediaControl', (_e, action, serial) => phoneMedia.control(action, serial === undefined ? undefined : str(serial, 80)));
+  // Android Desk's adb side in Rust (meshdrop-helper android-desk); the TypeScript path without it
+  if (!WIN && !TEST) setDeskHelper(nativeHelper());
   handle('deskApps', (_e, serial) => deskApps(str(serial, 80)));
   handle('deskIcons', (_e, serial, pkgs, fetch) => deskIcons(str(serial, 80), Array.isArray(pkgs) ? pkgs.filter((p): p is string => typeof p === 'string').slice(0, 600) : [], fetch !== false));
   handle('deskLaunch', (_e, opts) => deskLaunch(deskOpts(opts)));

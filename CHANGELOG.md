@@ -1,3 +1,38 @@
+# MeshDrop v0.13.3-nightly.20261213.16 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.16` · Base: `nightly-0.13.3-nightly.20261213.15`
+
+## Replaced with Rust (Ubuntu desktop): Android Desk's adb side
+
+| Operation | .15 | Now |
+| --- | --- | --- |
+| App list (`scrcpy --list-apps`, else `pm list packages -3`) | `engines.ts` `readDeskApps`, `parseListApps`, `prettyPkg` | `meshdrop-helper android-desk apps` |
+| App icons (push the dumper, read its stream, cache PNGs) | `engines.ts` `deskIcons`, `parseIconStream` | `meshdrop-helper android-desk icons` (writes `~/.cache/android-desk/icons/PKG.png`) |
+| Back/Home/Recents keys | `deskKey` | `android-desk key` |
+| An app's launcher activity | `launcherOf` | `android-desk launcher` |
+| Open an app on a window's display | `am start` in `openGroupedApp` | `android-desk open` |
+| Close an app | `stopDeskPackage` | `android-desk stop` |
+
+- Every argument is checked in Rust before it reaches adb (package names, serial, component, numbers). Every adb call has a time limit.
+- The TypeScript path stays as the fallback when the helper is missing.
+- Still TypeScript: the scrcpy window processes (start, turn, close), App Group state and the dock catalog, all tied to Electron.
+- Files: `apps/desktop/native/helper/src/android_desk.rs` (new), `src/main.rs`, `apps/desktop/src/main/engines.ts` (`setDeskHelper`, `viaHelper`), `apps/desktop/src/main/main.ts`.
+
+## Fixed (Ubuntu desktop): app icons in Android Desk
+
+- The app grid showed letters only. Icons needed an `icon_dumper.dex` that MeshDrop never shipped; it came only from a separate Android Desk app's cache.
+- New: `apps/desktop/native/icon-dumper/IconDumper.java`, built to `icon_dumper.dex` (committed, 4 KB) and shipped in `engines/android-desk/`. It runs on the phone as the shell user and reads each app's icon from the app's own resources at 480 dpi (320, then the default, when an app has none at that size).
+- `scripts/build-icon-dumper.sh` (new, called by `build-deb.sh` and `build-linux.sh`) compiles it with the Android SDK when one is present, else ships the committed dex.
+
+## Tested
+
+- Rust unit tests: 13 pass (package and serial checks, names, `--list-apps` lines, icon stream).
+- Against the phone (TECNO LG7n, Android 12): 113 apps with real names, 112 icons in 25 s the first time (cached after that), Settings/Brave/Gmail/WhatsApp icons correct, launcher resolved for Brave, a bad package name refused before adb.
+
+Not tested: the Android Desk window in the installed app.
+
+Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 87), `apps/browser-extension/manifest.json` (0.13.3.16).
+
 # MeshDrop v0.13.3-nightly.20261213.15 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.15` · Base: `nightly-0.13.3-nightly.20261213.14`

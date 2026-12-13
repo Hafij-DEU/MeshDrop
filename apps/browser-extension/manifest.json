@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "MeshDrop Handoff",
-  "version": "0.13.3.15",
-  "version_name": "0.13.3-nightly.20261213.15",
+  "version": "0.13.3.16",
+  "version_name": "0.13.3-nightly.20261213.16",
   "description": "Continue the page you are on on your phone, at the same spot (scroll and video time), with MeshDrop.",
   "permissions": ["tabs", "alarms"],
   "host_permissions": ["http://127.0.0.1:53321/*"],
