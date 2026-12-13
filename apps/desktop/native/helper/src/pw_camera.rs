@@ -39,13 +39,9 @@ fn format(width: u32, height: u32) -> Vec<u8> {
             prop(F::MediaSubtype.as_raw(), Value::Id(spa::utils::Id(MediaSubtype::Raw.as_raw()))),
             prop(F::VideoFormat.as_raw(), Value::Id(spa::utils::Id(spa::param::video::VideoFormat::YUY2.as_raw()))),
             prop(F::VideoSize.as_raw(), Value::Rectangle(Rectangle { width, height })),
-            prop(
-                F::VideoFramerate.as_raw(),
-                Value::Choice(ChoiceValue::Fraction(Choice(
-                    ChoiceFlags::empty(),
-                    ChoiceEnum::Range { default: Fraction { num: 30, denom: 1 }, min: Fraction { num: 0, denom: 1 }, max: Fraction { num: 60, denom: 1 } },
-                ))),
-            ),
+            // 0/1: a variable rate, as the phone sends (about 25 a second, less in the dark). A fixed
+            // 30/1 made apps wait for frames that never came and fall behind (gst offered 0/1 too)
+            prop(F::VideoFramerate.as_raw(), Value::Fraction(Fraction { num: 0, denom: 1 })),
         ],
     }))
 }

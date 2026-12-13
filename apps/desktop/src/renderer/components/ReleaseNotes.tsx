@@ -8,6 +8,12 @@ interface PageChange { page: PageId; kind: Stamp; text: string }
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.3-nightly.20261213.14',
+    changes: [
+      { page: 'Webcam', kind: 'modified', text: 'Camera apps no longer fall behind: the phone camera now offers a variable frame rate, as before 0.13.3, instead of a fixed 30 a second.' },
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261213.13',
     changes: [
       { page: 'Webcam', kind: 'modified', text: 'The phone camera no longer lags in camera apps: each frame now carries its real time, so apps show frames as they come.' },
@@ -64,6 +70,12 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.3-nightly.20261213.14',
+    items: [
+      ['Fixed', 'Phone as webcam: the picture no longer lags in camera apps such as GNOME Camera.'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261213.13',
     items: [

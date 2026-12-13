@@ -1,3 +1,18 @@
+# MeshDrop v0.13.3-nightly.20261213.14 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.14` · Base: `nightly-0.13.3-nightly.20261213.13`
+
+## Fixed (Ubuntu desktop): phone camera still lagged in camera apps
+
+- Cause: the Rust PipeWire camera offered a fixed 30 frames a second (a 0–60 range, 30 by default). Apps took 30, the phone sends about 25 (fewer in the dark), and they fell behind waiting for frames that never came.
+- Now it offers a variable rate (`0/1`), as GStreamer's `pipewiresink` did in 0.13.2. All other node properties already matched GStreamer's (compared with `pw-dump`).
+- Check: `pipewiresrc ! fakesink sync=true` negotiates `framerate=0/1` and gets every frame of a 25 fps source.
+- File: `apps/desktop/native/helper/src/pw_camera.rs` (`format`).
+
+Not tested: GNOME Camera itself.
+
+Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 85), `apps/browser-extension/manifest.json` (0.13.3.14).
+
 # MeshDrop v0.13.3-nightly.20261213.13 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.13` · Base: `nightly-0.13.3-nightly.20261213.12`
