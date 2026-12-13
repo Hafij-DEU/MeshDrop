@@ -1,3 +1,24 @@
+# MeshDrop v0.13.3-nightly.20261213.24 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.24` · Base: `nightly-0.13.3-nightly.20261213.23`
+
+## Replaced with Rust (Android): scan to PDF (first piece of the engine port)
+
+| Component | .23 | Now |
+| --- | --- | --- |
+| One JPEG photo -> one-page PDF ("phone as scanner") | `engine/.../util/JpegPdf.java` | `rust-core/src/pdf.rs`, JNI `NativeEngine.nativeJpegToPdf`; `Pickers` calls `NativeEngine.jpegToPdf` |
+
+- The Java `JpegPdf` stays as the fallback (library missing, or the JPEG refused). It is also still the code the engine unit tests use.
+- Output is byte-for-byte the same as the Java one: compared on a test JPEG (10,179 bytes, identical).
+- Files: `apps/android/rust-core/src/pdf.rs` (new), `rust-core/src/lib.rs`, `apps/android/app/src/main/java/io/github/hafijbge/meshdrop/NativeEngine.java`, `Pickers.java`.
+
+## Tested
+
+- Rust unit test passes (size read, A4 page, every xref offset right). `cargo check --target aarch64-linux-android` passes.
+- Not tested on the phone: a real scan with the new APK.
+
+Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 95), `apps/browser-extension/manifest.json` (0.13.3.24). The PC is unchanged from `.23`.
+
 # MeshDrop v0.13.3-nightly.20261213.23 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.23` · Base: `nightly-0.13.3-nightly.20261213.22`

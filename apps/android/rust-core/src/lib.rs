@@ -1,6 +1,7 @@
 mod media;
+mod pdf;
 
-use jni::objects::{JClass, JString};
+use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jint, jlong, jstring};
 use jni::JNIEnv;
 use md5::{Digest, Md5};
@@ -181,4 +182,19 @@ pub extern "system" fn Java_io_github_hafijbge_meshdrop_NativeEngine_nativeUdpDi
         .map(|(ip, payload)| format!("{}|{}", ip, payload))
         .collect();
     to_jstring(&mut env, &out.join("\n"))
+}
+
+/// A JPEG photo as a one-page PDF (rust-core/src/pdf.rs). Null when it is not a usable JPEG.
+#[no_mangle]
+pub extern "system" fn Java_io_github_hafijbge_meshdrop_NativeEngine_nativeJpegToPdf<'l>(
+    env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    jpeg: JByteArray<'l>,
+) -> JByteArray<'l> {
+    let null = || unsafe { JByteArray::from_raw(std::ptr::null_mut()) };
+    let Ok(bytes) = env.convert_byte_array(&jpeg) else { return null() };
+    match pdf::from_jpeg(&bytes) {
+        Ok(out) => env.byte_array_from_slice(&out).unwrap_or_else(|_| null()),
+        Err(_) => null(),
+    }
 }

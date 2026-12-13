@@ -132,6 +132,18 @@ final class NativeEngine {
         return sb.toString();
     }
 
+    /** A JPEG as a one-page PDF in Rust (the Java JpegPdf when the library is absent or refuses it). */
+    static byte[] jpegToPdf(byte[] jpeg) throws java.io.IOException {
+        if (LOADED) {
+            try {
+                byte[] pdf = nativeJpegToPdf(jpeg);
+                if (pdf != null) return pdf;
+            } catch (Throwable ignored) {}
+        }
+        return io.github.hafijbge.meshdrop.engine.util.JpegPdf.fromJpeg(jpeg);
+    }
+
+    private static native byte[] nativeJpegToPdf(byte[] jpeg);
     private static native String nativeInfo();
     private static native String nativeSha256File(String path);
     private static native String nativeHashFileBoth(String path);

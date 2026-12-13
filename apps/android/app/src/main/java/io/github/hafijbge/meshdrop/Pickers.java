@@ -75,7 +75,7 @@ final class Pickers {
             java.io.File dir = new java.io.File(activity.getCacheDir(), "scans");
             if (!dir.isDirectory() && !dir.mkdirs()) throw new java.io.IOException("Cannot save the scan.");
             java.io.File pdf = new java.io.File(dir, name);
-            java.nio.file.Files.write(pdf.toPath(), io.github.hafijbge.meshdrop.engine.util.JpegPdf.fromJpeg(jpeg));
+            java.nio.file.Files.write(pdf.toPath(), NativeEngine.jpegToPdf(jpeg));
             java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
             m.put("kind", "file");
             m.put("path", pdf.getPath());
