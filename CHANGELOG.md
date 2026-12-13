@@ -1,3 +1,13 @@
+# MeshDrop v0.13.3-nightly.20261213.4 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.4`. Not a release: built locally to test before features move to Rust.
+
+## Nightly
+
+- Built from MeshDrop 0.13.2 (branch codex/phone-media) with every feature. It replaces the Rust-only test nightly 0.13.3-nightly.20261213.3.
+- Android versionCode 75, signed with the MeshDrop release key, so it installs over the current app.
+- Later nightlies move features to Rust one at a time. Each gets an entry here and a git tag.
+
 # MeshDrop v0.13.2
 
 ## Phone sign-in
