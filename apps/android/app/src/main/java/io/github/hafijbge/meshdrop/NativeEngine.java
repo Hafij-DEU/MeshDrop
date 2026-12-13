@@ -137,4 +137,15 @@ final class NativeEngine {
     private static native String nativeHashFileBoth(String path);
     private static native String nativeHashFdBoth(int fd);
     static native String nativeUdpDiscover(int port, String query, String replyPrefix, long timeoutMs);
+
+    // Phone as webcam: the camera (NDK Camera2, JPEG) and microphone (AAudio) in Rust (rust-core/src/media.rs).
+    // Failures throw IOException; a camera another app holds throws CameraTakenException.
+    static native long nativeCamOpen(boolean back, int width, int height, int quality);
+    /** The newest JPEG frame, or null when none came within timeoutMs. */
+    static native byte[] nativeCamFrame(long cam, int timeoutMs);
+    static native void nativeCamClose(long cam);
+    static native long nativeMicOpen(int rate);
+    /** s16le mono bytes read into buffer (blocks up to 200 ms). */
+    static native int nativeMicRead(long mic, byte[] buffer);
+    static native void nativeMicClose(long mic);
 }

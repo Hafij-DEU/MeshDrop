@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { BgArt } from './components/BgArt.tsx';
 import type { AppState, EngineStatusView, GDriveStateView } from '../shared/api.ts';
-import { NewStamp, ReleaseNotesAfterUpdate } from './components/ReleaseNotes.tsx';
+import { NewStamp, PageChanges, PageStamp, ReleaseNotesAfterUpdate } from './components/ReleaseNotes.tsx';
 import { Toasts, type ToastItem } from './components/Toast.tsx';
 import { errorText, fmtBytes } from './format.ts';
 import { mark, t } from './i18n.ts';
@@ -312,8 +312,12 @@ function SubPage({
         back={back}
         onBack={onBack}
         toggle={toggle}
-        extra={sub === 'Phone sign-in' ? <NewStamp feature="phoneSignIn" /> : sub === 'Android Desk' ? <NewStamp feature="androidDesk" /> : sub === 'With PC' ? <NewStamp feature="withPc" /> : undefined}
+        extra={<>
+          {sub === 'Phone sign-in' ? <NewStamp feature="phoneSignIn" /> : sub === 'Android Desk' ? <NewStamp feature="androidDesk" /> : sub === 'With PC' ? <NewStamp feature="withPc" /> : null}
+          <PageStamp page={sub} />
+        </>}
       />
+      <PageChanges page={sub} />
       {inSettingsHub && (
         <div className="settings-hub-tabs" role="tablist" aria-label={t('Settings')}>
           {SETTINGS_TABS.map((tabItem) => (
@@ -681,6 +685,7 @@ export function App() {
         (p.id === 'Android Desk' && /Linux/.test(navigator.userAgent))
         || (p.id === 'Home' && /Windows NT/.test(navigator.userAgent))
       ) && <NewStamp feature={p.id === 'Android Desk' ? 'androidDesk' : 'phoneMusic'} />}
+      <PageStamp page={p.id} />
       {dot(p.id)}
     </button>
   );

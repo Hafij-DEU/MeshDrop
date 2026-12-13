@@ -124,7 +124,11 @@ button.danger { background: var(--bad); color: #fff; border-color: var(--bad); }
 .release-notes ul { margin-block: 6px 12px; padding-inline-start: 1.3em; }
 .release-notes li + li { margin-top: 5px; }
 .release-dialog form { margin-top: 12px; }
-.release-new { display: inline-block; margin-inline-start: 4px; padding: 2px 8px; border: 1px solid #d79708; border-radius: 999px; background: #ffcf54; color: #281600; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+.release-new { display: inline-block; margin-inline-start: 4px; padding: 2px 8px; border: 1px solid #b91c1c; border-radius: 999px; background: #dc2626; color: #fff; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+.release-modified { border-color: #1d4ed8; background: #2563eb; color: #fff; }
+.page-changes { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--border); border-inline-start: 4px solid #2563eb; border-radius: var(--radius); }
+.page-changes p { margin: 4px 0; }
+.page-changes .release-new { margin-inline: 0 6px; }
 .modal h2 { margin-top: 0; }
 .pair-code { font: 700 2rem/1.2 ui-monospace, monospace; letter-spacing: 0.08em; text-align: center; margin: 8px 0; }
 .settings .field, .reach .field, .wifi .field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; max-width: 560px; }

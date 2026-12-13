@@ -1,3 +1,39 @@
+# MeshDrop v0.13.3-nightly.20261213.7 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.7` · Base: `nightly-0.13.3-nightly.20261213.6`
+
+## Moved to Rust in this build (Android app)
+
+| Feature | Before | Now |
+| --- | --- | --- |
+| Phone as webcam: the phone camera (JPEG frames, 1280×720, quality 70, front or back) | Java Camera2 + ImageReader in `MediaCast.java` | Rust, NDK Camera2 + AImageReader, in `rust-core/src/media.rs` (`libmeshdrop_native.so`) |
+| Phone as webcam: the phone microphone (48 kHz mono, voice-communication input) | Java `AudioRecord` in `MediaCast.java` | Rust, AAudio, in `rust-core/src/media.rs` |
+
+Java still handles the permission requests, the foreground service and the stream to the PC. It asks Rust for each frame and each block of samples. If the native library is missing it, the Java capture code runs instead. Logcat tag `MeshDropCast` says which one ran (`camera: rust` or `camera: java`).
+
+Files changed:
+- New: `apps/android/rust-core/src/media.rs`.
+- `apps/android/rust-core/src/lib.rs`, `Cargo.toml` and `Cargo.lock`: the media module, plus the `ndk` and `ndk-sys` crates.
+- `apps/android/app/src/main/jniLibs/arm64-v8a/libmeshdrop_native.so`: rebuilt. It now links `libcamera2ndk`, `libmediandk` and `libaaudio`.
+- `apps/android/app/src/main/java/io/github/hafijbge/meshdrop/NativeEngine.java`: six new native methods.
+- `apps/android/app/src/main/java/io/github/hafijbge/meshdrop/MediaCast.java`: the camera and the microphone use Rust first.
+
+## New in the app: New and Modified tags
+
+- A page changed in the nightly line shows a tag in the sidebar and next to its title: red **New** or blue **Modified**. The page also shows a note saying exactly what changed and in which build.
+- The tags cover the installed nightly and the nightlies before it, back to `.5`, for 3 days after the first launch of the installed version.
+- Tagged now: Phone as webcam (.5, .7), Home (phone music, .5), Phone apps & screen (wireless ADB, .5), Remote control & find (.6), Devices (Bluetooth, .6), Shared mouse & keyboard (.6).
+- The yellow New tag is now red, as the What's new rules ask.
+- Files: `apps/desktop/src/renderer/components/ReleaseNotes.tsx` (`pageChanges`, `PageStamp`, `PageChanges`), `App.tsx` (sidebar and page head), `pages/Home.tsx` (Phone music card), `styles.css`.
+
+Tested:
+- The native library cross-compiles for arm64. It exports the six new JNI functions and links only system libraries that Android 10+ has.
+- The Android Java code compiles. The desktop typecheck passes.
+
+Not tested yet: the Rust camera and microphone on the phone. Check them after installing: start Phone as webcam from the PC, then run `adb logcat -s MeshDropCast`.
+
+Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 78), `apps/browser-extension/manifest.json` (0.13.3.7).
+
 # MeshDrop v0.13.3-nightly.20261213.6 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.6` · Base: `nightly-0.13.3-nightly.20261213.5`

@@ -1,6 +1,44 @@
 import { useEffect, useRef, useState } from 'react';
+import type { PageId } from '../registry.ts';
+
+/** What a nightly build changed on a page: shown as a New or Modified tag in the sidebar and on the page. */
+type Stamp = 'new' | 'modified';
+interface PageChange { page: PageId; kind: Stamp; text: string }
+
+// Newest first. Every nightly adds its entry here together with its What's new entry below.
+const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
+  {
+    version: '0.13.3-nightly.20261213.7',
+    changes: [
+      { page: 'Webcam', kind: 'modified', text: 'On the phone, the camera and microphone for the webcam are captured in Rust (Android NDK) instead of Java.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261213.6',
+    changes: [
+      { page: 'Remote', kind: 'modified', text: 'Controlling this PC from the phone (mouse and keyboard) runs in Rust instead of Python.' },
+      { page: 'Devices', kind: 'modified', text: 'Bluetooth links with phones and PCs run in Rust instead of Python.' },
+      { page: 'Keyboard and mouse', kind: 'modified', text: 'Reading the mouse and keyboard, the screen edges and the switch shortcut run in Rust instead of Python.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261213.5',
+    changes: [
+      { page: 'Webcam', kind: 'modified', text: 'The phone camera on the PC (MeshDrop camera) runs in Rust instead of GStreamer.' },
+      { page: 'Home', kind: 'modified', text: 'Phone music in GNOME media controls runs in Rust instead of Python.' },
+      { page: 'Android Desk', kind: 'modified', text: 'Reconnecting wireless ADB phones runs in Rust instead of Python.' },
+    ],
+  },
+];
 
 const releases = [
+  {
+    version: '0.13.3-nightly.20261213.7',
+    items: [
+      ['Rust', 'Phone as webcam: the phone captures its camera and microphone in Rust instead of Java.'],
+      ['New', 'Pages changed in a nightly build show a red New or blue Modified tag in the sidebar and in the page title, with a note on the page that says what changed.'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261213.6',
     items: [
@@ -191,6 +229,62 @@ export function NewStamp({ feature }: { feature: Feature }) {
     };
   }, [recent]);
   return recent && visible ? <span className="release-new">New</span> : null;
+}
+
+/** True while the New and Modified tags of this version show (3 days after its first launch). */
+function useBadgeVisible(active: boolean): boolean {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!active) return;
+    let off = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    void (badgeExpiry ??= getBadgeExpiry()).then((expiry) => {
+      if (off || expiry <= Date.now()) return;
+      setVisible(true);
+      timer = setTimeout(() => setVisible(false), expiry - Date.now());
+    });
+    return () => {
+      off = true;
+      clearTimeout(timer);
+    };
+  }, [active]);
+  return active && visible;
+}
+
+/** The changes to a page in this nightly line: the installed build and the nightlies before it. */
+export function changesFor(page: PageId, version = __APP_VERSION__.replace('~', '-')): (PageChange & { version: string })[] {
+  const start = pageChanges.findIndex((release) => release.version === version);
+  if (start < 0) return [];
+  return pageChanges.slice(start).flatMap((release) => release.changes.filter((c) => c.page === page).map((c) => ({ ...c, version: release.version })));
+}
+
+function stampOf(changes: readonly PageChange[]): Stamp | null {
+  return changes.length === 0 ? null : changes.some((c) => c.kind === 'new') ? 'new' : 'modified';
+}
+
+function StampTag({ kind }: { kind: Stamp }) {
+  return kind === 'new' ? <span className="release-new">New</span> : <span className="release-new release-modified">Modified</span>;
+}
+
+/** A New or Modified tag for a page that this nightly line changed: in the sidebar and the page head. */
+export function PageStamp({ page }: { page: PageId }) {
+  const kind = stampOf(changesFor(page));
+  return useBadgeVisible(kind !== null) && kind ? <StampTag kind={kind} /> : null;
+}
+
+/** On the page itself: exactly what this nightly line changed in it. */
+export function PageChanges({ page }: { page: PageId }) {
+  const changes = changesFor(page);
+  if (!useBadgeVisible(changes.length > 0)) return null;
+  return (
+    <div className="page-changes" role="note">
+      {changes.map((c) => (
+        <p key={c.version + c.text}>
+          <StampTag kind={c.kind} /> {c.text} <span className="muted">({c.version})</span>
+        </p>
+      ))}
+    </div>
+  );
 }
 
 export function ReleaseNotesList() {

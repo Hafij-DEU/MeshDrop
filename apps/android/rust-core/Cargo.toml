@@ -2,7 +2,7 @@
 name = "meshdrop_native"
 version = "0.1.0"
 edition = "2021"
-description = "Native Rust core for MeshDrop Android (fast streaming SHA-256/MD5 hashing, zero-GC file I/O, UDP LAN discovery)"
+description = "Native Rust core for MeshDrop Android (fast streaming SHA-256/MD5 hashing, zero-GC file I/O, UDP LAN discovery, phone camera and microphone capture)"
 
 [lib]
 name = "meshdrop_native"
@@ -10,6 +10,8 @@ crate-type = ["cdylib"]
 
 [dependencies]
 jni = { version = "0.21", default-features = false }
+ndk = { version = "0.9", features = ["api-level-29", "audio", "media"] }
+ndk-sys = "0.6"
 sha2 = "0.10"
 md-5 = "0.10"
 

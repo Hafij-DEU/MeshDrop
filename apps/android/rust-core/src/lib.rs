@@ -1,3 +1,5 @@
+mod media;
+
 use jni::objects::{JClass, JString};
 use jni::sys::{jint, jlong, jstring};
 use jni::JNIEnv;

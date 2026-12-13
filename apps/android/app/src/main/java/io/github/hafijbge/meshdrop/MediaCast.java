@@ -198,6 +198,32 @@ final class MediaCast {
 
     @android.annotation.SuppressLint("MissingPermission") // checked in starting()
     void mic(OutputStream out, BooleanSupplier stop) throws IOException {
+        if (NativeEngine.isLoaded()) {
+            // Rust (AAudio, voice-communication input), rust-core/src/media.rs
+            long mic;
+            try {
+                mic = NativeEngine.nativeMicOpen(RATE);
+            } catch (UnsatisfiedLinkError e) {
+                mic = 0; // an older native library: the Java path below
+            }
+            if (mic != 0) {
+                android.util.Log.i("MeshDropCast", "microphone: rust");
+                try {
+                    Trace.on = android.util.Log.isLoggable("MeshDropTrace", android.util.Log.DEBUG);
+                    byte[] buf = new byte[RATE / 50 * 2]; // 20 ms
+                    while (!stop.getAsBoolean()) {
+                        int n = NativeEngine.nativeMicRead(mic, buf);
+                        if (n < 0) throw new IOException("microphone error " + n);
+                        if (Trace.on) Trace.log("read " + n);
+                        if (n > 0) out.write(buf, 0, n);
+                    }
+                } finally {
+                    NativeEngine.nativeMicClose(mic);
+                }
+                return;
+            }
+        }
+        android.util.Log.i("MeshDropCast", "microphone: java");
         int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
         AudioRecord r = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, RATE / 5));
         if (r.getState() != AudioRecord.STATE_INITIALIZED) {
@@ -276,8 +302,34 @@ final class MediaCast {
         }
     }
 
+    /** The camera in Rust (NDK Camera2), rust-core/src/media.rs; false when the native library lacks it. */
+    private boolean nativeCameraSession(OutputStream out, BooleanSupplier stop, boolean back) throws IOException {
+        if (!NativeEngine.isLoaded()) return false;
+        long cam;
+        try {
+            cam = NativeEngine.nativeCamOpen(back, WIDTH, HEIGHT, JPEG_QUALITY);
+        } catch (UnsatisfiedLinkError e) {
+            return false;
+        }
+        android.util.Log.i("MeshDropCast", "camera: rust");
+        try {
+            while (!stop.getAsBoolean()) {
+                byte[] f = NativeEngine.nativeCamFrame(cam, 500);
+                if (f != null) {
+                    out.write(f);
+                    out.flush();
+                }
+            }
+        } finally {
+            NativeEngine.nativeCamClose(cam);
+        }
+        return true;
+    }
+
     @android.annotation.SuppressLint("MissingPermission") // checked in starting()
     private void cameraSession(OutputStream out, BooleanSupplier stop, boolean back) throws IOException {
+        if (nativeCameraSession(out, stop, back)) return;
+        android.util.Log.i("MeshDropCast", "camera: java");
         CameraManager cm = ctx.getSystemService(CameraManager.class);
         int want = back ? CameraCharacteristics.LENS_FACING_BACK : CameraCharacteristics.LENS_FACING_FRONT;
         String id = null;

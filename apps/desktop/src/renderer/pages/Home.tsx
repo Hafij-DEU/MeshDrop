@@ -4,7 +4,7 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import type { AppState, DeviceView, GDriveStateView, PhoneMediaAction, PhoneMediaView, Settings as S } from '../../shared/api.ts';
 import type { Run } from '../App.tsx';
 import { HubBanner } from '../components/HubBanner.tsx';
-import { NewStamp } from '../components/ReleaseNotes.tsx';
+import { NewStamp, PageStamp } from '../components/ReleaseNotes.tsx';
 import { WirelessDebuggingCard } from '../components/Kvm.tsx';
 import { Glyph, GoogleDriveLogo, PageIcon, Switch, useSettings } from '../components/Kit.tsx';
 import { Peer } from '../components/Peer.tsx';
@@ -573,6 +573,7 @@ function PhoneMusic({ state, run, enabled }: { state: AppState; run: Run; enable
       <div className="rcard-head row">
         <h2>Phone music</h2>
         <NewStamp feature="phoneMusic" />
+        <PageStamp page="Home" />
       </div>
       {sessions.length ? sessions.map((media) => (
         <div key={media.serial} className="row space" style={{ flexWrap: 'wrap', gap: 8 }}>
