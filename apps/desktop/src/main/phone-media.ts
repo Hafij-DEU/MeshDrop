@@ -81,6 +81,12 @@ export function parsePhoneSession(serial: string, model: string, full: string): 
 const adb = async (args: string[]) => (await exec('adb', args, { timeout: 3500, maxBuffer: 2 * 1024 * 1024, windowsHide: true })).stdout;
 type Adb = typeof adb;
 
+/** The Rust helper (meshdrop-helper phone-sessions) does the polling; the code below is the fallback. */
+let sessionsHelper: string | undefined;
+export function setPhoneSessionsHelper(path: string | undefined): void {
+  sessionsHelper = path;
+}
+
 export class PhoneMedia {
   private session: PhoneSession | null = null;
   private sessions: PhoneSession[] = [];
@@ -156,6 +162,15 @@ export class PhoneMedia {
   }
 
   private async readSessions(): Promise<PhoneSession[]> {
+    if (sessionsHelper) {
+      try {
+        const { stdout } = await exec(sessionsHelper, ['phone-sessions', this.session?.serial ?? ''], { timeout: 12_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true });
+        const list: unknown = JSON.parse(stdout);
+        if (Array.isArray(list)) return list as PhoneSession[];
+      } catch {
+        // the helper failed: the TypeScript path below
+      }
+    }
     const rows = await this.run(['devices', '-l']).catch(() => '');
     const prior = this.session?.serial;
     const devices = rows.split('\n').flatMap((row) => {

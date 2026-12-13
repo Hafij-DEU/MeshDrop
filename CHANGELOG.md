@@ -1,3 +1,24 @@
+# MeshDrop v0.13.3-nightly.20261213.23 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.23` · Base: `nightly-0.13.3-nightly.20261213.22`
+
+## Replaced with Rust (Ubuntu desktop): phone music polling
+
+| Component | .22 | Now |
+| --- | --- | --- |
+| Every 2.5 s: list adb phones, ask each for its playback, parse it | `PhoneMedia.readSessions` + `parsePhoneSession` in `phone-media.ts` | `meshdrop-helper phone-sessions` (Rust; each phone asked in its own thread; same shell script and rules, including the title of a video whose session is stopped) |
+
+- The TypeScript path stays as the fallback if the helper is missing or fails. The play/pause/next keys and the MPRIS player were already Rust or unchanged.
+- Files: `apps/desktop/native/helper/src/phone_sessions.rs` (new), `src/main.rs`, `apps/desktop/src/main/phone-media.ts` (`setPhoneSessionsHelper`), `apps/desktop/src/main/main.ts`.
+- Not ported (still TypeScript): the wireless-ADB reconnect loop (`wifi-adb.ts`). Its discovery step is already Rust; the rest is timers and `adb` calls with little to gain.
+
+## Tested
+
+- Rust unit tests: 17 pass (2 new: playing with commas in the title; sound while the session says stopped).
+- Live on the phone (TECNO LG7n): returned the YouTube video's real title, "Playing", the right actions.
+
+Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 94), `apps/browser-extension/manifest.json` (0.13.3.23). The phone is unchanged from `.21`.
+
 # MeshDrop v0.13.3-nightly.20261213.22 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.22` · Base: `nightly-0.13.3-nightly.20261213.21`

@@ -32,7 +32,7 @@ import { loadLangFile, setLangTable, t } from './i18n.ts';
 import { extendoAction, extendoMonitors, extendoStart, extendoStop, secondScreenPair } from './second-screen.ts';
 import { startWirelessAdbReconnect } from './wifi-adb.ts';
 import { DebuggingPrompts } from './debugging-prompts.ts';
-import { PhoneMedia } from './phone-media.ts';
+import { PhoneMedia, setPhoneSessionsHelper } from './phone-media.ts';
 import { phoneKeyringSet, phoneLoginAutoSelectSet, phoneLoginCreate, phoneLoginForget, phoneLoginStatus } from './phone-login.ts';
 
 const execFileP = promisify(execFile);
@@ -639,7 +639,10 @@ function wireIpc(): void {
   handle('phoneMediaViews', () => phoneMedia.views());
   handle('phoneMediaControl', (_e, action, serial) => phoneMedia.control(action, serial === undefined ? undefined : str(serial, 80)));
   // Android Desk's adb side in Rust (meshdrop-helper android-desk); the TypeScript path without it
-  if (!WIN && !TEST) setDeskHelper(nativeHelper());
+  if (!WIN && !TEST) {
+    setDeskHelper(nativeHelper());
+    setPhoneSessionsHelper(nativeHelper());
+  }
   handle('deskApps', (_e, serial) => deskApps(str(serial, 80)));
   handle('deskIcons', (_e, serial, pkgs, fetch) => deskIcons(str(serial, 80), Array.isArray(pkgs) ? pkgs.filter((p): p is string => typeof p === 'string').slice(0, 600) : [], fetch !== false));
   handle('deskLaunch', (_e, opts) => deskLaunch(deskOpts(opts)));

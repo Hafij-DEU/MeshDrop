@@ -13,6 +13,7 @@
 //! - `kvm-capture`: shared keyboard and mouse from /dev/input (was meshdrop-evdev.py).
 //! - `sound-sink --node NAME --name TITLE`: a phone's sound (s16le on stdin) on the speakers, with a
 //!   jitter buffer (was pw-cat).
+//! - `phone-sessions [SERIAL]`: what each adb phone is playing, as JSON (was polling in phone-media.ts).
 //! - `android-desk OP SERIAL ...`: Android Desk's adb side: apps, icons, keys, open/stop (was in engines.ts).
 
 mod adb_discovery;
@@ -22,6 +23,7 @@ mod camera_sink;
 mod kvm_capture;
 mod pw_camera;
 mod phone_media;
+mod phone_sessions;
 mod remote_input;
 mod sound_sink;
 
@@ -34,9 +36,10 @@ fn main() {
         Some("remote-input") => remote_input::run(&args[1..]),
         Some("bluetooth") => bluetooth::run(&args[1..]),
         Some("kvm-capture") => kvm_capture::run(),
+        Some("phone-sessions") => phone_sessions::run(&args[1..]),
         Some("sound-sink") => sound_sink::run(&args[1..]),
         Some("android-desk") => android_desk::run_cli(&args[1..]),
-        _ => Err(anyhow::anyhow!("usage: meshdrop-helper camera-sink|phone-media|adb-discovery|remote-input|bluetooth|kvm-capture|android-desk|sound-sink")),
+        _ => Err(anyhow::anyhow!("usage: meshdrop-helper camera-sink|phone-media|adb-discovery|remote-input|bluetooth|kvm-capture|android-desk|sound-sink|phone-sessions")),
     };
     if let Err(error) = result {
         eprintln!("meshdrop-helper: {error:#}");
