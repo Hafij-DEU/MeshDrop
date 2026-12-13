@@ -1,4 +1,5 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isIPv4 } from 'node:net';
 import { homedir } from 'node:os';
@@ -161,8 +162,10 @@ function parseAvahiOutput(output: string): WirelessAnnouncement[] {
     && typeof entry.name === 'string' && typeof entry.address === 'string' && typeof entry.port === 'number');
 }
 
-async function discover(script: string, paired: ReadonlySet<string>, signal: AbortSignal): Promise<WirelessAnnouncement[]> {
-  const fromAvahi = await run('/usr/bin/python3', [script], signal, JSON.stringify([...paired]))
+async function discover(script: string, paired: ReadonlySet<string>, signal: AbortSignal, helper?: string): Promise<WirelessAnnouncement[]> {
+  // the Rust helper (meshdrop-helper adb-discovery) replaced the Python script; the script stays as a fallback
+  const [bin, args] = helper && existsSync(helper) ? [helper, ['adb-discovery']] : ['/usr/bin/python3', [script]];
+  const fromAvahi = await run(bin, args, signal, JSON.stringify([...paired]))
     .then(parseAvahiOutput).catch(() => []);
   if (fromAvahi.length || signal.aborted) return fromAvahi;
   const out = await run('adb', ['mdns', 'services'], signal);
@@ -175,7 +178,7 @@ async function discover(script: string, paired: ReadonlySet<string>, signal: Abo
 }
 
 /** Linux fallback for paired devices whose current port is missing from ADB's own discovery. */
-export function startWirelessAdbReconnect(discoveryScript: string, onConnected: () => void): () => void {
+export function startWirelessAdbReconnect(discoveryScript: string, onConnected: () => void, helper?: string): () => void {
   if (process.platform !== 'linux') return () => {};
   const controller = new AbortController();
   const { signal } = controller;
@@ -203,7 +206,7 @@ export function startWirelessAdbReconnect(discoveryScript: string, onConnected: 
   watchAdb();
   const ops: ReconnectOps = {
     paired: () => readFile(knownHosts).then(knownAdbGuids).catch(() => new Set()),
-    discover: (paired) => discover(discoveryScript, paired, signal),
+    discover: (paired) => discover(discoveryScript, paired, signal, helper),
     active: async () => {
       const rows = (await run('adb', ['devices', '-l'], signal)).split('\n');
       return new Set(rows.flatMap((row) => {

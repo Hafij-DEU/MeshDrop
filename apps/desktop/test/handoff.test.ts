@@ -51,7 +51,12 @@ describe('the extension door', () => {
 
 describe('the extension package', () => {
   it('carries the app version: App Hub updates the unpacked copy when the release is newer', () => {
-    const json = (p: string) => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8')) as { version: string };
-    expect(json('../../browser-extension/manifest.json').version).toBe(json('../package.json').version);
+    const json = (p: string) => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8')) as { version: string; version_name?: string };
+    const manifest = json('../../browser-extension/manifest.json');
+    const app = json('../package.json').version;
+    // a nightly's version string goes in version_name: Chrome's version takes numbers only
+    expect(manifest.version_name ?? manifest.version).toBe(app);
+    expect(manifest.version).toMatch(/^\d+(\.\d+){0,3}$/);
+    expect(app.startsWith(manifest.version.split('.').slice(0, 3).join('.'))).toBe(true);
   });
 });

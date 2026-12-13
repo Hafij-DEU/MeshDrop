@@ -2,6 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 
 const releases = [
   {
+    version: '0.13.3-nightly.20261213.5',
+    items: [
+      ['Rust', 'The phone webcam, the phone media player for media keys, and wireless ADB discovery now run in a Rust helper.'],
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261213.4',
     items: [
       ['Nightly', 'Local nightly build from MeshDrop 0.13.2 with every feature. Later nightlies move features to Rust one at a time.'],

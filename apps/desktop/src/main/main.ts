@@ -62,6 +62,11 @@ const phoneMedia = new PhoneMedia((session) => {
   phoneMusicBridge?.stdin?.write(JSON.stringify({ session }) + '\n');
 });
 
+/** MeshDrop's Rust desktop helper (camera sink, phone media player, wireless ADB discovery). */
+function nativeHelper(): string {
+  return join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'build'), 'meshdrop-helper');
+}
+
 function syncPhoneMusic(enabled: boolean): void {
   if (TEST || (process.platform !== 'linux' && !WIN)) return;
   if (!enabled) {
@@ -74,8 +79,12 @@ function syncPhoneMusic(enabled: boolean): void {
   if (process.platform === 'linux' && !phoneMusicBridge) {
     const root = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'build');
     const helper = join(root, 'meshdrop-phone-media.py');
-    if (existsSync(helper)) {
-      const child = spawn('python3', [helper], { stdio: ['pipe', 'pipe', 'ignore'] });
+    // the Rust helper (meshdrop-helper phone-media) replaced the Python script; the script stays as a fallback
+    const native = nativeHelper();
+    if (existsSync(native) || existsSync(helper)) {
+      const child = existsSync(native)
+        ? spawn(native, ['phone-media'], { stdio: ['pipe', 'pipe', 'ignore'] })
+        : spawn('python3', [helper], { stdio: ['pipe', 'pipe', 'ignore'] });
       phoneMusicBridge = child;
       const clear = () => { if (phoneMusicBridge === child) phoneMusicBridge = undefined; };
       child.on('error', clear);
@@ -350,7 +359,7 @@ const platform: Platform = {
         openUrl: (u) => shell.openExternal(u),
       })),
   // sound, camera and microphone go through PipeWire: Linux only for now (absent: the UI says so)
-  ...(WIN ? {} : mediaPlatform()),
+  ...(WIN ? {} : mediaPlatform(nativeHelper())),
   // shared keyboard and mouse: reads /dev/input (Linux; packaged: resources/meshdrop-evdev.py)
   ...(WIN || TEST ? {} : { kvmCaptureScript: app.isPackaged ? join(process.resourcesPath, 'meshdrop-evdev.py') : join(__dirname, '../../build/meshdrop-evdev.py') }),
   openWindow: (url) => {
@@ -1073,7 +1082,7 @@ if (CLIP_HELPER) {
         };
         stopWirelessAdb = startWirelessAdbReconnect(join(root, 'meshdrop-adb-discovery.py'), () => {
           void refreshAdb().catch(() => undefined);
-        });
+        }, nativeHelper());
         void refreshAdb().catch(() => undefined);
       }
     } catch (x) {

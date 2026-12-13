@@ -295,7 +295,13 @@ export function cameraArgs(name: string, node = 'meshdrop-camera', device: strin
 }
 
 /** Media for M10b: this PC's sound out, a phone's camera and microphone in (PipeWire, no root). */
-export function mediaPlatform(): Required<Pick<Platform, 'captureAudio' | 'cameraSink' | 'micSink' | 'speakerSink'>> {
+/** Arguments of the Rust helper's camera sink (meshdrop-helper camera-sink), which replaced the gst-launch pipeline. */
+export function helperCameraArgs(device: string, look?: CameraLook): string[] {
+  return ['camera-sink', '--device', device, ...(look?.mirror ? ['--mirror'] : []), ...(look?.rotate ? ['--rotate', String(look.rotate)] : [])];
+}
+
+/** `helper`: the Rust meshdrop-helper binary; without it (or without a writable V4L2 loopback) the camera uses gst-launch. */
+export function mediaPlatform(helper?: string): Required<Pick<Platform, 'captureAudio' | 'cameraSink' | 'micSink' | 'speakerSink'>> {
   return {
     // what the speakers play (the default sink's monitor)
     captureAudio: () => mediaPipe('pw-record', ['--raw', '--latency', '20ms', '-P', '{ stream.capture.sink=true node.name=meshdrop-cast }', '--format', 's16', '--rate', '48000', '--channels', '2', '-'], 'out'),
@@ -303,7 +309,12 @@ export function mediaPlatform(): Required<Pick<Platform, 'captureAudio' | 'camer
     speakerSink: (name) =>
       mediaPipe('pw-cat', ['--playback', '--raw', '--latency', '20ms', '--format', 's16', '--rate', '48000', '--channels', '2', '-P', `{ node.name=meshdrop-sound media.name="Sound from ${label(name)}" }`, '-'], 'in', { stallMs: STALL_MS }),
     // back-to-back JPEG frames -> a PipeWire video source that browsers and call apps can pick
-    cameraSink: (name, look) => mediaPipe('gst-launch-1.0', cameraArgs(name, undefined, writable(loopbackDevice()), look), 'in'),
+    cameraSink: (name, look) => {
+      const device = writable(loopbackDevice());
+      return helper && device && existsSync(helper)
+        ? mediaPipe(helper, helperCameraArgs(device, look), 'in')
+        : mediaPipe('gst-launch-1.0', cameraArgs(name, undefined, device, look), 'in');
+    },
     // s16le 48 kHz mono -> a virtual microphone (a null-sink loopback whose source side apps record from)
     micSink: (name) => {
       const loop = spawn('pw-loopback', [

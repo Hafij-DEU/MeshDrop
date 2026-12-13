@@ -50,6 +50,8 @@ linux:
       to: meshdrop-adb-discovery.py
     - from: build/phone-login
       to: phone-login
+    - from: build/meshdrop-helper
+      to: meshdrop-helper
     - from: build/meshdrop-phone-media.py
       to: meshdrop-phone-media.py
   category: Network;FileTransfer

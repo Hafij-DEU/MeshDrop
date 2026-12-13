@@ -1,3 +1,38 @@
+# MeshDrop v0.13.3-nightly.20261213.5 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261213.5` · Base: `nightly-0.13.3-nightly.20261213.4`
+
+## Moved to Rust in this build (Ubuntu desktop)
+
+A new Rust program, **meshdrop-helper** (`apps/desktop/native/helper`), replaces three non-Rust helpers. It keeps each helper's input and output exactly, and the old helper stays as a fallback when the binary is missing.
+
+| Feature | Before | Now |
+| --- | --- | --- |
+| Phone webcam on the PC ("MeshDrop camera") | `gst-launch-1.0` pipeline (GStreamer) | `meshdrop-helper camera-sink`: decodes the phone's JPEG frames and writes them to the v4l2loopback device. Mirror and Rotate apply. GStreamer is still used when no writable MeshDrop camera device exists. |
+| Phone music in GNOME's media controls (MPRIS) | `meshdrop-phone-media.py` (Python) | `meshdrop-helper phone-media` |
+| Reconnecting wireless ADB phones (Avahi lookup) | `meshdrop-adb-discovery.py` (Python) | `meshdrop-helper adb-discovery` |
+
+Files changed:
+- New: `apps/desktop/native/helper/` (Cargo.toml, Cargo.lock, src/main.rs, src/camera_sink.rs, src/phone_media.rs, src/adb_discovery.rs) and `apps/desktop/scripts/build-helper.sh`.
+- `apps/desktop/src/main/remote.ts`: the camera sink uses the helper.
+- `apps/desktop/src/main/main.ts`: phone media player and ADB discovery use the helper.
+- `apps/desktop/src/main/wifi-adb.ts`: discovery runs the helper.
+- `apps/desktop/electron-builder.yml`, `scripts/build-deb.sh`, `scripts/build-linux.sh`: build and ship `meshdrop-helper`.
+- `apps/browser-extension/manifest.json` and `apps/desktop/test/handoff.test.ts`: the extension keeps a number-only `version` (0.13.3.5) and carries the nightly string in `version_name`.
+
+Tested:
+- Rust unit tests (4): splitting the JPEG stream, including an embedded thumbnail, YUYV conversion, arguments and the ADB name filter.
+- Camera: an ffmpeg test pattern through the helper into /dev/video0, captured back at 360×640 with rotate 90 and mirror.
+- Media player: on the session bus the properties have the right D-Bus types, PlayPause is forwarded and answered, Stop is refused when the phone does not support it, and the name is released when playback ends.
+- ADB discovery: queries Avahi without errors. No phone was announcing wireless debugging, so the result was empty, the same as the Python script.
+- Desktop typecheck passes. The media and wireless-ADB tests pass.
+
+Version only: `apps/desktop/package.json`, `apps/android/app/build.gradle` (versionCode 76), release notes in `ReleaseNotes.tsx`.
+
+Not changed: Android app code. Still Python and kept: remote input (meshdrop-input.py), Bluetooth (meshdrop-bt.py), keyboard and mouse sharing (meshdrop-evdev.py).
+
+Known, already in 0.13.2: 9 translation-completeness tests fail (untranslated strings).
+
 # MeshDrop v0.13.3-nightly.20261213.4 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.4`. Not a release: built locally to test before features move to Rust.

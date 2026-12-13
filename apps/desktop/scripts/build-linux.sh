@@ -9,6 +9,7 @@ pnpm build
 bash scripts/build-second-screen.sh
 bash scripts/build-android-desk-toolbar.sh
 bash scripts/build-phone-login.sh
+bash scripts/build-helper.sh
 out=$(mktemp -d "${TMPDIR:-/tmp}/meshdrop-linux.XXXXXX")
 trap 'rm -rf "$out"' EXIT
 # shellcheck disable=SC2086

@@ -1,0 +1,27 @@
+//! MeshDrop's Linux desktop helpers, in Rust. Each subcommand keeps the stdin/stdout contract of
+//! the helper it replaces:
+//!
+//! - `camera-sink --device /dev/videoN [--mirror] [--rotate 90|180|270]`: back-to-back JPEG frames
+//!   on stdin become the "MeshDrop camera" v4l2loopback webcam (was a gst-launch-1.0 pipeline).
+//! - `phone-media`: the phone's playback as an MPRIS media player on the session bus (was
+//!   meshdrop-phone-media.py).
+//! - `adb-discovery`: a JSON list of paired ADB names on stdin, the matching Avahi announcements of
+//!   `_adb-tls-connect._tcp` as JSON on stdout (was meshdrop-adb-discovery.py).
+
+mod adb_discovery;
+mod camera_sink;
+mod phone_media;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        Some("camera-sink") => camera_sink::run(&args[1..]),
+        Some("phone-media") => phone_media::run(),
+        Some("adb-discovery") => adb_discovery::run(),
+        _ => Err(anyhow::anyhow!("usage: meshdrop-helper camera-sink|phone-media|adb-discovery")),
+    };
+    if let Err(error) = result {
+        eprintln!("meshdrop-helper: {error:#}");
+        std::process::exit(1);
+    }
+}
