@@ -1,0 +1,164 @@
+//! The device identity of `identity.ts`: one P-256 key and a self-signed certificate, stored as
+//! `<config>/identity/key.pem` (PKCS#8, 0600) and `<config>/identity/cert.der`.
+//! Device id = lowercase hex SHA-256 of the certificate DER. Half an identity is never repaired.
+
+use crate::x509;
+use anyhow::{anyhow, bail, Context, Result};
+use base64::Engine as _;
+use ring::rand::{SecureRandom, SystemRandom};
+use ring::signature::{EcdsaKeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};
+use std::fs;
+use std::io::ErrorKind;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+pub struct Identity {
+    pub device_id: String,
+    pub key: EcdsaKeyPair,
+    /// PKCS#8 DER of the private key.
+    pub pkcs8: Vec<u8>,
+    pub cert_der: Vec<u8>,
+}
+
+pub fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+pub fn sha256_hex(b: &[u8]) -> String {
+    hex(ring::digest::digest(&ring::digest::SHA256, b).as_ref())
+}
+
+pub fn device_id_of(cert_der: &[u8]) -> String {
+    sha256_hex(cert_der)
+}
+
+/// The config dir: $MESHDROP_HOME, else $XDG_CONFIG_HOME/meshdrop, else ~/.config/meshdrop.
+pub fn config_dir() -> PathBuf {
+    if let Some(h) = std::env::var_os("MESHDROP_HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(h);
+    }
+    if let Some(x) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(x).join("meshdrop");
+    }
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config").join("meshdrop")
+}
+
+pub fn pem_encode(label: &str, der: &[u8]) -> String {
+    let b64 = base64::engine::general_purpose::STANDARD.encode(der);
+    let lines: Vec<&str> = b64.as_bytes().chunks(64).map(|c| std::str::from_utf8(c).unwrap()).collect();
+    format!("-----BEGIN {label}-----\n{}\n-----END {label}-----\n", lines.join("\n"))
+}
+
+pub fn pem_decode(label: &str, pem: &str) -> Result<Vec<u8>> {
+    let begin = format!("-----BEGIN {label}-----");
+    let end = format!("-----END {label}-----");
+    let start = pem.find(&begin).ok_or_else(|| anyhow!("no {label} PEM block"))? + begin.len();
+    let stop = pem[start..].find(&end).ok_or_else(|| anyhow!("unterminated {label} PEM block"))? + start;
+    let body: String = pem[start..stop].chars().filter(|c| !c.is_whitespace()).collect();
+    Ok(base64::engine::general_purpose::STANDARD.decode(body)?)
+}
+
+/// A key pair from PKCS#8 DER (P-256; the document must carry the public key, as Node and ring write it).
+pub fn key_from_pkcs8(pkcs8: &[u8]) -> Result<EcdsaKeyPair> {
+    EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8, &SystemRandom::new())
+        .map_err(|e| anyhow!("key.pem is not a P-256 PKCS#8 key: {e}"))
+}
+
+fn read_if_exists(p: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::read(p) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("read {}", p.display())),
+    }
+}
+
+fn write_mode(p: &Path, data: &[u8], mode: u32) -> Result<()> {
+    fs::write(p, data)?;
+    fs::set_permissions(p, fs::Permissions::from_mode(mode))?;
+    Ok(())
+}
+
+fn from_parts(pkcs8: Vec<u8>, cert_der: Vec<u8>) -> Result<Identity> {
+    let key = key_from_pkcs8(&pkcs8)?;
+    Ok(Identity { device_id: device_id_of(&cert_der), key, pkcs8, cert_der })
+}
+
+/// Loads `<dir>/identity/{key.pem,cert.der}`, creating both on first run (neither file there).
+pub fn load_or_create(dir: &Path) -> Result<Identity> {
+    let id_dir = dir.join("identity");
+    let key_path = id_dir.join("key.pem");
+    let cert_path = id_dir.join("cert.der");
+    let key_pem = read_if_exists(&key_path)?;
+    let cert = read_if_exists(&cert_path)?;
+    match (key_pem, cert) {
+        (Some(k), Some(c)) => {
+            let pkcs8 = pem_decode("PRIVATE KEY", std::str::from_utf8(&k).context("key.pem is not text")?)?;
+            let id = from_parts(pkcs8, c)?;
+            // fail loudly if the stored cert does not belong to the stored key
+            if !x509::verify_cert(&id.cert_der, crate::canonical::public_point(&id.key)) {
+                bail!("identity cert does not match key in {}", id_dir.display());
+            }
+            Ok(id)
+        }
+        (Some(_), None) | (None, Some(_)) => {
+            let (missing, other) = if key_path.exists() { ("cert.der", "key.pem") } else { ("key.pem", "cert.der") };
+            bail!(
+                "identity in {} is incomplete: {missing} is missing. Restore it from a backup, or delete {other} too to create a new device identity (this device will need to be paired again).",
+                id_dir.display()
+            )
+        }
+        (None, None) => create(dir, &id_dir),
+    }
+}
+
+fn create(dir: &Path, id_dir: &Path) -> Result<Identity> {
+    let rng = SystemRandom::new();
+    let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng)
+        .map_err(|_| anyhow!("cannot generate a P-256 key"))?
+        .as_ref()
+        .to_vec();
+    let key = key_from_pkcs8(&pkcs8)?;
+    let spki = x509::spki_der(crate::canonical::public_point(&key));
+    let mut serial = [0u8; 16];
+    rng.fill(&mut serial).map_err(|_| anyhow!("no randomness"))?;
+    serial[0] &= 0x7f; // a positive serial
+    let cert = x509::self_signed(&key, &serial, &format!("meshdrop-{}", &sha256_hex(&spki)[..8]))?;
+
+    // both files go into a temp dir renamed to identity/ in one step: never half an identity
+    fs::create_dir_all(dir)?;
+    let mut tag = [0u8; 6];
+    rng.fill(&mut tag).map_err(|_| anyhow!("no randomness"))?;
+    let tmp = dir.join(format!("identity.{}.{}.tmp", std::process::id(), hex(&tag)));
+    fs::create_dir(&tmp)?;
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o700))?;
+    let res = (|| -> Result<()> {
+        write_mode(&tmp.join("key.pem"), pem_encode("PRIVATE KEY", &pkcs8).as_bytes(), 0o600)?;
+        write_mode(&tmp.join("cert.der"), &cert, 0o644)?;
+        match fs::rename(&tmp, id_dir) {
+            Ok(()) => Ok(()),
+            Err(_) if id_dir.join("key.pem").exists() || id_dir.join("cert.der").exists() => Ok(()), // lost a race
+            Err(_) => {
+                // identity/ holds neither file: only leftover *.tmp files may go
+                let names: Vec<String> = fs::read_dir(id_dir)?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+                let unexpected: Vec<&String> = names.iter().filter(|n| !n.ends_with(".tmp")).collect();
+                if !unexpected.is_empty() {
+                    bail!(
+                        "identity dir {} has no key.pem/cert.der but contains unexpected files: {}. Move them away (or restore key.pem and cert.der) and start again.",
+                        id_dir.display(),
+                        unexpected.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+                    );
+                }
+                for n in names {
+                    let _ = fs::remove_file(id_dir.join(n));
+                }
+                fs::remove_dir(id_dir)?;
+                fs::rename(&tmp, id_dir)?;
+                Ok(())
+            }
+        }
+    })();
+    let _ = fs::remove_dir_all(&tmp);
+    res?;
+    // another process may have won the race: whatever is on disk now is the identity
+    load_or_create(dir)
+}

@@ -1,3 +1,11 @@
+# MeshDrop v0.13.3-nightly.20261219.4 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261219.4` · Base: `nightly-0.13.3-nightly.20261219.3`
+
+## Improved (Ubuntu desktop): groundwork for a Rust transfer engine
+
+- Improved: MeshDrop's file-transfer engine is being rewritten in Rust for faster transfers. The new engine sends, receives, pairs, joins meshes and works through the hub in tests, but it is not switched on yet, so nothing changes in use.
+
 # MeshDrop v0.13.3-nightly.20261219.3 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261219.3` · Base: `nightly-0.13.3-nightly.20261219.2`
