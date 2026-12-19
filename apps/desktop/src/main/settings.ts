@@ -46,6 +46,8 @@ export function defaultSettings(over: Partial<Settings> = {}): Settings {
     deviceLinks: {},
     tetherNoData: true,
     btSoundKbps: 12,
+    audioTransport: 'classic',
+    audioQos: true,
     ...over,
   };
 }
@@ -123,6 +125,9 @@ function validate(s: Settings): void {
   }
   if (![8, 12, 16, 24, 32].includes(s.btSoundKbps)) {
     throw new SettingsError('Sound over Bluetooth must be 8, 12, 16, 24 or 32 kbit/s.');
+  }
+  if (s.audioTransport !== undefined && s.audioTransport !== 'classic' && s.audioTransport !== 'udp-opus' && s.audioTransport !== 'adpcm' && s.audioTransport !== 'ultra' && s.audioTransport !== 'pcm') {
+    throw new SettingsError("Audio transport must be 'classic', 'udp-opus', 'adpcm', or 'ultra'.");
   }
   for (const k of ['discovery', 'autostart', 'startHidden', 'closeToTray', 'clipboardReceive', 'clipboardSync', 'notifications', 'openLinks', 'phoneNotifications', 'phoneMusic', 'printFromDevices', 'sortInbox', 'sendReceipts', 'bluetooth', 'allBluetooth', 'tetherNoData'] as const) {
     if (typeof s[k] !== 'boolean') throw new SettingsError(`Invalid value for ${k}.`);

@@ -38,7 +38,7 @@ export function encodeArgs(channels: 1 | 2, bitrate = opusBitrate(channels)): st
     '-q', 'fdsrc', 'fd=0', '!',
     'rawaudioparse', 'format=pcm', 'pcm-format=s16le', 'sample-rate=48000', `num-channels=${channels}`, '!',
     'audioconvert', '!',
-    'opusenc', `bitrate=${bitrate}`, 'frame-size=20', '!',
+    'opusenc', `bitrate=${bitrate}`, 'bitrate-type=vbr', 'frame-size=20', 'inband-fec=true', 'packet-loss-percentage=10', '!',
     'rtpopuspay', 'pt=96', '!',
     'rtpstreampay', '!',
     'fdsink', 'fd=1', 'sync=false',
@@ -75,6 +75,44 @@ function gst(args: string[], cmd = 'gst-launch-1.0'): Duplex {
 /** PCM in, Opus RTP (RFC 4571) out. */
 export function opusEncoder(channels: 1 | 2, o: { bitrate?: number; cmd?: string } = {}): Duplex {
   return gst(encodeArgs(channels, o.bitrate), o.cmd);
+}
+
+/**
+ * Direct GStreamer PCM -> Opus (VBR + In-Band FEC) -> UDP RTP sender.
+ * When `qos` is true, sets `qos-dscp=46` (DSCP EF / Wi-Fi WMM Voice AC_VO priority) directly on the
+ * kernel UDP socket so Wi-Fi cards & routers prioritize audio ahead of downloads—no router config needed.
+ */
+export function opusUdpSender(
+  host: string,
+  port: number,
+  o: { channels?: 1 | 2; bitrate?: number; frameSizeMs?: number; qos?: boolean; cmd?: string; onBytes?: (n: number) => void } = {},
+): { stdin: NodeJS.WritableStream; stop: () => void } {
+  const ip = host.startsWith('::ffff:') ? host.slice(7) : host;
+  const channels = o.channels ?? 2;
+  const bitrate = o.bitrate ?? 96_000;
+  const frameSize = o.frameSizeMs ?? 20;
+  const sinkArgs = ['udpsink', `host=${ip}`, `port=${port}`, 'sync=false'];
+  if (o.qos !== false) sinkArgs.push('qos-dscp=46');
+  const blockBytes = Math.max(960, frameSize * 48 * channels * 2);
+  const args = [
+    '-q', 'fdsrc', 'fd=0', `blocksize=${blockBytes}`, '!',
+    'rawaudioparse', 'format=pcm', 'pcm-format=s16le', 'sample-rate=48000', `num-channels=${channels}`, '!',
+    'audioconvert', '!',
+    'opusenc', `bitrate=${bitrate}`, 'bitrate-type=vbr', `frame-size=${frameSize}`, 'inband-fec=true', 'packet-loss-percentage=10', '!',
+    'rtpopuspay', 'pt=96', '!',
+    'tee', 'name=t',
+    't.', '!', 'queue', 'max-size-buffers=2', 'leaky=downstream', '!', ...sinkArgs,
+    't.', '!', 'queue', 'max-size-buffers=2', 'leaky=downstream', '!', 'fdsink', 'fd=1', 'sync=false',
+  ];
+  const p = spawn(o.cmd ?? 'gst-launch-1.0', args, { stdio: ['pipe', 'pipe', 'ignore'] });
+  p.stdin.on('error', () => undefined);
+  p.stdout.on('data', (chunk: Buffer) => o.onBytes?.(chunk.length));
+  return {
+    stdin: p.stdin,
+    stop: () => {
+      try { p.kill(); } catch { /* ignore */ }
+    },
+  };
 }
 
 /** Opus RTP (RFC 4571) in, PCM out. */

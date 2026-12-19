@@ -181,7 +181,7 @@ export class Adb {
   /** The phone at this LAN address, over a USB cable (its Wi-Fi address tells which phone it is). */
   async #usb(have: AdbDevice[], ip: string): Promise<string | null> {
     for (const d of have) {
-      if (d.state !== 'device' || d.serial.includes(':')) continue;
+      if (d.state !== 'device' || isWirelessSerial(d.serial)) continue;
       const out = await this.#adb(['-s', d.serial, 'shell', 'ip -o -4 addr'], 4000).catch(() => '');
       if (out.includes(` ${ip}/`)) return d.serial;
     }
@@ -208,6 +208,10 @@ export class Adb {
   }
 }
 
+export function isWirelessSerial(serial: string): boolean {
+  return serial.includes(':') || serial.includes('_adb-tls-connect');
+}
+
 export function parseDevices(out: string): AdbDevice[] {
   const list: AdbDevice[] = [];
   for (const line of out.split('\n').slice(1)) {
@@ -216,6 +220,15 @@ export function parseDevices(out: string): AdbDevice[] {
     const model = /model:(\S+)/.exec(m[3] ?? '')?.[1];
     list.push({ serial: m[1]!, state: m[2]!, ...(model ? { model: model.replace(/_/g, ' ') } : {}) });
   }
+  // USB debugging always takes first priority over Wi-Fi debugging
+  list.sort((a, b) => {
+    const aReady = a.state === 'device' ? 0 : 1;
+    const bReady = b.state === 'device' ? 0 : 1;
+    if (aReady !== bReady) return aReady - bReady;
+    const aWifi = isWirelessSerial(a.serial) ? 1 : 0;
+    const bWifi = isWirelessSerial(b.serial) ? 1 : 0;
+    return aWifi - bWifi;
+  });
   return list;
 }
 

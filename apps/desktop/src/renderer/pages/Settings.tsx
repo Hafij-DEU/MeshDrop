@@ -41,6 +41,7 @@ function Theme() {
 }
 
 const PALETTE_NAME: Record<Palette, string> = {
+  system: mark('System (PC)'),
   aurora: mark('Aurora'),
   ocean: mark('Ocean'),
   sunset: mark('Sunset'),
@@ -557,6 +558,18 @@ export function NoWifiPage({ state, run, value, set }: PageProps & { value: S; s
                 {k === 8 ? t('8 kbit/s (fewest breaks)') : k === 32 ? t('32 kbit/s (best sound)') : t('{n} kbit/s', { n: k })}
               </option>
             ))}
+          </select>
+        </Row>
+        <Row label={mark('Wi-Fi sound transport')} hint={t('Classic keeps the original GStreamer/PipeWire stream. UDP + Opus (AudioRelay-style) prevents Wi-Fi dropouts.')}>
+          <select
+            aria-label={t('Wi-Fi sound transport')}
+            value={value.audioTransport === 'pcm' ? 'adpcm' : (value.audioTransport ?? 'classic')}
+            onChange={(e) => set({ audioTransport: e.target.value as 'classic' | 'udp-opus' | 'adpcm' | 'ultra' })}
+          >
+            <option value="classic">{t('TCP (Opus · Zero drops)')}</option>
+            <option value="udp-opus">{t('UDP (20ms Opus + FEC · Balanced)')}</option>
+            <option value="adpcm">{t('ADPCM (384 kbps · Zero codec delay)')}</option>
+            <option value="ultra">{t('Ultra 5ms (SonoBus-style · Lowest lag)')}</option>
           </select>
         </Row>
       </Group>

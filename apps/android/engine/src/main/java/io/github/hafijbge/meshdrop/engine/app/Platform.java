@@ -175,6 +175,10 @@ public interface Platform {
         throw new java.io.IOException("Not available on this device.");
     }
 
+    default void playAudioUltra(java.io.InputStream in, java.util.function.BooleanSupplier stop) throws java.io.IOException {
+        playAudio(in, stop, false, null);
+    }
+
     /** Writes JPEG frames (back to back) from the front (or `back`) camera to `out` until `stop` says so; throws {@link CameraTakenException} when another app has the camera. */
     default void captureCamera(java.io.OutputStream out, java.util.function.BooleanSupplier stop, boolean back) throws java.io.IOException {
         throw new java.io.IOException("Not available on this device.");

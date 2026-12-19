@@ -315,6 +315,13 @@ export function orientSize(size: string, orient: 'portrait' | 'landscape'): stri
  * moved over as it is instead of started afresh.
  */
 export async function deskLaunch(opts: DeskLaunchOpts, replaces?: number): Promise<number> {
+  if (opts.mode === 'mirror' && replaces === undefined) {
+    const existing = [...desks.values()].find((d) => d.view.kind === 'mirror' && d.view.serial === opts.serial);
+    if (existing) {
+      execAsync('wmctrl', ['-a', `Android Desk · ${opts.deviceLabel || opts.serial} · Mirror`]).catch(() => undefined);
+      return existing.view.id;
+    }
+  }
   if (opts.mode === 'group' && !opts.pkg && replaces === undefined) {
     const existing = [...desks.values()].find((d) => d.view.kind === 'group' && d.view.serial === opts.serial);
     if (existing) return existing.view.id;
@@ -336,24 +343,55 @@ export async function deskLaunch(opts: DeskLaunchOpts, replaces?: number): Promi
   if (opts.mode === 'desktop') {
     const res = spec(opts.resolution && opts.resolution !== 'native' ? opts.resolution : undefined, '1920x1080');
     title = `${titlePrefix} · Desktop`;
-    args.push(`--new-display=${res.includes('/') ? res : `${res}/160`}`, '--no-vd-destroy-content');
+    args.push(`--new-display=${res.includes('/') ? res : `${res}/160`}`);
+    if (opts.keepAppOnClose) args.push('--no-vd-destroy-content');
   } else if (appWindow) {
-    const size = spec(opts.appSize, '1280x800/180');
+    let size = spec(opts.appSize, '1280x800/180');
+    const isVideoApp = !!opts.pkg && /youtube|revanced|morphe|netflix|twitch|primevideo|disney|tiktok|vimeo|vlc|mxtech|plex|jellyfin|bilibili|hotstar|jiocinema/i.test(opts.pkg);
+    const mSize = /^(\d+)x(\d+)/.exec(size);
+    const portrait = !!mSize && Number(mSize[1]) < Number(mSize[2]);
+    if (opts.displayQuality === '720p' || ((!opts.displayQuality || opts.displayQuality === 'auto') && isVideoApp)) {
+      size = portrait ? '720x1280/160' : '1280x720/160';
+    } else if (opts.displayQuality === '1080p') {
+      size = portrait ? '1080x1920/180' : '1920x1080/160';
+    }
     title = `${titlePrefix} · ${opts.mode === 'group' ? 'App Group' : label}`;
     // "+" restarts the app; moving it to a turned window keeps it as it is
     args.push(`--new-display=${size.includes('/') ? size : `${size}/160`}`);
     if (opts.pkg) args.push(`--start-app=${replaces === undefined ? '+' : ''}${opts.pkg}`);
-    if (toolbar) args.push('--no-vd-system-decorations', '--no-vd-destroy-content');
+    if (toolbar) args.push('--no-vd-system-decorations');
+    if (opts.keepAppOnClose) args.push('--no-vd-destroy-content');
   } else {
     title = `${titlePrefix} · Mirror`;
     if (opts.resolution && opts.resolution !== 'native') args.push(`--max-size=${Number(opts.resolution.split('x')[0]) || 1920}`);
   }
+  const wireless = opts.serial.includes(':') || opts.serial.includes('_adb-tls-connect');
+  const hotspot = wireless && opts.serial.startsWith('10.42.');
   args.push(`--window-title=${title}`);
   if (opts.turnScreenOff) args.push('--turn-screen-off');
   if (!audio) args.push('--no-audio');
+  else if (hotspot) args.push('--audio-codec=opus', '--audio-buffer=80', '--audio-bit-rate=96K');
+  else if (wireless) args.push('--audio-codec=opus', '--audio-buffer=120', '--audio-bit-rate=64K');
+  else args.push('--audio-codec=opus', '--audio-buffer=50', '--audio-bit-rate=128K');
   if (opts.stayAwake) args.push('--stay-awake');
-  if (opts.fps) args.push(`--max-fps=${Math.min(120, Math.max(15, Math.round(opts.fps)))}`);
-  if (opts.bitrate) args.push(`--video-bit-rate=${Math.min(60, Math.max(2, Math.round(opts.bitrate)))}M`);
+  // Auto defaults to H.264 because MediaTek/mid-range H.265 virtual-display encoding stalls both video and audio;
+  // users can still force H.265 manually from the top-bar switch.
+  const codec = opts.videoCodec === 'h265' ? 'h265' : 'h264';
+  args.push(`--video-codec=${codec}`);
+  if (opts.fps) {
+    const capFps = !wireless || hotspot ? 60 : 30;
+    const fps = Math.min(capFps, Math.max(15, Math.round(opts.fps)));
+    args.push(`--max-fps=${fps}`);
+  } else {
+    args.push(!wireless || hotspot ? '--max-fps=60' : '--max-fps=30');
+  }
+  if (opts.bitrate) {
+    const capMbps = !wireless ? 12 : hotspot ? 8 : 4;
+    const mbps = Math.min(capMbps, Math.max(2, Math.round(opts.bitrate)));
+    args.push(`--video-bit-rate=${mbps}M`);
+  } else {
+    args.push(!wireless ? '--video-bit-rate=8M' : hotspot ? '--video-bit-rate=8M' : '--video-bit-rate=4M');
+  }
 
   const id = nextDesk++;
   const view: DeskWindowView = {

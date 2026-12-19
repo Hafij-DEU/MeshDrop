@@ -2,6 +2,7 @@ import { notifyWirelessDebugging } from '../debugging.ts';
 // Android Desk launches phone apps into a shared window or individual app windows.
 // It also provides phone desktop and screen mirroring entry points.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react';
+import { createPortal } from 'react-dom';
 import type { AppState, DeskLaunchOpts, DeskWindowView } from '../../shared/api.ts';
 import type { Run } from '../App.tsx';
 import { Switch } from './Kit.tsx';
@@ -33,7 +34,7 @@ const SIZES: [string, string][] = [
 ];
 const DESKTOP_RES = ['1920x1080', '1600x900', '2560x1440'] as const;
 const FPS = [30, 60, 90] as const;
-const BITRATE = [8, 12, 16, 24] as const;
+const BITRATE = [4, 8, 12, 16, 24] as const;
 
 /** A size turned portrait or landscape: "1280x800/180" ↔ "800x1280/180". */
 function orientSize(size: string, o: Orient): string {
@@ -161,6 +162,9 @@ export function AndroidDeskView({
   const [audio, setAudio] = useStored<boolean>('md.desk.audio', true);
   const [screenOff, setScreenOff] = useStored<boolean>('md.desk.screenOff', false);
   const [awake, setAwake] = useStored<boolean>('md.desk.awake', true);
+  const [keepOnClose, setKeepOnClose] = useStored<boolean>('md.desk.keepOnClose', false);
+  const [videoCodec, setVideoCodec] = useStored<'auto' | 'h264' | 'h265'>('md.desk.codec', 'auto');
+  const [displayQuality, setDisplayQuality] = useStored<'auto' | '720p' | '1080p'>('md.desk.quality', 'auto');
   const [pinned, setPinned] = useStored<string[]>('md.desk.pinned', []);
   const [folders, setFolders] = useStored<Folder[]>('md.desk.groups', []);
   const [showSystem, setShowSystem] = useStored<boolean>('md.desk.system', true);
@@ -173,6 +177,9 @@ export function AndroidDeskView({
   const [menu, setMenu] = useState<Menu | null>(null);
   const [newFolder, setNewFolder] = useState<string | null>(null);
   const [showOptions, setShowOptions] = useState(false);
+  const [directWifiModal, setDirectWifiModal] = useState(false);
+  const [directWifiStarting, setDirectWifiStarting] = useState(false);
+  const [directWifiError, setDirectWifiError] = useState('');
   const [phoneTheme, setPhoneTheme] = useState<{ serial: string; synced: boolean }>();
   const searchField = useRef<HTMLInputElement>(null);
   const loadSeq = useRef(0);
@@ -180,6 +187,12 @@ export function AndroidDeskView({
   useEffect(() => {
     void window.meshdrop.kvmAdbRefresh?.().catch(() => undefined);
   }, []);
+
+  // Auto-dismiss Direct Wi-Fi popup once a phone connects over the hotspot subnet (10.42.0.x)
+  useEffect(() => {
+    if (!directWifiModal || state.noWifi?.hotspot?.role !== 'host') return;
+    if (adb.some((d) => d.serial.startsWith('10.42.0.'))) setDirectWifiModal(false);
+  }, [directWifiModal, state.noWifi?.hotspot?.role, adb]);
 
 
   useEffect(() => {
@@ -252,7 +265,7 @@ export function AndroidDeskView({
     };
   }, [menu]);
 
-  const base = (): DeskLaunchOpts => ({ serial, deviceLabel: model, mode: 'app', appSize: orientSize(size, orient), resolution: desktopRes, fps, bitrate, audio, turnScreenOff: screenOff, stayAwake: awake });
+  const base = (): DeskLaunchOpts => ({ serial, deviceLabel: model, mode: 'app', appSize: orientSize(size, orient), resolution: desktopRes, fps, bitrate, audio, turnScreenOff: screenOff, stayAwake: awake, keepAppOnClose: keepOnClose, videoCodec, displayQuality });
   const after = () => onRefreshStatus?.();
 
   const openApp = (a: DeskApp) => {
@@ -349,6 +362,37 @@ export function AndroidDeskView({
           >
             {screenOff ? t('Phone screen: Off') : t('Phone screen: On')}
           </button>
+          <button
+            type="button"
+            className={keepOnClose ? 'primary' : ''}
+            title={t('When off, closing the PC window closes the app instead of moving it back to the phone')}
+            onClick={() => setKeepOnClose(!keepOnClose)}
+          >
+            {keepOnClose ? t('Keep app on phone: On') : t('Keep app on phone: Off')}
+          </button>
+          <div className="adesk-seg" role="group" aria-label={t('Video codec')}>
+            <button type="button" className={videoCodec === 'auto' ? 'active' : ''} aria-pressed={videoCodec === 'auto'} title={t('Auto: H.265 over Wi-Fi, H.264 over USB')} onClick={() => setVideoCodec('auto')}>{t('Auto')}</button>
+            <button type="button" className={videoCodec === 'h264' ? 'active' : ''} aria-pressed={videoCodec === 'h264'} title={t('Standard H.264 video (widest compatibility)')} onClick={() => setVideoCodec('h264')}>H.264</button>
+            <button type="button" className={videoCodec === 'h265' ? 'active' : ''} aria-pressed={videoCodec === 'h265'} title={t('H.265 / HEVC video (roughly half the Wi-Fi bandwidth)')} onClick={() => setVideoCodec('h265')}>H.265</button>
+          </div>
+          <div className="adesk-seg" role="group" aria-label={t('Virtual display quality')}>
+            <button type="button" className={displayQuality === 'auto' ? 'active' : ''} aria-pressed={displayQuality === 'auto'} title={t('Auto: 720p for video apps like YouTube to prevent lag, full resolution for other apps')} onClick={() => setDisplayQuality('auto')}>{t('Auto res')}</button>
+            <button type="button" className={displayQuality === '720p' ? 'active' : ''} aria-pressed={displayQuality === '720p'} title={t('Always 720p virtual display (smoothest)')} onClick={() => setDisplayQuality('720p')}>720p</button>
+            <button type="button" className={displayQuality === '1080p' ? 'active' : ''} aria-pressed={displayQuality === '1080p'} title={t('Always 1080p virtual display (sharpest)')} onClick={() => setDisplayQuality('1080p')}>1080p</button>
+          </div>
+          {window.meshdrop.hotspotStart && window.meshdrop.hotspotStop && (
+            <button
+              type="button"
+              className={state.noWifi?.hotspot?.role === 'host' ? 'primary' : ''}
+              title={t('Start or stop a direct Wi-Fi hotspot on this PC while keeping router Wi-Fi connected')}
+              onClick={() => {
+                setDirectWifiError('');
+                setDirectWifiModal(true);
+              }}
+            >
+              {state.noWifi?.hotspot?.role === 'host' ? t('Direct Wi-Fi: On') : t('Direct Wi-Fi')}
+            </button>
+          )}
           <OrientSeg label={t('New app windows')} value={orient} onChange={setOrient} />
         </div>
       </div>
@@ -381,27 +425,7 @@ export function AndroidDeskView({
         </div>
       )}
 
-      {/* Phone desktop and screen: the two big tiles */}
-      <div className="adesk-screens">
-        <button type="button" className="adesk-screen" disabled={!serial || !ready} onClick={() => openScreen('desktop')}>
-          <span className="adesk-screen-ico" style={{ '--c1': '#22c55e', '--c2': '#14b8a6' } as CSSProperties}>
-            <Glyph d={G.desktop} size={22} />
-          </span>
-          <span className="adesk-screen-text">
-            <strong>{t('Phone desktop')}</strong>
-            <span className="muted">{t('A big desktop of {name} in one window ({res})', { name: model || t('the phone'), res: desktopRes })}</span>
-          </span>
-        </button>
-        <button type="button" className="adesk-screen" disabled={!serial || !ready} onClick={() => openScreen('mirror')}>
-          <span className="adesk-screen-ico" style={{ '--c1': '#3b82f6', '--c2': '#6366f1' } as CSSProperties}>
-            <Glyph d={G.mirror} size={22} />
-          </span>
-          <span className="adesk-screen-text">
-            <strong>{t('Mirror the screen')}</strong>
-            <span className="muted">{t('The phone’s own screen, mouse and keyboard work on it')}</span>
-          </span>
-        </button>
-      </div>
+
 
       <div className={`adesk-library${openWindows.size ? " has-rail" : ""}`}>
       <div className="adesk-tools">
@@ -582,6 +606,79 @@ export function AndroidDeskView({
           ))}
         </div>
       )}
+      {directWifiModal && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('Direct Wi-Fi')}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9999,
+            background: 'rgba(0,0,0,0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+          onClick={() => setDirectWifiModal(false)}
+        >
+          <div
+            className="sgroup-card sgroup-pad"
+            style={{ maxWidth: 440, width: '100%' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 style={{ marginTop: 0 }}>{t('Direct Wi-Fi')}</h3>
+            <p className="muted">
+              {t('This PC opens a direct Wi-Fi hotspot (keeping your router Wi-Fi connected and sharing internet when supported) with the same saved name and password every time. Connect your phone below—this window closes automatically once your phone connects.')}
+            </p>
+            <div className="row space" style={{ margin: '12px 0' }}>
+              <strong>{t('Direct Wi-Fi Hotspot')}</strong>
+              <Switch
+                checked={state.noWifi?.hotspot?.role === 'host'}
+                label={t('Direct Wi-Fi Hotspot')}
+                disabled={directWifiStarting}
+                onChange={(want) => {
+                  setDirectWifiError('');
+                  setDirectWifiStarting(true);
+                  const op = want
+                    ? window.meshdrop.hotspotStart!(true)
+                    : window.meshdrop.hotspotStop!();
+                  void op
+                    .catch((e: unknown) => setDirectWifiError(e instanceof Error ? e.message : String(e)))
+                    .finally(() => setDirectWifiStarting(false));
+                }}
+              />
+            </div>
+            {directWifiStarting && <p className="muted">{t('Applying hotspot settings…')}</p>}
+            {directWifiError && <p className="error-text">{directWifiError}</p>}
+            {state.noWifi?.hotspot?.role === 'host' && (
+              <div style={{ margin: '12px 0' }}>
+                <p>
+                  {t('Hotspot:')} <b>{state.noWifi.hotspot.ssid}</b>
+                  <br />
+                  {t('Password:')} <b>{state.noWifi.hotspot.psk}</b>
+                </p>
+                {state.noWifi.hotspot.qrSvg && (
+                  <img
+                    className="qr"
+                    src={`data:image/svg+xml;base64,${btoa(state.noWifi.hotspot.qrSvg)}`}
+                    alt={t('Wi-Fi QR code')}
+                    width={180}
+                    height={180}
+                  />
+                )}
+              </div>
+            )}
+            <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
+              <button type="button" className="primary" onClick={() => setDirectWifiModal(false)}>
+                {t('Minimize')}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
     </div>
   );
 }
@@ -635,6 +732,9 @@ export function DeviceApps({ state, run, deviceId }: { state: AppState; run: Run
         audio: load<boolean>('md.desk.audio', true),
         turnScreenOff: load<boolean>('md.desk.screenOff', false),
         stayAwake: load<boolean>('md.desk.awake', true),
+        keepAppOnClose: load<boolean>('md.desk.keepOnClose', false),
+        videoCodec: load<'auto' | 'h264' | 'h265'>('md.desk.codec', 'auto'),
+        displayQuality: load<'auto' | '720p' | '1080p'>('md.desk.quality', 'auto'),
       });
       recordUse(deviceId, pkg, label);
     }, t('Opening {name}', { name: label }));

@@ -10,7 +10,7 @@
 
 enum { BACK, HOME, RECENTS, APPS, PORTRAIT, LANDSCAPE, SEPARATE,
        CLOSE, WINDOW_MIN, WINDOW_MAX, WINDOW_CLOSE, DOCK_APP = 100, PICKER_APP = 1000 };
-enum { RAIL_WIDTH = 47, APP_STEP = 42, ICON_SIZE = 32 };
+enum { RAIL_WIDTH = 47, NAV_BAR_HEIGHT = 40, APP_STEP = 42, ICON_SIZE = 32 };
 
 static struct app_entry apps[MAX_APPS];
 static int app_count;
@@ -89,7 +89,7 @@ int
 meshdrop_toolbar_inset(SDL_Window *window) {
     int w, h;
     SDL_GetWindowSize(window, &w, &h);
-    return meshdrop_toolbar_enabled() ? meshdrop_desk_inset(w, h) : 0;
+    return (meshdrop_toolbar_enabled() && !mirrored()) ? meshdrop_desk_inset(w, h) : 0;
 }
 
 int
@@ -97,6 +97,13 @@ meshdrop_toolbar_top_inset(SDL_Window *window) {
     int w, h;
     SDL_GetWindowSize(window, &w, &h);
     return meshdrop_toolbar_enabled() ? meshdrop_desk_top_inset(w, h) : 0;
+}
+
+int
+meshdrop_toolbar_bottom_inset(SDL_Window *window) {
+    int w, h;
+    SDL_GetWindowSize(window, &w, &h);
+    return (meshdrop_toolbar_enabled() && fits(w, h)) ? NAV_BAR_HEIGHT : 0;
 }
 
 static bool
@@ -382,7 +389,15 @@ layout_for(int w, int h) {
 static SDL_Rect
 control(const struct layout *l, int action) {
     if (action == APPS) return (SDL_Rect) {5, l->title.h + 6, RAIL_WIDTH - 10, 36};
-    if (action >= BACK && action <= RECENTS) return (SDL_Rect) {5, l->h - 128 + 40 * action, RAIL_WIDTH - 10, 36};
+    if (action >= BACK && action <= RECENTS) {
+        const int left = mirrored() ? 0 : RAIL_WIDTH;
+        const int area_w = l->w - left;
+        const int btn_w = minimum(64, (area_w - 24) / 3);
+        const int gap = minimum(28, (area_w - 3 * btn_w) / 4);
+        const int total_w = 3 * btn_w + 2 * gap;
+        const int start_x = left + (area_w - total_w) / 2;
+        return (SDL_Rect) {start_x + action * (btn_w + gap), l->h - NAV_BAR_HEIGHT + 3, btn_w, NAV_BAR_HEIGHT - 6};
+    }
     if (action >= DOCK_APP && action < PICKER_APP) return (SDL_Rect) {5, l->title.h + 51 + APP_STEP * (action - DOCK_APP), RAIL_WIDTH - 10, 38};
     if (action >= WINDOW_MIN && action <= WINDOW_CLOSE) {
         return (SDL_Rect) {l->w - 90 + (action - WINDOW_MIN) * 30, 2, 29, l->title.h - 4};
@@ -508,9 +523,13 @@ meshdrop_toolbar_draw(SDL_Renderer *renderer) {
     if (SDL_GetMouseFocus() == window) SDL_GetMouseState(&pointer.x, &pointer.y);
     if (grouped() && picker_open) draw_picker(renderer, &l, pointer);
 
-    fill(renderer, (SDL_Rect) {0, 0, RAIL_WIDTH, h}, theme.rail);
-    if (grouped()) button(renderer, control(&l, APPS), pointer, NULL, APPS, picker_open, true);
-    fill(renderer, (SDL_Rect) {10, h - 138, RAIL_WIDTH - 20, 1}, (SDL_Color) {111, 146, 201, 170});
+    const int left = mirrored() ? 0 : RAIL_WIDTH;
+    if (!mirrored()) {
+        fill(renderer, (SDL_Rect) {0, 0, RAIL_WIDTH, h}, theme.rail);
+        if (grouped()) button(renderer, control(&l, APPS), pointer, NULL, APPS, picker_open, true);
+    }
+    fill(renderer, (SDL_Rect) {left, h - NAV_BAR_HEIGHT, w - left, NAV_BAR_HEIGHT}, theme.rail);
+    fill(renderer, (SDL_Rect) {left, h - NAV_BAR_HEIGHT, w - left, 1}, (SDL_Color) {111, 146, 201, 120});
     for (int i = BACK; i <= RECENTS; ++i) button(renderer, control(&l, i), pointer, NULL, i, false, true);
     for (int i = 0; grouped() && i < l.rail_apps && i + dock_offset < l.grouped_count; ++i) {
         const SDL_Rect cell = control(&l, DOCK_APP + i);
@@ -695,7 +714,8 @@ meshdrop_toolbar_event(SDL_Window *window, const SDL_Event *event) {
     }
     if (event->type != SDL_MOUSEBUTTONDOWN && event->type != SDL_MOUSEBUTTONUP) return false;
     point = (SDL_Point) {event->button.x, event->button.y};
-    const bool chrome = point.x < RAIL_WIDTH || point.y < l.title.h || picker_open;
+    const int left = mirrored() ? 0 : RAIL_WIDTH;
+    const bool chrome = point.x < left || point.y < l.title.h || point.y >= h - NAV_BAR_HEIGHT || picker_open;
     if (event->button.button != SDL_BUTTON_LEFT) return chrome;
     const int action = hit(&l, point);
     if (event->type == SDL_MOUSEBUTTONDOWN) {

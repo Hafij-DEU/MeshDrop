@@ -19,7 +19,13 @@ public final class LiveTrim {
     }
 
     public static LiveTrim lan() {
-        return new LiveTrim(120, 120);
+        // Low-latency Wi-Fi trim with burst headroom (45 ms target, 95 ms high) so steady-state delay stays tight.
+        return new LiveTrim(45, 95);
+    }
+
+    /** SonoBus-style ultra-low-latency Wi-Fi mode (5 ms Opus / 5 ms ADPCM UDP frames). */
+    public static LiveTrim ultra() {
+        return new LiveTrim(15, 45);
     }
 
     public static LiveTrim bluetooth() {

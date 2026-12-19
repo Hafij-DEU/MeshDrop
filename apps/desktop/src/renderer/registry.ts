@@ -14,6 +14,7 @@ export type PageId =
   | 'Webcam'
   | 'Sound'
   | 'Android Desk'
+  | 'Phone mirror'
   | 'Extendo'
   | 'With PC'
   | 'Continue'
@@ -65,7 +66,8 @@ export const PAGES: PageInfo[] = [
   { id: 'Received', name: mark('Received'), hint: mark('Your inbox'), icon: 'M12 4v11M7 10l5 5 5-5M5 20h14', colors: ['#06b6d4', '#3b82f6'], group: 'main' },
   { id: 'Messages', name: mark('Phone messages'), hint: mark('Read and send SMS and reply to phone chats from this PC'), icon: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z', colors: ['#3b82f6', '#0ea5e9'], group: 'phone' },
   { id: 'Calls', name: mark('Phone calls'), hint: mark('Dial, answer and see recent calls of your phones from this PC'), icon: 'M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z', colors: ['#22c55e', '#10b981'], group: 'phone' },
-  { id: 'Android Desk', name: mark('Phone apps & screen'), hint: mark('Run phone apps in their own windows and mirror your phone screen on this PC'), icon: 'M2 4h20v13H2zM8 21h8M12 17v4M14 7h4v7h-4z', colors: ['#22c55e', '#14b8a6'], group: 'phone' },
+  { id: 'Android Desk', name: mark('Phone apps'), hint: mark('Run phone apps in their own windows on this PC'), icon: 'M2 4h20v13H2zM8 21h8M12 17v4M14 7h4v7h-4z', colors: ['#22c55e', '#14b8a6'], group: 'phone' },
+  { id: 'Phone mirror', name: mark('Phone screen mirroring'), hint: mark('Mirror your phone screen on this PC with all mirror settings and phone keys'), icon: 'M7 2h10v20H7zM11 18h2', colors: ['#3b82f6', '#6366f1'], group: 'phone' },
   { id: 'Webcam', name: mark('Phone as webcam'), hint: mark("Use a phone's camera and microphone on the PC, for video calls"), icon: 'M23 7l-7 5 7 5V7zM1 5h15v14H1z', colors: ['#ec4899', '#f43f5e'], group: 'phone' },
   { id: 'With PC', name: mark('With your PC'), hint: mark('Second screen, this phone on the PC, the PC mouse and keyboard, camera and sound'), icon: 'M2 4h13v10H2zM6 18h5M8.5 14v4M17 7h5v13h-5zM19.5 17h.01', colors: ['#84cc16', '#14b8a6'], group: 'phone' },
   { id: 'Keyboard and mouse', name: mark('Shared mouse & keyboard'), hint: mark("Move this PC's mouse and keyboard on to your phones, like one big desk"), icon: 'M3 6h12v8H3zM6 10h6M17 8a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM20 8v3', colors: ['#8b5cf6', '#6366f1'], group: 'across' },

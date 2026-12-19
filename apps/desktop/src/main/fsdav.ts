@@ -3,10 +3,16 @@
 // dav://127.0.0.1:<port>/<token>/<device>/ with one click; every request goes over the trusted mesh
 // link as the same {kind:'fs'} messages the Device files page uses. The token (in the path, kept in a
 // 0600 file) keeps other local users and web pages out.
+//
+// The server itself runs in Rust (meshdrop-helper fsdav) when the helper is there: it asks this
+// process for device names and {kind:'fs'} calls over JSON lines, since the mesh link lives here.
+// The TypeScript server below stays as the fallback.
+import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { FS_READ, FS_WRITE, type FsEntry, type FsSend } from './fsshare.ts';
 
 export interface DavDevice {
@@ -46,15 +52,21 @@ class DavError extends Error {
 export class FsDav {
   readonly #send: FsSend;
   readonly #devices: () => DavDevice[];
-  readonly #token: string;
+  #token: string;
   #server: Server | null = null;
+  #child: ChildProcess | null = null;
+  readonly #helper: string | undefined;
   #port = 0;
   readonly #want: number;
   readonly #dir: string;
 
-  /** `dir`: where the token is kept (the app's config folder); `port`: the port to try first (0: any). */
-  constructor(send: FsSend, devices: () => DavDevice[], dir: string, port = DAV_PORT) {
+  /**
+   * `dir`: where the token is kept (the app's config folder); `port`: the port to try first (0: any);
+   * `helper`: the meshdrop-helper binary, which serves the bridge in Rust (absent: the code below).
+   */
+  constructor(send: FsSend, devices: () => DavDevice[], dir: string, port = DAV_PORT, helper?: string) {
     this.#want = port;
+    this.#helper = helper;
     this.#dir = dir;
     this.#send = send;
     this.#devices = devices;
@@ -79,7 +91,16 @@ export class FsDav {
 
   /** Starts the bridge (once) and returns its base URL, e.g. dav://127.0.0.1:47820/<token>/. */
   async start(): Promise<string> {
-    if (!this.#server) {
+    if (!this.#server && !this.#child && this.#helper && existsSync(this.#helper)) {
+      try {
+        await this.#startRust(this.#helper);
+      } catch (e) {
+        console.warn('meshdrop-helper fsdav did not start; using the TypeScript bridge:', e);
+        (this.#child as ChildProcess | null)?.kill();
+        this.#child = null;
+      }
+    }
+    if (!this.#server && !this.#child) {
       const s = createServer((req, res) => void this.#handle(req, res));
       s.keepAliveTimeout = 30_000;
       const listen = (port: number) =>
@@ -103,7 +124,49 @@ export class FsDav {
     return `dav://127.0.0.1:${this.#port}/${this.#token}/`;
   }
 
+  /** The Rust bridge: answers its name and fs requests until it exits. */
+  #startRust(helper: string): Promise<void> {
+    const args = ['fsdav', '--dir', this.#dir, '--port', String(this.#want), '--window', String(DAV_WINDOW), '--read', String(FS_READ), '--write', String(FS_WRITE)];
+    const child = spawn(helper, args, { stdio: ['pipe', 'pipe', 'ignore'] });
+    this.#child = child;
+    child.stdin!.on('error', () => undefined);
+    const reply = (v: unknown) => {
+      if (child.stdin!.writable) child.stdin!.write(JSON.stringify(v) + '\n');
+    };
+    return new Promise<void>((ok, bad) => {
+      child.once('error', bad);
+      child.once('exit', () => {
+        if (this.#child === child) this.#child = null;
+        bad(new Error('meshdrop-helper fsdav exited'));
+      });
+      createInterface({ input: child.stdout! }).on('line', (line) => {
+        let m: { ready?: { port: number; token: string }; q?: number; names?: boolean; dev?: string; msg?: Record<string, unknown>; ms?: number };
+        try {
+          m = JSON.parse(line) as typeof m;
+        } catch {
+          return;
+        }
+        if (m.ready) {
+          this.#port = m.ready.port;
+          this.#token = m.ready.token;
+          return ok();
+        }
+        const q = m.q;
+        if (q === undefined) return;
+        if (m.names) return reply({ q, names: [...this.names()] });
+        if (m.dev && m.msg) {
+          this.#send(m.dev, m.msg, m.ms ?? 30_000).then(
+            (r) => reply({ q, status: r.status, body: r.body ?? null }),
+            (e: unknown) => reply({ q, error: String(e) }),
+          );
+        }
+      });
+    });
+  }
+
   stop(): void {
+    this.#child?.kill();
+    this.#child = null;
     this.#server?.close();
     this.#server?.closeAllConnections();
     this.#server = null;

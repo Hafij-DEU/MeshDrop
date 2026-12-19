@@ -1,3 +1,442 @@
+# MeshDrop v0.13.3-nightly.20261219.3 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261219.3` · Base: `nightly-0.13.3-nightly.20261219.2`
+
+## Improved (Ubuntu desktop): Google Drive checks files in Rust
+
+- Improved: Google Drive checks whether a file is already on Drive, and verifies downloads, with MeshDrop's Rust helper. Big files no longer slow the app or break up live sound while they are checked.
+- The TypeScript check stays as a fallback if the helper is missing.
+
+# MeshDrop v0.13.3-nightly.20261219.2 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261219.2` · Base: `nightly-0.13.3-nightly.20261219.1`
+
+## Improved (Ubuntu desktop): ADPCM sound, phone setup and wireless ADB run in Rust
+
+- Improved: ADPCM sound to your phone is encoded by MeshDrop's Rust helper, using less CPU, and its packets now get Wi-Fi voice priority when Wi-Fi Voice Priority is on.
+- Improved: "Set up a phone (USB)" runs in the Rust helper.
+- Improved: Reconnecting paired wireless-debugging phones runs in the Rust helper.
+- The TypeScript versions stay as a fallback if the helper is missing.
+
+# MeshDrop v0.13.3-nightly.20261219.1 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261219.1` · Base: `nightly-0.13.3-nightly.20261218.23`
+
+## Improved (Ubuntu desktop): Device files bridge and hotspots run in Rust
+
+- Improved: Opening your devices' files in GNOME Files or Harbor Files is served by MeshDrop's Rust helper, using less memory and CPU during big copies.
+- Improved: Hosting and joining hotspots, and keeping a joined phone hotspot from using mobile data, run in the Rust helper.
+- The TypeScript versions stay as a fallback if the helper is missing.
+
+# MeshDrop v0.13.3-nightly.20261217.19 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261217.19` · Base: `nightly-0.13.3-nightly.20261217.18`
+
+## Fixed (Ubuntu desktop): Fixed `remoteHost is not defined` in ADPCM UDP audio handler
+
+- Fixed `remoteHost` → `remoteIp` (and `udpPortReq` → `udpPort`) in `controller.ts` and stripped `::ffff:` IPv4-mapped prefix in `adpcm.ts` so 5 ms UDP ADPCM starts cleanly without throwing an uncaught exception.
+
+# MeshDrop v0.13.3-nightly.20261217.18 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261217.18` · Base: `nightly-0.13.3-nightly.20261217.17`
+
+## Fixed (Desktop & Android): Eliminated universal audio delay across TCP, UDP, ADPCM, and Ultra 5ms
+
+- **Android `MediaCast.java` & `LiveTrim.java`**: Fixed oversized `190 ms` `AudioTrack` hardware buffer that caused Android AudioFlinger to silently reject `PERFORMANCE_MODE_LOW_LATENCY` and fall back to the slow normal/deep mixer across all modes. `Ultra 5ms` and `ADPCM` now request the hardware minimum (`min`, true FastTrack) with `15/45 ms` trim, and `TCP`/`UDP` use a `60 ms` buffer with `45/95 ms` trim.
+- **Desktop `remote.ts` & `opus.ts`**: Reduced `pw-record` capture latency from `20ms` to `10ms` across all modes, and added exact `fdsrc blocksize` + `queue max-size-buffers=2 leaky=downstream` in `opusUdpSender`.
+- Includes the 5 ms self-synced UDP ADPCM transport (`adpcm.ts`, `ImaAdpcm.java`, `AppController.java`).
+
+# MeshDrop v0.13.3-nightly.20261217.17 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261217.17` · Base: `nightly-0.13.3-nightly.20261217.16`
+
+## Fixed (Desktop & Android): Eliminated ADPCM delay with self-synced 5 ms UDP packets
+
+- Switched ADPCM mode from unbounded TCP (`16 KB` Node `Transform` + `16 KB` HTTP response + OS TCP send/recv queues that trapped 1–3 s of un-trimmed latency) to self-synced **5 ms UDP datagrams** (`246` bytes/packet carrying `(predL, idxL, predR, idxR)` state header + 240 ADPCM stereo frames, ~394 kbps) in `adpcm.ts`, `controller.ts`, `ImaAdpcm.java`, and `AppController.java`.
+- Tightened the TCP ADPCM fallback (`highWaterMark: 1024`, `setNoDelay(true)`, `flushHeaders()`, and `2400`-byte backlog guard) for backward compatibility.
+
+# MeshDrop v0.13.3-nightly.20261217.16 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261217.16` · Base: `nightly-0.13.3-nightly.20261217.15`
+
+## Fixed (Desktop & Android): Fixed `peerOffline is not defined` so TCP / UDP / ADPCM / Ultra 5ms sync properly
+
+- Fixed a typo (`!peerOffline` → `!away`) in `Sound.tsx` that threw `ReferenceError: peerOffline is not defined` and prevented transport mode changes from syncing between PC and phone.
+
+# MeshDrop v0.13.3-nightly.20261217.15 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261217.15` · Base: `nightly-0.13.3-nightly.20261217.14`
+
+## Fixed (Ubuntu desktop): Fixed "The PC refused (0)" when starting UDP / Ultra 5ms audio
+
+- Flushed HTTP response headers immediately (`s.res.flushHeaders(); s.res.write('\n')`) on UDP / Ultra 5ms audio streams in `controller.ts` so Android receives `200 OK` instantly instead of timing out waiting 5 seconds for the first keepalive byte (`The PC refused (0)`).
+
+# MeshDrop v0.13.3-nightly.20261217.14 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261217.14` · Base: `nightly-0.13.3-nightly.20261217.13`
+
+## New (Desktop & Android): SonoBus-style Ultra 5ms mode + full bidirectional PC ↔ Phone transport sync
+
+- Added **`Ultra 5ms`** (`SonoBus-style · Lowest lag`): 5 ms Opus frames over UDP (`128 kbps` VBR + In-Band FEC + QoS DSCP 46) paired with Android's `15/45 ms` ultra-low-latency `AudioTrack` fast-mixer.
+- **Full bidirectional PC ↔ Phone sync:** Switching between **`TCP`**, **`UDP`**, **`ADPCM`**, and **`Ultra 5ms`** on either your PC or your phone now syncs immediately to the other device and switches the live stream automatically.
+
+# MeshDrop v0.13.3-nightly.20261217.13 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261217.13` · Base: `nightly-0.13.3-nightly.20261217.12`
+
+## New (Desktop & Android): Zero-latency IMA-ADPCM (384 kbps) & instant PC → Phone transport sync
+
+- Replaced `Raw PCM` with **IMA-ADPCM (`384 kbps · 0 ms codec`)**: lightweight 4:1 sample-by-sample compression (4× smaller than Raw PCM, zero codec framing delay, trivial CPU cost on both PC and Android).
+- **PC → Phone sync:** Clicking **`TCP`**, **`UDP`**, or **`ADPCM`** on your PC now automatically updates your phone's setting and switches the live audio stream immediately.
+
+# MeshDrop v0.13.3-nightly.20261217.12 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261217.12` · Base: `nightly-0.13.3-nightly.20261217.11`
+
+## New (Desktop & Android): Raw PCM (Uncompressed) option alongside TCP and UDP
+
+- Added a 3rd selectable **`Raw PCM`** (`Uncompressed · No codec`) option directly inside **PC sound to phone** alongside **`TCP`** (`Opus · Zero drops`) and **`UDP`** (`Opus + FEC · Low lag`) so you can compare uncompressed zero-codec-delay streaming on 5 GHz Wi-Fi.
+
+# MeshDrop v0.13.3-nightly.20261217.11 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261217.11` · Base: `nightly-0.13.3-nightly.20261217.10`
+
+## Fixed (Desktop & Android): Eliminated 3-second audio word-chopping stutter on phone
+
+- **Removed `dumpsys audio` from the 3-second `phone-sessions` ADB poll** (`phone_sessions.rs`, `phone-media.ts`) so MeshDrop no longer locks Android's `AudioService` every 3 seconds while streaming audio to your phone.
+- **Fixed zero-hysteresis frame chopping in Android `LiveTrim.lan()`** (`120/120 ms` → `100/260 ms`), giving 160 ms of burst headroom so Wi-Fi packet bursts play smoothly without cutting words.
+
+# MeshDrop v0.13.3-nightly.20261217.10 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261217.10` · Base: `nightly-0.13.3-nightly.20261217.9`
+
+## Improved (Desktop & Android): TCP / UDP cards inside "PC sound to phone", QoS under Phone, & live bitrate meter
+
+- Moved **Wi-Fi Voice Priority (QoS / DSCP 46)** under the **Phone** device-picker card so it sits as a shared audio setting.
+- Embedded **`TCP`** (`Opus · Zero drops`) and **`UDP`** (`Opus + FEC · Low latency`) selector rectangles directly inside the **PC sound to phone** card.
+- Added a **live bitrate readout (`XX kbps`)** right inside the `Live` badge on **both** `Phone sound to PC` and `PC sound to phone` cards.
+
+# MeshDrop v0.13.3-nightly.20261217.9 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261217.9` · Base: `nightly-0.13.3-nightly.20261217.8`
+
+## New (Ubuntu desktop): Wi-Fi Voice Priority (QoS / DSCP EF 46) built into MeshDrop
+
+- Added **Wi-Fi Voice Priority (QoS / DSCP EF)** toggle right inside **Sound between devices** (enabled by default).
+- Streams UDP + Opus directly from GStreamer `udpsink` with `qos-dscp=46` (Wi-Fi WMM Voice `AC_VO` priority), bypassing Node.js event-loop hops so your PC Wi-Fi card and router prioritize audio ahead of downloads—no router configuration required.
+
+# MeshDrop v0.13.3-nightly.20261217.8 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261217.8` · Base: `nightly-0.13.3-nightly.20261217.7`
+
+## Improved (Desktop & Android): Fixed Classic Wi-Fi audio, 96 kbps VBR Auto-bitrate + FEC, and in-page Sound switch
+
+- **Sound between devices UI:** Added the **Wi-Fi sound transport** switch directly inside **Sound between devices** (right next to the Start/Stop controls) so you can toggle between `Classic (TCP + Opus, zero drops)` and `UDP + Opus (Low-latency + FEC)` on the spot.
+- **Fixed Classic mode on Wi-Fi:** Classic Wi-Fi PC → Phone audio now uses **96 kbps VBR Opus over TCP** (16× less Wi-Fi traffic than raw PCM + 100% reliable TCP delivery = zero missing words).
+- **Auto-bitrate (VBR) + In-Band FEC:** Both Classic and UDP modes now use `96 kbps` target with `bitrate-type=vbr` (auto-scaling bitrate) and `inband-fec=true packet-loss-percentage=10`.
+
+# MeshDrop v0.13.3-nightly.20261217.7 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261217.7` · Base: `nightly-0.13.3-nightly.20261217.6`
+
+## Improved (Ubuntu desktop): Opus In-Band FEC & 64 kbps UDP streaming to stop missing words
+
+- Enabled **Opus In-Band FEC** (`inband-fec=true packet-loss-percentage=10`) in `opus.ts` so lost Wi-Fi packets are recovered cleanly instead of dropping words.
+- Tuned `UDP + Opus` Wi-Fi bitrate to **64 kbps** (24× smaller than raw PCM) for better stability on congested Wi-Fi without sacrificing speech/music clarity.
+
+# MeshDrop v0.13.3-nightly.20261217.6 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261217.6` · Base: `nightly-0.13.3-nightly.20261217.5`
+
+## New (Desktop & Android): Dual-Mode Wi-Fi Sound Transport (Classic vs UDP + Opus)
+
+- Kept your original **Classic (GStreamer / PipeWire)** audio mode 100% intact.
+- Added **UDP + Opus (Low-drop Wi-Fi)** as an optional selectable transport in Settings → No Wi-Fi / Sound (`audioTransport`): streams 96 kbps stereo Opus RTP packets over UDP from PC to Android with zero TCP head-of-line blocking and built-in Opus packet-loss concealment.
+
+# MeshDrop v0.13.3-nightly.20261217.5 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261217.5` · Base: `nightly-0.13.3-nightly.20261217.4`
+
+## Fixed (Ubuntu desktop): Rolled back TCP_NODELAY & buffer shrinks while keeping Google Drive CPU/RAM fix
+
+- Rolled back `TCP_NODELAY` (`controller.ts`) and restored `sound_sink.rs` (`60/100/300 ms`) and `liveaudio.ts` (`120/200 ms`) defaults so Wi-Fi audio no longer fragments into tiny TCP packets.
+- Kept the Google Drive IPC summary-mode & revision-cache fixes that dropped CPU from ~90% to ~2% and RAM from ~4.9 GB to ~145 MB.
+
+# MeshDrop v0.13.3-nightly.20261217.4 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261217.4` · Base: `nightly-0.13.3-nightly.20261217.3`
+
+## Fixed (Ubuntu desktop): Cached Google Drive summary to eliminate periodic main-thread audio micro-stalls
+
+- Cached `summarizeDrive()` by `revision` in `gdrive.ts` so background 4-second polls no longer rescan 131,933 transfer rows synchronously on the Electron main thread while live audio is streaming.
+
+# MeshDrop v0.13.3-nightly.20261217.3 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261217.3` · Base: `nightly-0.13.3-nightly.20261217.2`
+
+## Fixed (Ubuntu desktop): Eliminated 90% CPU / 4.9 GB RAM stall that caused severe audio dropouts
+
+- **Root cause fixed:** `LiveSyncDeleteGuard` in `App.tsx` was polling `gdriveState()` every 4 seconds without `'summary'`, serializing all 131,933 historical Google Drive transfer rows over Electron IPC (~90% combined CPU and ~4.9 GB RAM) and freezing the main process event loop so live audio streams dropped words.
+- Switched `LiveSyncDeleteGuard` to `gdriveState('summary')` and capped completed rows sent to the UI to the 500 most recent (while keeping all 131k+ records intact in SQLite).
+
+# MeshDrop v0.13.3-nightly.20261217.2 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261217.2` · Base: `nightly-0.13.3-nightly.20261217.1`
+
+## Fixed (Ubuntu desktop): Eliminated PC → Phone audio dropouts without adding delay
+
+- Enabled `TCP_NODELAY` (`socket.setNoDelay(true)`) on live PC → Phone audio streams in `controller.ts` so 20 ms PipeWire audio chunks flush immediately without Nagle stalls or phone underruns.
+- Balanced the Rust `sound-sink` jitter buffer (35 ms floor / 60 ms start / 180 ms cap) and `liveAudio` buffer (120 ms) to prevent dropouts while keeping delay minimal.
+
+# MeshDrop v0.13.3-nightly.20261217.1 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261217.1` · Base: `nightly-0.13.3-nightly.20261216.12`
+
+## Fixed (Ubuntu desktop): Low-latency bidirectional PC ↔ Phone audio streaming
+
+- Tightened the Rust `sound-sink` adaptive jitter buffer (`START_MS` 100 → 40 ms, `FLOOR_MS` 60 → 25 ms, `CEIL_MS` 300 → 110 ms, `SLACK_MS` 150 → 50 ms, `CALM_S` 20 → 8 s) to eliminate ~300–450 ms phone-to-PC audio lag.
+- Tightened `liveAudio` PC-to-phone buffer defaults (`maxMs` 120 → 60 ms, `startMs` 200 → 80 ms) to cut reverse-direction audio delay in half.
+
+# MeshDrop v0.13.3-nightly.20261216.12 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261216.12` · Base: `nightly-0.13.3-nightly.20261216.11`
+
+## New & Improved (Ubuntu desktop): Real Ubuntu/PC System Accent Color & Truly Compact Google Drive
+
+- **System (PC) Accent Color:** MeshDrop now reads your real Ubuntu GNOME accent color (`gsettings org.gnome.desktop.interface accent-color` / `gtk-theme`, plus Windows/macOS `systemPreferences.getAccentColor()`) and sets **System (PC)** as the default palette so the entire app automatically follows your PC's accent color (e.g. Ubuntu Red).
+- **Truly compact Google Drive UI:** Scaled down text, badges, buttons, inputs, cards, and list rows across Online Drive, Live Sync, Uploads, Downloads, and History so everything takes much less space while keeping all details.
+
+# MeshDrop v0.13.3-nightly.20261216.11 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261216.11` · Base: `nightly-0.13.3-nightly.20261216.10`
+
+## Improved (Ubuntu desktop): Unified animated Google Drive header, system accent color & compact listings
+
+- Unified the Google Drive header into a **single animated sticky card** (animated cloud on the left, account/storage/switcher on the right, and the stat-tab bar directly underneath inside the same card—no duplicate outer banner).
+- Switched Google Drive highlights, active tabs, account pills, and storage bar to use the **computer/app accent color** (`var(--accent)`).
+- Compacted all Google Drive list views (`Online Drive`, `Live Sync`, `Uploads`, `Downloads`, `History`) so more items fit on screen with less scrolling while keeping every detail and control intact.
+
+# MeshDrop v0.13.3-nightly.20261216.10 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261216.10` · Base: `nightly-0.13.3-nightly.20261216.9`
+
+## Improved (Ubuntu desktop): Sticky glass Google Drive header, larger stat-tabs & instant tab switching
+
+- Redesigned the Google Drive header into a **sticky frosted-glass hero card** with account/storage info pinned at the top and a roomy, easy-to-click **stat-tab bar** (`Online Drive`, `Uploads`, `Downloads`, `Live Sync`, `History`, `Harbor Files`).
+- Memoized transfer list filtering & batch grouping (`useMemo` in `GoogleDrive.tsx`) so switching tabs is instant even with 130,000+ historical queue rows.
+
+# MeshDrop v0.13.3-nightly.20261216.9 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261216.9` · Base: `nightly-0.13.3-nightly.20261216.8`
+
+## Fixed (Ubuntu desktop): Phone screen mirroring page & 3-build badge limit
+
+- Fixed `ExtendoPage` (`pages/Remote.tsx`) to forward `section` to `ExtendoView` so **Phone screen mirroring** displays the scrcpy phone mirroring page (Phone screen, Mirror options, Phone keys) instead of Second screen.
+- Updated `changesFor()` (`ReleaseNotes.tsx`) so `New` / `Modified` badges only show for pages changed in the **last 3 builds**.
+
+# MeshDrop v0.13.3-nightly.20261216.8 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261216.8` · Base: `nightly-0.13.3-nightly.20261216.7`
+
+## Fixed (Ubuntu desktop): USB debugging always takes priority over Wi-Fi debugging
+
+- Sorted ADB device lists (`kvm.ts`, `phonesetup.ts`) so active **USB debugging** connections always rank first ahead of Wi-Fi / mDNS wireless debugging (`host:port` and `_adb-tls-connect`), and updated wireless transport detection in `engines.ts`.
+
+# MeshDrop v0.13.3-nightly.20261216.7 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261216.7` · Base: `nightly-0.13.3-nightly.20261216.6`
+
+## Improved (Ubuntu desktop): Modern compact Google Drive UI & single-button Live Sync wizard
+
+- Redesigned the Google Drive header with a sleek, compact segmented pill tab bar and unified account/storage switcher.
+- Replaced the cluttered Live Sync toolbar with a single **`+ Add Live Sync Folder`** button that expands a clean 4-step setup panel—**1. Sync Mode**, **2. Security Priority**, **3. Local Folder**, and **4. Google Drive Destination**—each with its own `?` help tip.
+
+# MeshDrop v0.13.3-nightly.20261216.6 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261216.6` · Base: `nightly-0.13.3-nightly.20261216.5`
+
+## New & Improved (Ubuntu desktop): Full Rust Google Drive backend & Multi-Account support
+
+- **Rust Google Drive engine** (`meshdrop-helper`): added native Rust `gdrive-api` (`list`, `upload-multipart`, parallel `rayon` `trash-batch`, streaming `download` via `ureq`), `gdrive-watch` (native Linux `notify`/`inotify` recursive watcher), `gdrive-queue` (`rusqlite` WAL), `gdrive-scan`, and `gdrive-hash`, all wired into `GDriveManager` with automatic fallback and zero data loss.
+- **Multi-Account Google Drive**: connect multiple Gmail/Google Drive accounts and switch between them with 1 click right from the Google Drive header (`+ Add Account`), while keeping your existing saved account, queue, and Live Sync rules intact.
+
+# MeshDrop v0.13.3-nightly.20261216.5 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261216.5` · Base: `nightly-0.13.3-nightly.20261216.4`
+
+## Fixed (Ubuntu desktop): Google Drive engine startup (`nativeHelper`)
+
+- Fixed `ReferenceError` in `main.ts` (`rustHelper()` → `nativeHelper()`) that prevented `GDriveManager` from starting in `20261216.4`, restoring saved Google Drive sign-in, queue, and Live Sync rules immediately on launch.
+
+# MeshDrop v0.13.3-nightly.20261216.4 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261216.4` · Base: `nightly-0.13.3-nightly.20261216.3`
+
+## Improved (Ubuntu desktop): Rust Google Drive scanner & hasher (`meshdrop-helper`)
+
+- Added `gdrive-scan` and `gdrive-hash` in Rust (`apps/desktop/native/helper/src/gdrive.rs`) using `rayon` parallel directory walking + `sha2` hashing.
+- Wired `GDriveManager.runLiveSync()` to use `meshdrop-helper gdrive-scan` on Linux (with automatic fallback on Windows) for significantly faster Live Sync folder scanning.
+
+# MeshDrop v0.13.3-nightly.20261216.3 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261216.3` · Base: `nightly-0.13.3-nightly.20261216.2`
+
+## Fixed (Ubuntu desktop): Instant Deletion Protection dismissal & 10× faster Drive Trash
+
+- `resolveLiveDeleteWarning` (`gdrive.ts`) now clears `pendingDelete` and saves immediately before running Google Drive API calls so the Deletion Protection pop-up closes instantly and never re-appears mid-trash.
+- Trashing confirmed files now runs in parallel batches of 10 (`Promise.allSettled`) instead of sequentially one-by-one (~10× faster).
+
+# MeshDrop v0.13.3-nightly.20261216.2 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261216.2` · Base: `nightly-0.13.3-nightly.20261216.1`
+
+## New (Ubuntu desktop): Per-folder Deletion Protection sensitivity (High / Normal / Low)
+
+- Added a **Protection** priority selector (**High: 3+ files**, **Normal: 10+ files or ≥50%**, **Low: 50+ files or ≥80%**) when adding a Mirror Live Sync folder and directly on each Mirror folder card, while always protecting against full-folder deletion or moves.
+
+# MeshDrop v0.13.3-nightly.20261216.1 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261216.1` · Base: `nightly-0.13.3-nightly.20261215.14`
+
+## New & Improved (Ubuntu desktop): Google Drive Live Sync modes, Deletion Protection & color-coded UI
+
+- **Three Live Sync modes** (`gdrive.ts`, `GoogleDrive.tsx`) with modern color-coded pill buttons and matching status badges on every Live Sync folder card:
+  - **Mirror (Red):** overwrites modified files in-place and moves locally deleted files to Google Drive Trash.
+  - **Overwrite modified, keep deleted (Blue):** overwrites modified files in-place while keeping deleted files safe on Google Drive.
+  - **Keep all (Green):** never deletes or overwrites—uploads edits as numbered copies (`file (2).ext`).
+- **Deletion Protection & Global Pop-up** (`gdrive.ts`, `App.tsx`): if a synced folder is deleted/moved/unmounted or a mass deletion occurs in Mirror mode, MeshDrop pauses without deleting anything on Google Drive, fires a desktop notification, and shows a persistent global pop-up with **Keep on Google Drive**, **Re-link Moved Folder**, and **Move to Drive Trash**.
+
+# MeshDrop v0.13.3-nightly.20261215.14 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261215.14` · Base: `nightly-0.13.3-nightly.20261215.13`
+
+## Fixed (Ubuntu desktop): Direct Wi-Fi sync with Harbor concurrent hostapd hotspot
+
+- `NetMan.host()` (`netman.ts`) now detects an active `/run/harbor-hotspot` session (started from GNOME Quick Settings or Harbor Settings) and returns its live SSID/password directly without hitting Electron's `NoNewPrivs` `pkexec` restriction.
+- Updated `engines.ts` hotspot tier detection to match the entire `10.42.*` subnet (`10.42.0.*` and `10.42.10.*`) for full 60 fps / 8 Mbit/s / 96 kbps Opus streaming over the direct hotspot.
+
+# MeshDrop v0.13.3-nightly.20261215.13 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261215.13` · Base: `nightly-0.13.3-nightly.20261215.12`
+
+## Fixed (Ubuntu desktop): Direct Wi-Fi On/Off toggle + automatic 2.4 GHz concurrent AP
+
+- Added an explicit On/Off `Switch` and inline error text inside the Direct Wi-Fi popup (`AndroidDesk.tsx`).
+- Updated `NetMan.host()` (`netman.ts`) to automatically switch active Intel 5 GHz Wi-Fi (`no-IR`) to 2.4 GHz before creating `meshdrop-ap0` on the same channel, keeping both router Wi-Fi and hotspot active together.
+
+# MeshDrop v0.13.3-nightly.20261215.12 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261215.12` · Base: `nightly-0.13.3-nightly.20261215.11`
+
+## Fixed (Ubuntu desktop): Wi-Fi audio/video stutter, 4 Mbit/s option & clean Phone apps page
+
+- Switched Auto codec (`engines.ts`) to fast hardware H.264 (preventing H.265 virtual-display encoder stalls on MediaTek/mid-range phones that caused simultaneous audio and video dropouts), while keeping H.265 selectable manually.
+- Added `4 Mbit/s` to the Android Desk Bitrate selector and removed the redundant `Phone desktop` tile from **Phone apps** (`AndroidDesk.tsx`).
+
+# MeshDrop v0.13.3-nightly.20261215.11 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261215.11` · Base: `nightly-0.13.3-nightly.20261215.10`
+
+## Fixed (Ubuntu desktop): Strict Second screen / Mirror separation & Direct Wi-Fi protection
+
+- Removed the Mirror mode toggle and monitor selector from **Second screen** (`Extendo.tsx`); forced `mode: 'extend'`. **Phone screen mirroring** contains only mirroring, mirror options, and phone keys.
+- Updated `NetMan.host()` (`netman.ts`) so Direct Wi-Fi never silently falls back to tearing down an active router Wi-Fi connection (checks for 5 GHz DFS channels like ch 52 where Intel `iwlwifi` forbids concurrent AP mode, and uses `/usr/sbin/iw` + settle wait for `meshdrop-ap0`).
+
+# MeshDrop v0.13.3-nightly.20261215.10 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261215.10` · Base: `nightly-0.13.3-nightly.20261215.9`
+
+## Improved (Ubuntu desktop): 3-tier Auto profile for USB, Direct Hotspot & Router Wi-Fi
+
+- Updated `deskLaunch` (`engines.ts`) to automatically adapt codec, FPS, bitrate, and Opus audio buffer across USB (H.264, 60 fps, 8–12 Mbps, 128K/50 ms), Direct Hotspot `10.42.0.*` (H.265, 60 fps, 8 Mbps, 96K/80 ms), and Router Wi-Fi (H.265, 30 fps, 4 Mbps, 64K/120 ms).
+
+# MeshDrop v0.13.3-nightly.20261215.9 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261215.9` · Base: `nightly-0.13.3-nightly.20261215.8`
+
+## New & Improved (Ubuntu desktop): 3-page split & single-mirror focus
+
+- Split **Phone apps** (Android Desk only), **Second screen** (Extendo only), and a new dedicated **Phone screen mirroring** page (mirror launcher, all mirror settings + Auto/H.264/H.265 codec selector, and all phone keys in one place).
+- Updated `deskLaunch` (`engines.ts`) so clicking Mirror when a phone is already mirrored focuses the existing mirror window instead of spawning a duplicate stream.
+
+# MeshDrop v0.13.3-nightly.20261215.8 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261215.8` · Base: `nightly-0.13.3-nightly.20261215.7`
+
+## Improved (Ubuntu desktop): Persistent Direct Wi-Fi hotspot + concurrent virtual AP
+
+- Saved hotspot SSID & password in `~/.config/meshdrop/hotspot.json` (`netman.ts`) so phones remember and reconnect automatically.
+- Added concurrent virtual AP (`meshdrop-ap0`) creation on the active Wi-Fi channel so the PC stays connected to its router Wi-Fi and shares internet while hosting Direct Wi-Fi.
+
+# MeshDrop v0.13.3-nightly.20261215.7 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261215.7` · Base: `nightly-0.13.3-nightly.20261215.6`
+
+## Improved (Ubuntu desktop): Direct Wi-Fi button in Android Desk
+
+- Removed the Direct Wi-Fi toggle from `Settings → Network` and added a **Direct Wi-Fi** button directly in the Android Desk top bar (`apps/desktop/src/renderer/components/AndroidDesk.tsx`).
+- Clicking it automatically starts the PC hotspot, opens a full-window modal showing how it works plus the SSID, password, and QR code, and auto-minimizes once a phone connects (or when clicking Minimize / Stop Direct Wi-Fi).
+
+# MeshDrop v0.13.3-nightly.20261215.6 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261215.6` · Base: `nightly-0.13.3-nightly.20261215.5`
+
+## Improved & Fixed (Ubuntu desktop): bottom nav bar & Direct Wi-Fi warning popup
+
+- Moved Back, Home, and Recents from the left rail to a 40 px phone-style bottom navigation bar in `meshdrop_toolbar.c` / `desk_layout.rs` / `scrcpy-3.3.4.patch` (and removed the empty left sidebar in Mirror mode).
+- Rendered the Direct Wi-Fi warning modal in `Settings.tsx` via `createPortal(..., document.body)` so it overlays the full window cleanly without clipping or blocking controls.
+
+# MeshDrop v0.13.3-nightly.20261215.5 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261215.5` · Base: `nightly-0.13.3-nightly.20261215.4`
+
+## New (Ubuntu desktop): Android Desk Auto / 720p / 1080p virtual display mode
+
+- Added a 3-way `Auto res` / `720p` / `1080p` selector in the Android Desk top bar (`apps/desktop/src/renderer/components/AndroidDesk.tsx`). In `Auto` mode, `deskLaunch` (`apps/desktop/src/main/engines.ts`) automatically uses 720p for video apps (YouTube, Morphe/ReVanced, Netflix, Twitch, etc.) to cut SurfaceFlinger/encoder load by 56%, while keeping full resolution for other apps.
+
+# MeshDrop v0.13.3-nightly.20261215.4 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261215.4` · Base: `nightly-0.13.3-nightly.20261215.3`
+
+## New & Fixed (Ubuntu desktop): Direct Wi-Fi (P2P) in Settings & USB audio tuning
+
+- Added a **Direct Wi-Fi (P2P)** toggle in `Settings → Network` (`apps/desktop/src/renderer/pages/Settings.tsx`) with a confirmation warning modal before switching the PC's Wi-Fi to a direct hotspot.
+- Tuned USB Android Desk sessions in `apps/desktop/src/main/engines.ts` to `--audio-codec=opus --audio-buffer=50 --audio-bit-rate=128K` and capped USB defaults to 60 fps / 8–12 Mbps for clearer voice and lower lag.
+
+# MeshDrop v0.13.3-nightly.20261215.3 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261215.3` · Base: `nightly-0.13.3-nightly.20261215.2`
+
+## New (Ubuntu desktop): Android Desk Auto / H.264 / H.265 video codec switch
+
+- Added a 3-way `Auto` / `H.264` / `H.265` selector to the Android Desk top bar (`apps/desktop/src/renderer/components/AndroidDesk.tsx`). `Auto` selects H.265 over wireless ADB (cutting Wi-Fi bandwidth roughly in half) and H.264 over USB.
+
+# MeshDrop v0.13.3-nightly.20261215.2 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261215.2` · Base: `nightly-0.13.3-nightly.20261215.1`
+
+## New & Fixed (Ubuntu desktop): Android Desk close behavior, wireless stability & audio
+
+- Added `keepAppOnClose` option (`Keep app on phone: On/Off` toggle in Android Desk, off by default): `--no-vd-destroy-content` is now only passed when enabled, so closing a PC window closes the app instead of reopening it on the phone.
+- Capped wireless ADB sessions in `apps/desktop/src/main/engines.ts` to 30 fps / 4 Mbps and added `--audio-codec=opus --audio-buffer=120 --audio-bit-rate=64K` to prevent frame drops and audio stalls while keeping full resolution.
+
+# MeshDrop v0.13.3-nightly.20261215.1 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261215.1` · Base: `nightly-0.13.3-nightly.20261214.2`
+
+## Fixed (Ubuntu desktop): Android Desk lag and audio over wireless ADB
+
+- Updated `deskLaunch` in `apps/desktop/src/main/engines.ts` to cap wireless ADB (`serial` with `:`) video bitrate to 5–6 Mbps and pass `--audio-buffer=80 --audio-bit-rate=64K` while keeping full resolution.
+
+# MeshDrop v0.13.3-nightly.20261214.2 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261214.2` · Base: `nightly-0.13.3-nightly.20261213.26`
+
+## Fixed (Ubuntu desktop): phone sound dropouts and latency
+
+- Updated `Jitter` in `apps/desktop/native/helper/src/sound_sink.rs` with adaptive linear-interpolation rate matching (-0.8% slow / +2.0% fast catch-up above `target + 30 ms`), half-target fast resume with 5 ms fade-in instead of hard-muting for a full `target` on underruns, and tighter bounds (`START_MS=100`, `CEIL_MS=300`, `SLACK_MS=150`).
+- Verified: all 3 `sound_sink` Rust unit tests pass (`cargo test sound_sink`).
+
 # MeshDrop v0.13.3-nightly.20261213.26 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261213.26` · Base: `nightly-0.13.3-nightly.20261213.25`

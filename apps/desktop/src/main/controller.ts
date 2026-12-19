@@ -26,10 +26,12 @@ import { PassThrough } from 'node:stream';
 import type { HistoryStore } from './history.ts';
 import { SettingsError, type SettingsStore } from './settings.ts';
 import { liveAudio, liveRtp } from './liveaudio.ts';
-import { opusChannels, opusDecoder, opusEncoder, opusLiveBytes, opusType } from './opus.ts';
+import { adpcmEncoderFor, adpcmSender } from './adpcm.ts';
+import { streamOpusOverUdp } from './udp-audio.ts';
+import { opusChannels, opusDecoder, opusEncoder, opusLiveBytes, opusType, opusUdpSender } from './opus.ts';
 import { t } from './i18n.ts';
 import { freeLocalName, fsCall, fsDownload, fsReply, fsUpload, homeRoots, type FsSend } from './fsshare.ts';
-import { FsDav } from './fsdav.ts';
+import { DAV_PORT, FsDav } from './fsdav.ts';
 import { HOTSPOT_HOST_IP, validHotspot, wifiQr, type NetMan } from './netman.ts';
 
 export type ClipImage = { key: string; png: () => Buffer | Promise<Buffer> };
@@ -82,6 +84,8 @@ export interface Platform {
   kvmCaptureScript?: string;
   /** The Rust capture helper (meshdrop-helper kvm-capture), which replaced the Python script; the script stays as a fallback. */
   kvmCaptureHelper?: string;
+  /** MeshDrop's Rust desktop helper (meshdrop-helper): serves parts of the backend; absent: the TypeScript code. */
+  nativeHelper?: string;
 }
 
 /** A media helper process: read from `out` or write to `in`; stop() ends it. */
@@ -319,7 +323,7 @@ export class AppController extends EventEmitter {
   #scheduled: (ScheduledView & { items: SendItemInput[] })[] = [];
   #m11Timer: NodeJS.Timeout | null = null;
   /** M10b: live streams now (PC sound to a phone, a phone's camera or microphone here). */
-  #streams = new Map<string, { kind: StreamKind; peer: string; alias?: string; bt?: boolean; camera?: 'front' | 'back'; restart?: () => void; stop: () => void }>();
+  #streams = new Map<string, { kind: StreamKind; peer: string; alias?: string; bt?: boolean; camera?: 'front' | 'back'; kbps?: number; restart?: () => void; stop: () => void }>();
   #feedTimer: NodeJS.Timeout | null = null;
   /** Phone webcam / microphone: when each was last asked for (device id + kind), and why it failed */
   #feedAsked = new Map<string, number>();
@@ -625,6 +629,7 @@ export class AppController extends EventEmitter {
           ...(s.alias ? { alias: s.alias } : {}),
           ...(s.camera ? { camera: s.camera } : {}),
           ...(s.kind === 'camera' ? { look: this.#look() } : {}),
+          ...(s.kbps !== undefined ? { kbps: s.kbps } : {}),
         })),
         ...a2dpStreams(this.#btAudio, (a) => e.btDevice(a), (id) => e.devices().find((d) => d.deviceId === id)?.alias),
       ],
@@ -1233,6 +1238,8 @@ export class AppController extends EventEmitter {
       this.#fsSend,
       () => this.state().devices.filter((d) => d.trusted && d.role !== 'localsend').map((d) => ({ deviceId: d.deviceId, alias: d.alias })),
       this.#home,
+      DAV_PORT,
+      this.#platform.nativeHelper,
     );
     const base = await this.#dav.start();
     if (deviceId) for (const [name, id] of this.#dav.names()) if (id === deviceId) return base + encodeURIComponent(name) + '/';
@@ -1381,6 +1388,15 @@ export class AppController extends EventEmitter {
       case 'apps':
         if (!may) return { status: 403, body: { error: 'remote-off' } };
         return { status: 200, body: { apps: (await p.apps?.()) ?? [] } };
+      case 'audio-transport': {
+        const mode = typeof msg.mode === 'string' ? msg.mode : '';
+        if (mode === 'classic' || mode === 'udp-opus' || mode === 'adpcm' || mode === 'ultra') {
+          this.#settings.set({ audioTransport: mode });
+          this.#changed();
+          return { status: 200, body: { ok: true } };
+        }
+        return { status: 400, body: { error: 'invalid-mode' } };
+      }
       case 'bt-audio-stop': {
         // a phone cannot drop its own A2DP link (privileged API), so it asks here; only its own sound
         if (!this.#bt?.audioStop) return { status: 501, body: { error: 'unsupported' } };
@@ -1607,6 +1623,7 @@ export class AppController extends EventEmitter {
     if (kind === 'camera' && this.#e.devices().find((d) => d.deviceId === s.peer)?.reach === 'bt') return deny(409, 'camera-needs-wifi');
     // M14: over Bluetooth sound goes as Opus: the phone asks for it (GET ?codec=opus) or sends it
     const opusOut = kind === 'audio' && s.query?.get('codec') === 'opus';
+    const adpcmOut = kind === 'audio' && s.query?.get('codec') === 'adpcm';
     const opusIn = kind === 'sound' || kind === 'mic' ? opusChannels(s.req.headers['content-type']) : null;
     const make = kind === 'audio' ? p.captureAudio : kind === 'camera' ? p.cameraSink : kind === 'mic' ? p.micSink : p.speakerSink;
     if (!make) return deny(501, 'unsupported');
@@ -1619,8 +1636,10 @@ export class AppController extends EventEmitter {
     } catch (e) {
       return deny(503, e instanceof Error ? e.message : 'unavailable');
     }
-    const bitrate = this.#settings.get().btSoundKbps * 1000;
-    const codec = opusOut ? opusEncoder(2, { bitrate }) : opusIn ? opusDecoder(opusIn) : null;
+    const isBtPeer = this.#e.devices().find((d) => d.deviceId === s.peer)?.reach === 'bt';
+    const bitrate = isBtPeer ? this.#settings.get().btSoundKbps * 1000 : 96_000;
+    const udpPortReq = Number(s.query?.get('udpPort') ?? 0);
+    const codec = opusOut && !(udpPortReq > 0 && udpPortReq <= 65535) ? opusEncoder(2, { bitrate }) : opusIn ? opusDecoder(opusIn) : null;
     const id = randomUUID();
     // this PC's sound over Bluetooth: the phone's A2DP link to this PC stays up meanwhile (see holdA2dp). Not
     // for the phone's microphone: it sends little and was measured smooth without it, and Bluetooth audio
@@ -1662,13 +1681,93 @@ export class AppController extends EventEmitter {
     s.req.on('close', () => flushing() || end());
     s.res.on('close', () => flushing() || end());
     if (opusIn) pipe.in?.on('finish', end);
+    let meterBytes = 0;
+    const meterTimer = (kind === 'audio' || kind === 'sound')
+      ? setInterval(() => {
+          const entry = this.#streams.get(id);
+          if (!entry) return;
+          const nextKbps = Math.round((meterBytes * 8) / 1000);
+          meterBytes = 0;
+          if (entry.kbps !== nextKbps) {
+            entry.kbps = nextKbps;
+            this.#changed();
+          }
+        }, 1000)
+      : null;
+    const stopMeter = () => {
+      if (meterTimer) clearInterval(meterTimer);
+    };
+    s.req.on('close', stopMeter);
+    s.res.on('close', stopMeter);
+    pipe.onExit(stopMeter);
+
     if (kind === 'audio') {
-      s.res.writeHead(200, { 'content-type': codec ? opusType(2) : 'audio/L16; rate=48000; channels=2', 'cache-control': 'no-store' });
-      // over Bluetooth only 1 s of sound may queue ahead of the phone: newer frames are dropped
-      // while the link is behind, so the sound stays live instead of falling seconds back
-      const backlog = () => s.res.writableLength + (this.#e.btBacklog(s.peer, s.req.socket.remotePort) ?? 0);
-      (codec ? pipe.out!.pipe(codec).pipe(liveRtp(backlog, opusLiveBytes(bitrate))) : pipe.out!).pipe(s.res);
+      const udpPort = Number(s.query?.get('udpPort') ?? 0);
+      const remoteIp = s.req.socket.remoteAddress ?? '';
+      if (udpPort > 0 && udpPort <= 65535 && remoteIp && opusOut) {
+        s.res.writeHead(200, { 'content-type': 'application/octet-stream', 'x-meshdrop-transport': 'udp-opus', 'cache-control': 'no-store' });
+        s.res.flushHeaders();
+        s.res.write('\n');
+        const qos = this.#settings.get().audioQos !== false;
+        const ultra = s.query?.get('ultra') === '1';
+        const sender = opusUdpSender(remoteIp, udpPort, {
+          channels: 2,
+          bitrate: ultra ? 128_000 : bitrate,
+          frameSizeMs: ultra ? 5 : 20,
+          qos,
+          onBytes: (n) => { meterBytes += n; },
+        });
+        pipe.out!.pipe(sender.stdin);
+        const keepalive = setInterval(() => {
+          if (!s.res.destroyed) s.res.write('\n');
+        }, 5000);
+        const cleanupUdp = () => {
+          clearInterval(keepalive);
+          sender.stop();
+        };
+        s.req.on('close', cleanupUdp);
+        s.res.on('close', cleanupUdp);
+        pipe.onExit(cleanupUdp);
+      } else if (adpcmOut && udpPort > 0 && udpPort <= 65535 && remoteIp) {
+        s.res.writeHead(200, { 'content-type': 'audio/x-ima-adpcm-udp; rate=48000; channels=2', 'cache-control': 'no-store' });
+        s.res.flushHeaders();
+        s.res.write('\n');
+        const sender = adpcmSender(this.#platform.nativeHelper, remoteIp, udpPort, { qos: this.#settings.get().audioQos !== false, onBytes: (n) => { meterBytes += n; } });
+        pipe.out!.pipe(sender.sink);
+        const keepalive = setInterval(() => {
+          try { if (!s.res.writableEnded) s.res.write('\n'); } catch { /* ignore */ }
+        }, 2000);
+        const cleanupAdpcmUdp = () => {
+          clearInterval(keepalive);
+          sender.stop();
+        };
+        s.req.on('close', cleanupAdpcmUdp);
+        s.res.on('close', cleanupAdpcmUdp);
+        pipe.onExit(cleanupAdpcmUdp);
+      } else if (adpcmOut) {
+        s.req.socket?.setNoDelay(true);
+        s.res.writeHead(200, { 'content-type': 'audio/x-ima-adpcm; rate=48000; channels=2', 'cache-control': 'no-store' });
+        s.res.flushHeaders();
+        const enc = adpcmEncoderFor(this.#platform.nativeHelper);
+        const outStream = pipe.out!.pipe(enc);
+        outStream.on('data', (b: Buffer) => {
+          meterBytes += b.length;
+          if (!s.res.writableEnded && s.res.writableLength < 2400) s.res.write(b);
+        });
+        outStream.on('end', () => { if (!s.res.writableEnded) s.res.end(); });
+      } else {
+        s.res.writeHead(200, { 'content-type': codec ? opusType(2) : 'audio/L16; rate=48000; channels=2', 'cache-control': 'no-store' });
+        // over Bluetooth only 1 s of sound may queue ahead of the phone: newer frames are dropped
+        // while the link is behind, so the sound stays live instead of falling seconds back
+        const backlog = () => s.res.writableLength + (this.#e.btBacklog(s.peer, s.req.socket.remotePort) ?? 0);
+        const outStream = codec ? pipe.out!.pipe(codec).pipe(liveRtp(backlog, opusLiveBytes(bitrate))) : pipe.out!;
+        outStream.on('data', (b: Buffer) => { meterBytes += b.length; });
+        outStream.pipe(s.res);
+      }
     } else {
+      if (kind === 'sound') {
+        s.req.on('data', (b: Buffer) => { meterBytes += b.length; });
+      }
       // sound and microphone stay live: audio that piled up behind a Wi-Fi stall is dropped. Over
       // Bluetooth frames arrive in bunches after the link pauses for a moment, so 300 ms may queue there
       // (120 ms cut each bunch and broke the sound up); the phone drops frames before more piles up.

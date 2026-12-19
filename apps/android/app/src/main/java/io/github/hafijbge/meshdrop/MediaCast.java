@@ -142,16 +142,28 @@ final class MediaCast {
 
     /** `pcAddress`: over Bluetooth, the PC's address, for {@link A2dpKeepAlive}; else null. */
     void play(InputStream in, BooleanSupplier stop, boolean bluetooth, String pcAddress) throws IOException {
+        play(in, stop, bluetooth, pcAddress, false);
+    }
+
+    void play(InputStream in, BooleanSupplier stop, boolean bluetooth, String pcAddress, boolean ultra) throws IOException {
         // live: once playing, sound queued beyond what the trim allows (a burst after a stall) is dropped,
         // or the stall's delay would last for the rest of the stream
-        LiveTrim trim = bluetooth ? LiveTrim.bluetooth() : LiveTrim.lan();
+        LiveTrim trim = bluetooth ? LiveTrim.bluetooth() : (ultra ? LiveTrim.ultra() : LiveTrim.lan());
         int min = AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
-        AudioTrack t = new AudioTrack.Builder()
+        // On Android AudioFlinger, requesting an oversized AudioTrack buffer silently rejects PERFORMANCE_MODE_LOW_LATENCY
+        // and falls back to the slow normal/deep mixer (+100 ms across all modes). Keep the hardware buffer tight!
+        int bufBytes = bluetooth
+                ? Math.max(min, (trim.highFrames() + RATE * 30 / 1000) * 4)
+                : (ultra ? min : Math.max(min, RATE * 60 / 1000 * 4));
+        AudioTrack.Builder tb = new AudioTrack.Builder()
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
                 .setAudioFormat(new AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
-                .setBufferSizeInBytes(Math.max(min, (trim.highFrames() + RATE * 30 / 1000) * 4)) // a little over the most the trim keeps
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build();
+                .setBufferSizeInBytes(bufBytes)
+                .setTransferMode(AudioTrack.MODE_STREAM);
+        if (!bluetooth && android.os.Build.VERSION.SDK_INT >= 26) {
+            tb.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY);
+        }
+        AudioTrack t = tb.build();
         java.util.logging.Logger log = java.util.logging.Logger.getLogger("MeshDropBt");
         A2dpKeepAlive keep = bluetooth && pcAddress != null ? new A2dpKeepAlive(ctx, pcAddress, t) : null;
         try {
@@ -208,6 +220,8 @@ final class MediaCast {
             }
             if (mic != 0) {
                 android.util.Log.i("MeshDropCast", "microphone: rust");
+                boolean wroteAny = false;
+                boolean fallbackJava = false;
                 try {
                     Trace.on = android.util.Log.isLoggable("MeshDropTrace", android.util.Log.DEBUG);
                     byte[] buf = new byte[RATE / 50 * 2]; // 20 ms
@@ -215,12 +229,22 @@ final class MediaCast {
                         int n = NativeEngine.nativeMicRead(mic, buf);
                         if (n < 0) throw new IOException("microphone error " + n);
                         if (Trace.on) Trace.log("read " + n);
-                        if (n > 0) out.write(buf, 0, n);
+                        if (n > 0) {
+                            out.write(buf, 0, n);
+                            wroteAny = true;
+                        }
+                    }
+                } catch (IOException e) {
+                    if (!wroteAny) {
+                        android.util.Log.w("MeshDropCast", "rust mic failed before first frame, falling back to Java AudioRecord: " + e.getMessage());
+                        fallbackJava = true;
+                    } else {
+                        throw e;
                     }
                 } finally {
                     NativeEngine.nativeMicClose(mic);
                 }
-                return;
+                if (!fallbackJava) return;
             }
         }
         android.util.Log.i("MeshDropCast", "microphone: java");

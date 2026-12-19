@@ -180,6 +180,31 @@ async function discover(script: string, paired: ReadonlySet<string>, signal: Abo
 /** Linux fallback for paired devices whose current port is missing from ADB's own discovery. */
 export function startWirelessAdbReconnect(discoveryScript: string, onConnected: () => void, helper?: string): () => void {
   if (process.platform !== 'linux') return () => {};
+  // the whole loop in Rust (meshdrop-helper wifi-adb): it prints "changed"; the code below is the fallback
+  if (helper && existsSync(helper)) {
+    let stopped = false;
+    let child: ChildProcess | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const start = () => {
+      if (stopped) return;
+      const c = spawn(helper, ['wifi-adb'], { stdio: ['pipe', 'pipe', 'ignore'] });
+      child = c;
+      c.stdin?.on('error', () => {});
+      c.on('error', () => {});
+      c.stdout?.on('data', () => {
+        if (!stopped) onConnected();
+      });
+      c.once('close', () => {
+        if (!stopped) retry = setTimeout(start, RETRY_MS).unref();
+      });
+    };
+    start();
+    return () => {
+      stopped = true;
+      if (retry) clearTimeout(retry);
+      child?.kill();
+    };
+  }
   const controller = new AbortController();
   const { signal } = controller;
   const knownHosts = join(process.env.ANDROID_USER_HOME || join(homedir(), '.android'), 'adb_known_hosts.pb');

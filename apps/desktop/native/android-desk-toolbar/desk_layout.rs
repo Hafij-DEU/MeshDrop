@@ -5,6 +5,7 @@ use std::slice;
 const MAX_APPS: usize = 1200;
 const RAIL: i32 = 47;
 const TITLE_BAR: i32 = 36;
+const NAV_BAR: i32 = 40;
 const APP_STEP: i32 = 42;
 const TILE_HEIGHT: i32 = 94;
 
@@ -112,7 +113,7 @@ fn layout(
         RAIL + inset,
         TITLE_BAR + inset,
         w - RAIL - 2 * inset,
-        h - TITLE_BAR - 2 * inset,
+        h - TITLE_BAR - NAV_BAR - 2 * inset,
     );
     let columns = (grid.w / 101).max(1);
     let window_controls = if custom_frame { 90 } else { 0 };
@@ -125,7 +126,7 @@ fn layout(
         .enumerate()
         .find(|(_, app)| app.state == 2)
         .map_or(-1, |(i, _)| i as i32);
-    let rail_apps = ((h - 218) / APP_STEP).max(0);
+    let rail_apps = ((h - TITLE_BAR - NAV_BAR - 56) / APP_STEP).max(0);
     let mut dock_offset = dock_offset.clamp(0, (grouped_count - rail_apps).max(0));
     if active >= 0 && active != last_active && rail_apps != 0 {
         dock_offset = dock_offset.clamp((active - rail_apps + 1).max(0), active);

@@ -92,7 +92,7 @@ function flash(key: string): void {
 }
 
 /** Pages whose head switch used to show only "a session is running": the switch now turns the whole page off. */
-const SESSION_PAGES = ['Android Desk', 'Extendo', 'Sound', 'Webcam'];
+const SESSION_PAGES = ['Android Desk', 'Phone mirror', 'Extendo', 'Sound', 'Webcam'];
 const PAGES_OFF_KEY = 'md.pagesOff';
 const readPagesOff = (): string[] => {
   try {
@@ -157,7 +157,7 @@ function SubPage({
     void window.meshdrop.engineStatus?.().then(setEngines, () => undefined);
   }, []);
   useEffect(() => {
-    if ((sub !== 'Android Desk' && sub !== 'Extendo') || !window.meshdrop.engineStatus) return;
+    if ((sub !== 'Android Desk' && sub !== 'Phone mirror' && sub !== 'Extendo') || !window.meshdrop.engineStatus) return;
     pollEngines();
     const id = setInterval(pollEngines, 1500);
     return () => clearInterval(id);
@@ -334,7 +334,7 @@ function SubPage({
           ))}
         </div>
       )}
-      {!inSettingsHub && <Intro id={sub} hint={pageHint} />}
+      {!inSettingsHub && sub !== 'Google Drive' && <Intro id={sub} hint={pageHint} />}
       {sub === 'Phone sign-in' ? (
         <PhoneSignIn run={run} />
       ) : sub === 'Messages' ? (
@@ -356,9 +356,13 @@ function SubPage({
           )}
           <AndroidDeskPage state={state} run={run} windows={engines.windows ?? []} onRefreshStatus={pollEngines} onSetup={() => go('Keyboard and mouse')} />
         </OffBody>
+      ) : sub === 'Phone mirror' ? (
+        <OffBody off={pageOff}>
+          <ExtendoPage state={state} run={run} status={engines.secondScreen} onChange={pollEngines} section="mirror" />
+        </OffBody>
       ) : sub === 'Extendo' ? (
         <OffBody off={pageOff}>
-          <ExtendoPage state={state} run={run} status={engines.secondScreen} onChange={pollEngines} />
+          <ExtendoPage state={state} run={run} status={engines.secondScreen} onChange={pollEngines} section="second-screen" />
         </OffBody>
       ) : sub === 'Webcam' ? (
         <OffBody off={pageOff}>
@@ -610,7 +614,7 @@ export function App() {
     !(p.id === 'Share to Xiaomi' && !window.meshdrop.qrShareStatus) &&
     // Messages, Calls, Android Desk & Mirroring and Extendo run built-in on Linux PC; Extendo also on Android
     !((p.id === 'Messages' || p.id === 'Calls') && (!window.meshdrop.phoneDial || /Windows NT/.test(navigator.userAgent))) &&
-    !(p.id === 'Android Desk' && (!window.meshdrop.deskLaunch || /Windows NT/.test(navigator.userAgent))) &&
+    !((p.id === 'Android Desk' || p.id === 'Phone mirror') && (!window.meshdrop.deskLaunch || /Windows NT/.test(navigator.userAgent))) &&
     !(p.id === 'With PC' && state?.platform !== 'android') &&
     // On the phone, Extendo is a card on With your PC
     !(p.id === 'Extendo' && state?.platform === 'android') &&
@@ -1041,8 +1045,155 @@ export function App() {
         />
       )}
       {state?.guest?.offers[0] && <GuestOffer key={state.guest.offers[0].id} offer={state.guest.offers[0]} run={run} />}
+      <LiveSyncDeleteGuard run={run} />
       <ReleaseNotesAfterUpdate ready={Boolean(state) && !setup} />
       <Toasts items={toasts} onClose={(id) => setToasts((l) => l.filter((x) => x.id !== id))} />
+    </div>
+  );
+}
+
+function LiveSyncDeleteGuard({ run }: { run: Run }) {
+  const [alertRule, setAlertRule] = useState<{
+    id: string;
+    localPath: string;
+    driveFolderName: string;
+    count: number;
+    totalTracked: number;
+    reason: string;
+    detectedAt: number;
+  } | null>(null);
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    const api = window.meshdrop;
+    if (!api?.gdriveState) return;
+    let alive = true;
+    const check = async () => {
+      try {
+        const s = await api.gdriveState!('summary');
+        if (!alive) return;
+        const found = s.liveRules.find((r) => r.pendingDelete);
+        if (found && found.pendingDelete) {
+          setAlertRule({
+            id: found.id,
+            localPath: found.localPath,
+            driveFolderName: found.driveFolderName,
+            count: found.pendingDelete.count,
+            totalTracked: found.pendingDelete.totalTracked,
+            reason: found.pendingDelete.reason,
+            detectedAt: found.pendingDelete.detectedAt,
+          });
+        } else {
+          setAlertRule(null);
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    };
+    void check();
+    const timer = setInterval(() => void check(), 4000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  if (!alertRule) return null;
+  const key = `${alertRule.id}:${alertRule.detectedAt}`;
+  if (dismissedKey === key) return null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Live Sync Deletion Protection"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 9999,
+        background: 'rgba(8, 12, 24, 0.72)',
+        backdropFilter: 'blur(6px)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 20,
+      }}
+    >
+      <div
+        className="card"
+        style={{
+          maxWidth: 480,
+          width: '100%',
+          padding: 20,
+          borderRadius: 14,
+          border: '1px solid rgba(239, 68, 68, 0.55)',
+          boxShadow: '0 20px 50px rgba(0, 0, 0, 0.45)',
+        }}
+      >
+        <div className="row space" style={{ alignItems: 'flex-start', marginBottom: 10 }}>
+          <div style={{ fontWeight: 700, fontSize: 16, color: '#fca5a5' }}>
+            ⚠️ Live Sync Deletion Protection
+          </div>
+          <button
+            type="button"
+            aria-label="Close warning"
+            onClick={() => setDismissedKey(key)}
+            style={{ padding: '2px 8px', fontSize: 16, lineHeight: 1 }}
+          >
+            ×
+          </button>
+        </div>
+        <div style={{ fontSize: 13, marginBottom: 8 }}>
+          <strong>{alertRule.localPath}</strong> → Google Drive: <strong>{alertRule.driveFolderName}</strong>
+        </div>
+        <div className="muted" style={{ fontSize: 13, marginBottom: 16, lineHeight: 1.45 }}>
+          {alertRule.reason} ({alertRule.count} of {alertRule.totalTracked} tracked files affected).
+          Nothing has been deleted from Google Drive yet. What would you like to do?
+        </div>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            style={{ background: '#16a34a', color: '#fff', borderColor: '#22c55e' }}
+            onClick={() =>
+              void run(async () => {
+                await window.meshdrop.gdriveLiveConfirmDelete!(alertRule.id, false);
+                setAlertRule(null);
+                return 'Kept files safe on Google Drive.';
+              })
+            }
+          >
+            Keep on Google Drive
+          </button>
+          <button
+            type="button"
+            style={{ background: '#2563eb', color: '#fff', borderColor: '#3b82f6' }}
+            onClick={() =>
+              void run(async () => {
+                const picked = await window.meshdrop.pickFolder();
+                if (!picked) return;
+                const s = await window.meshdrop.gdriveLiveRelink!(alertRule.id, picked);
+                setAlertRule(null);
+                return s.liveRules.find((r) => r.id === alertRule.id)?.lastStatus ?? 'Re-linked folder.';
+              })
+            }
+          >
+            Re-link Moved Folder
+          </button>
+          <button
+            type="button"
+            style={{ background: '#dc2626', color: '#fff', borderColor: '#ef4444' }}
+            onClick={() =>
+              void run(async () => {
+                await window.meshdrop.gdriveLiveConfirmDelete!(alertRule.id, true);
+                setAlertRule(null);
+                return `Moved ${alertRule.count} ${alertRule.count === 1 ? 'file' : 'files'} to Drive Trash.`;
+              })
+            }
+          >
+            Move {alertRule.count} to Drive Trash
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

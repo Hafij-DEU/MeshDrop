@@ -2,11 +2,14 @@
 // - the tether guard: on a phone's hotspot that MeshDrop joined, the PC never routes internet or DNS
 //   through the phone (no mobile data), runtime only — networks the user picked are left alone;
 // - hosting a hotspot (a phone with no Wi-Fi joins it) and joining a phone's local-only hotspot.
-import { execFile } from 'node:child_process';
+// The work runs in Rust (meshdrop-helper netman) when the helper is there; the code below is the
+// fallback, and what the tests drive with a fake runner.
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes, randomInt } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir, userInfo } from 'node:os';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir, userInfo } from 'node:os';
+import { dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
 
 /** Runs a command and resolves with its stdout (rejects with stderr in the message on a non-zero exit). */
 export type Run = (cmd: string, args: string[]) => Promise<string>;
@@ -85,8 +88,29 @@ export function newHotspot(): { ssid: string; psk: string } {
   return { ssid: `MeshDrop-${randomBytes(2).toString('hex').toUpperCase()}`, psk };
 }
 
-export const hotspotArgs = (ifname: string, ssid: string, psk: string): string[] =>
-  ['device', 'wifi', 'hotspot', 'ifname', ifname, 'con-name', HOTSPOT_PROFILE, 'ssid', ssid, 'band', 'bg', 'password', psk];
+/** Virtual AP interface name used for concurrent STA + AP (keeps router Wi-Fi connected). */
+export const VIRTUAL_AP_IFACE = 'meshdrop-ap0';
+
+/** Persistent SSID and WPA2 password so phones remember the hotspot and reconnect automatically. */
+export function savedHotspot(storePath = join(homedir(), '.config', 'meshdrop', 'hotspot.json')): { ssid: string; psk: string } {
+  try {
+    if (existsSync(storePath)) {
+      const parsed = JSON.parse(readFileSync(storePath, 'utf8')) as { ssid?: unknown; psk?: unknown };
+      if (validHotspot(parsed.ssid, parsed.psk)) return { ssid: parsed.ssid, psk: parsed.psk as string };
+    }
+  } catch { /* fall through and create */ }
+  const h = newHotspot();
+  try {
+    mkdirSync(dirname(storePath), { recursive: true });
+    writeFileSync(storePath, JSON.stringify(h, null, 2), { mode: 0o600 });
+  } catch { /* non-fatal */ }
+  return h;
+}
+
+export const hotspotArgs = (ifname: string, ssid: string, psk: string, band: 'a' | 'bg' = 'bg', channel?: number): string[] => [
+  'device', 'wifi', 'hotspot', 'ifname', ifname, 'con-name', HOTSPOT_PROFILE,
+  'ssid', ssid, 'band', band, ...(channel ? ['channel', String(channel)] : []), 'password', psk,
+];
 
 /**
  * A private (this user only), non-autoconnect profile for a phone's hotspot that, with `noData`, never
@@ -111,11 +135,89 @@ export function wifiQr(ssid: string, psk: string): string {
   return `WIFI:T:WPA;S:${esc(ssid)};P:${esc(psk)};;`;
 }
 
+/** What the controller needs of a tether guard (the TypeScript one or the Rust one). */
+export interface Guard {
+  guarded(): string[];
+  setEnabled(on: boolean): Promise<void>;
+  stop(): void;
+}
+
+/** Runs `meshdrop-helper netman ...` and parses its JSON; the error is the helper's message. */
+function helperJson<T>(helper: string, args: string[], input?: string): Promise<T> {
+  return new Promise((res, rej) => {
+    const c = execFile(helper, ['netman', ...args], { timeout: 180_000 }, (err, stdout, stderr) => {
+      if (err) return rej(new Error(String(stderr).trim().split('\n').pop()?.replace(/^meshdrop-helper: /, '').replace(/^Error: /, '') || err.message));
+      try {
+        res(JSON.parse(String(stdout) || 'null') as T);
+      } catch (e) {
+        rej(e instanceof Error ? e : new Error(String(e)));
+      }
+    });
+    c.stdin?.on('error', () => undefined);
+    c.stdin?.end(input ?? '');
+  });
+}
+
+/** The tether guard in Rust (`meshdrop-helper netman guard`): runs while on, reports what it guards. */
+export class RustTetherGuard implements Guard {
+  readonly #helper: string;
+  readonly #onChange: () => void;
+  #child: ChildProcess | null = null;
+  #guarded: string[] = [];
+
+  constructor(helper: string, onChange: () => void = () => undefined) {
+    this.#helper = helper;
+    this.#onChange = onChange;
+  }
+
+  guarded(): string[] {
+    return [...this.#guarded];
+  }
+
+  async setEnabled(on: boolean): Promise<void> {
+    if (on === (this.#child !== null)) return;
+    if (on) {
+      const c = spawn(this.#helper, ['netman', 'guard'], { stdio: ['pipe', 'pipe', 'ignore'] });
+      this.#child = c;
+      c.stdin!.on('error', () => undefined);
+      c.on('error', () => undefined);
+      c.once('exit', () => {
+        if (this.#child === c) this.#child = null;
+      });
+      createInterface({ input: c.stdout! }).on('line', (line) => {
+        try {
+          const g = (JSON.parse(line) as { guarded?: string[] }).guarded;
+          if (!Array.isArray(g) || g.join('\0') === this.#guarded.join('\0')) return;
+          this.#guarded = g;
+          this.#onChange();
+        } catch {
+          /* not a status line */
+        }
+      });
+      return;
+    }
+    // off: the helper puts the guarded links back, then exits
+    const c = this.#child!;
+    this.#child = null;
+    await new Promise<void>((ok) => {
+      const t = setTimeout(() => (c.kill(), ok()), 15_000);
+      c.once('exit', () => (clearTimeout(t), ok()));
+      c.stdin!.end('off\n');
+    });
+  }
+
+  /** The app quits: the helper stops checking; guarded links stay guarded until they disconnect. */
+  stop(): void {
+    this.#child?.stdin?.end();
+    this.#child = null;
+  }
+}
+
 /**
  * Keeps the joined hotspot from carrying the PC's internet while `tetherNoData` is on: checks every 10 s,
  * guards each phone link once per connection, and puts them back when the setting is turned off.
  */
-export class TetherGuard {
+export class TetherGuard implements Guard {
   readonly #run: Run;
   readonly #intervalMs: number;
   readonly #onChange: () => void;
@@ -184,16 +286,33 @@ export class TetherGuard {
   }
 }
 
+/** Checks if Harbor's concurrent hostapd hotspot (`/run/harbor-hotspot`) is currently active. */
+function readHarborHotspot(): { ssid: string; psk: string } | null {
+  const dir = '/run/harbor-hotspot';
+  try {
+    const iface = readFileSync(join(dir, 'iface'), 'utf8').trim();
+    const pid = readFileSync(join(dir, 'hostapd.pid'), 'utf8').trim();
+    if (!iface || !pid || !existsSync(`/proc/${pid}`) || !existsSync(`/sys/class/net/${iface}`)) return null;
+    const ssid = readFileSync(join(dir, 'ssid'), 'utf8').trim();
+    const psk = readFileSync(join(dir, 'password'), 'utf8').trim();
+    if (validHotspot(ssid, psk)) return { ssid, psk };
+  } catch { /* not active or unreadable */ }
+  return null;
+}
+
 /** Hosting and joining hotspots, and the tether guard, on one NetworkManager. */
 export class NetMan {
-  readonly guard: TetherGuard;
+  readonly guard: Guard;
   readonly #run: Run;
   readonly #user: string;
+  /** The Rust helper doing the work, when there is one (and no test runner was given). */
+  readonly #helper: string | undefined;
 
-  constructor(runner: Run = run, onChange: () => void = () => undefined, user = userInfo().username) {
+  constructor(runner: Run = run, onChange: () => void = () => undefined, user = userInfo().username, helper?: string) {
     this.#run = runner;
     this.#user = user;
-    this.guard = new TetherGuard(runner, onChange);
+    this.#helper = helper && runner === run && existsSync(helper) ? helper : undefined;
+    this.guard = this.#helper ? new RustTetherGuard(this.#helper, onChange) : new TetherGuard(runner, onChange);
   }
 
   async #devices(): Promise<NmDevice[]> {
@@ -202,22 +321,52 @@ export class NetMan {
 
   /** The Wi-Fi device, and the network it is on (empty: not on one, or on a MeshDrop hotspot). */
   async wifi(): Promise<{ device: string; network: string } | null> {
+    if (this.#helper) return helperJson(this.#helper, ['wifi']);
     const w = (await this.#devices()).find((d) => d.type === 'wifi');
     if (!w) return null;
     const ours = w.connection === HOTSPOT_PROFILE || w.connection === JOIN_PROFILE;
     return { device: w.device, network: w.state === 100 && !ours ? w.connection : '' };
   }
 
-  /** Starts a hotspot on this PC's Wi-Fi (it leaves the network the Wi-Fi is on). */
-  async host(): Promise<{ ssid: string; psk: string }> {
+  /** Starts a hotspot on this PC's Wi-Fi. Reuses Harbor's active concurrent hostapd hotspot
+   *  (`/run/harbor-hotspot`) when running, or invokes `~/.local/bin/harbor-hotspot-ctl on` so
+   *  router Wi-Fi stays connected and shares internet over `harbor-ap0` (`10.42.10.1`). */
+  async host(): Promise<{ ssid: string; psk: string; concurrent?: boolean }> {
+    if (this.#helper) return helperJson(this.#helper, ['host']);
+    const activeHarbor = readHarborHotspot();
+    if (activeHarbor) return { ...activeHarbor, concurrent: true };
+
+    const ctl = join(homedir(), '.local', 'bin', 'harbor-hotspot-ctl');
     const w = await this.wifi();
     if (!w) throw new Error('This PC has no Wi-Fi to host a hotspot.');
-    const h = newHotspot();
+    if (w.network && existsSync(ctl)) {
+      try {
+        await this.#run(ctl, ['on']);
+        const started = readHarborHotspot();
+        if (started) return { ...started, concurrent: true };
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (/setuid root|NoNewPrivs|not authorized/i.test(msg)) {
+          throw new Error('Turn on Hotspot from your top-right Quick Settings menu or Harbor Settings, then toggle Direct Wi-Fi on here.');
+        }
+        throw new Error(`Could not start concurrent hotspot while keeping "${w.network}" connected: ${msg}`);
+      }
+    }
+    const h = savedHotspot();
+    if (w.network) {
+      throw new Error('Turn on Hotspot from your top-right Quick Settings menu or Harbor Settings so your router Wi-Fi stays connected.');
+    }
+    await this.#run('nmcli', ['connection', 'delete', 'id', HOTSPOT_PROFILE]).catch(() => undefined);
     await this.#run('nmcli', hotspotArgs(w.device, h.ssid, h.psk));
     return h;
   }
 
   async join(ssid: string, psk: string, noData = true): Promise<void> {
+    if (this.#helper) {
+      // the password goes over stdin, never on a command line
+      await helperJson(this.#helper, ['join', ssid, this.#user, ...(noData ? [] : ['--data'])], psk + '\n');
+      return;
+    }
     await this.#run('nmcli', ['connection', 'delete', 'id', JOIN_PROFILE]).catch(() => undefined);
     await this.#run('nmcli', joinAddArgs(ssid, this.#user, noData));
     const dir = mkdtempSync(join(tmpdir(), 'meshdrop-nm-'));
@@ -233,8 +382,19 @@ export class NetMan {
     }
   }
 
-  /** Ends the hotspot this PC hosts or left a joined one; the Wi-Fi then goes back to its usual network. */
+  /** Ends the hotspot this PC hosts or left a joined one; removes any virtual AP interface. */
   async stop(): Promise<void> {
+    if (this.#helper) {
+      await helperJson(this.#helper, ['stop']).catch(() => undefined);
+      return;
+    }
     for (const id of [HOTSPOT_PROFILE, JOIN_PROFILE]) await this.#run('nmcli', ['connection', 'delete', 'id', id]).catch(() => undefined);
+    const ctl = join(homedir(), '.local', 'bin', 'harbor-hotspot-ctl');
+    if (readHarborHotspot() && existsSync(ctl)) {
+      await this.#run(ctl, ['off']).catch(() => undefined);
+    }
+    await this.#run('iw', ['dev', VIRTUAL_AP_IFACE, 'info'])
+      .then(() => this.#run('pkexec', ['iw', 'dev', VIRTUAL_AP_IFACE, 'del']).catch(() => undefined))
+      .catch(() => undefined);
   }
 }

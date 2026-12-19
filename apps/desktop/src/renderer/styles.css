@@ -121,6 +121,8 @@ button.danger { background: var(--bad); color: #fff; border-color: var(--bad); }
 .release-dialog { width: min(640px, calc(100vw - 32px)); max-width: none; max-height: min(80vh, 720px); overflow: auto; color: var(--text); border: 1px solid var(--border); }
 .release-dialog::backdrop { background: rgb(0 0 0 / .46); }
 .release-notes h3 { margin: 14px 0 4px; font-size: 1rem; }
+.release-notes .release-date { font-weight: 400; font-size: .9em; }
+.release-notes li .release-new { margin-inline: 0 6px; }
 .release-notes ul { margin-block: 6px 12px; padding-inline-start: 1.3em; }
 .release-notes li + li { margin-top: 5px; }
 .release-dialog form { margin-top: 12px; }
@@ -662,3 +664,154 @@ html.tablet .app > .content { padding-top: 60px; }
 .cam-test-view { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0 4px; }
 .cam-test-view video { max-width: 100%; max-height: 360px; border-radius: var(--radius); background: #000; }
 .cam-test-bad { color: #dc2626; }
+
+/* ---- Google Drive unified animated header & compact listings (uses system/app --accent) ---- */
+.gd-hero {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  margin-bottom: 10px;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent) 12%, var(--panel)),
+    color-mix(in srgb, var(--panel) 90%, transparent)
+  );
+  backdrop-filter: blur(14px);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08);
+}
+.gd-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.gd-hero-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.gd-hero-art {
+  width: 82px;
+  height: 52px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.gd-hero-art svg {
+  width: 100%;
+  height: 100%;
+  max-width: 82px;
+  max-height: 52px;
+}
+.gd-tabs {
+  display: grid;
+  gap: 5px;
+  padding: 4px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border));
+}
+.gd-tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  min-height: 40px;
+  border-radius: 9px;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.gd-tab:hover {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.gd-tab.active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--accent);
+}
+.gd-compact {
+  font-size: 12px;
+  line-height: 1.3;
+}
+.gd-compact .card {
+  padding: 7px 10px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+}
+.gd-compact .gd-hero.card {
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  border-radius: 14px;
+}
+.gd-compact .muted {
+  font-size: 11px !important;
+  line-height: 1.25;
+}
+.gd-compact p {
+  margin: 3px 0;
+  font-size: 11.5px;
+}
+.gd-compact strong {
+  font-size: 12px;
+}
+.gd-compact code {
+  font-size: 11px;
+  padding: 0 4px;
+}
+.gd-compact input, .gd-compact select, .gd-compact textarea {
+  font-size: 12px;
+  padding: 4px 8px;
+}
+.gd-compact button {
+  font-size: 11.5px;
+  padding: 4px 8px;
+  border-radius: 7px;
+}
+.gd-compact .gd-tab {
+  padding: 5px 8px;
+  min-height: 34px;
+}
+.gd-compact .list {
+  gap: 3px;
+}
+.gd-compact .list > li {
+  padding: 5px 8px;
+  margin-bottom: 0 !important;
+  font-size: 11.5px;
+  line-height: 1.25;
+}
+.gd-compact .list > li.card {
+  padding: 6px 9px;
+  border-radius: 8px;
+}
+.gd-compact .gdrive-prio-list > div > .row {
+  padding: 4px 8px !important;
+  font-size: 11.5px !important;
+  gap: 6px !important;
+}
+.gd-compact .gdrive-btn-sm {
+  padding: 3px 7px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+.gd-compact .badge {
+  font-size: 10px !important;
+  padding: 1px 6px;
+}
+.gd-compact h3, .gd-compact h4 {
+  margin-top: 0;
+  margin-bottom: 4px;
+  font-size: 12.5px;
+}

@@ -315,7 +315,7 @@ export function helperCameraArgs(device: string | null, look?: CameraLook, name?
 export function mediaPlatform(helper?: string): Required<Pick<Platform, 'captureAudio' | 'cameraSink' | 'micSink' | 'speakerSink'>> {
   return {
     // what the speakers play (the default sink's monitor)
-    captureAudio: () => mediaPipe('pw-record', ['--raw', '--latency', '20ms', '-P', '{ stream.capture.sink=true node.name=meshdrop-cast }', '--format', 's16', '--rate', '48000', '--channels', '2', '-'], 'out'),
+    captureAudio: () => mediaPipe('pw-record', ['--raw', '--latency', '10ms', '-P', '{ stream.capture.sink=true node.name=meshdrop-cast }', '--format', 's16', '--rate', '48000', '--channels', '2', '-'], 'out'),
     // another device's sound (s16le 48 kHz stereo) -> this PC's speakers
     // the Rust sink keeps a jitter buffer (sound over Wi-Fi comes in bursts); pw-cat without the helper
     speakerSink: (name) =>

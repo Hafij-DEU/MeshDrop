@@ -45,6 +45,8 @@ public final class Settings implements Cloneable {
     public boolean tetherNoData = true;
     /** M14: kbit/s of Opus sound and microphone sent over Bluetooth, both directions alike (8, 12, 16, 24 or 32). */
     public int btSoundKbps = 12;
+    /** Wi-Fi PC-to-phone audio transport: "classic" (HTTP/PCM) or "udp-opus" (UDP + 96 kbps Opus). */
+    public String audioTransport = "classic";
 
     public static Settings defaults(String alias) {
         Settings s = new Settings();
@@ -89,6 +91,7 @@ public final class Settings implements Cloneable {
         m.put("deviceLinks", new LinkedHashMap<String, Object>(deviceLinks));
         m.put("tetherNoData", tetherNoData);
         m.put("btSoundKbps", (long) btSoundKbps);
+        m.put("audioTransport", audioTransport);
         return m;
     }
 }

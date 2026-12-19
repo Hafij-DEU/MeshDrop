@@ -111,6 +111,7 @@ export interface GDriveTransfer {
   updatedAt: number;
   retryAt?: number;
   sourceMissing?: boolean;
+  updateDriveFileId?: string;
 }
 
 function sourceSignature(info: Stats): string {
@@ -149,7 +150,18 @@ function uploadLane(size: number): GDriveTransfer['uploadLane'] {
 }
 
 type UploadSource = Pick<GDriveTransfer, 'localPath' | 'driveId' | 'totalBytes' | 'deleteLocalAfter'>
-  & Partial<Pick<GDriveTransfer, 'driveFolderName' | 'batchId' | 'batchName' | 'batchRootLocal' | 'batchRootDriveId' | 'batchExpectedFiles' | 'mountedCut' | 'fileName'>>;
+  & Partial<Pick<GDriveTransfer, 'driveFolderName' | 'batchId' | 'batchName' | 'batchRootLocal' | 'batchRootDriveId' | 'batchExpectedFiles' | 'mountedCut' | 'fileName' | 'updateDriveFileId'>>;
+
+export type GDriveLiveSyncMode = 'mirror' | 'update-keep-deleted' | 'keep-all-numbered';
+export type GDriveDeleteProtectionLevel = 'strict' | 'normal' | 'relaxed';
+
+export interface GDrivePendingDeleteWarning {
+  count: number;
+  totalTracked: number;
+  reason: string;
+  files: string[];
+  detectedAt: number;
+}
 
 export interface GDriveLiveRule {
   id: string;
@@ -157,10 +169,22 @@ export interface GDriveLiveRule {
   driveFolderId: string;
   driveFolderName: string;
   deleteLocalAfter: boolean;
+  syncMode?: GDriveLiveSyncMode;
+  deleteProtection?: GDriveDeleteProtectionLevel;
   enabled: boolean;
   lastSyncAt?: number;
   lastStatus?: string;
+  pendingDelete?: GDrivePendingDeleteWarning;
   synced?: Record<string, string>;
+}
+
+export interface GDriveSavedAccount {
+  email: string;
+  accessToken?: string;
+  refreshToken?: string;
+  expiresAt?: number;
+  quotaUsageBytes?: number;
+  quotaLimitBytes?: number;
 }
 
 export interface GDriveConfig {
@@ -170,6 +194,7 @@ export interface GDriveConfig {
   refreshToken?: string;
   expiresAt?: number;
   accountEmail?: string;
+  accounts?: GDriveSavedAccount[];
   quotaUsageBytes?: number;
   quotaLimitBytes?: number;
   smallConcurrency: number;
@@ -207,6 +232,7 @@ interface PersistedState {
 export interface GDrivePublicState {
   authenticated: boolean;
   accountEmail?: string;
+  accounts?: Array<{ email: string; active: boolean; quotaUsageBytes: number; quotaLimitBytes: number }>;
   quotaUsageBytes: number;
   quotaLimitBytes: number;
   totalFreedBytes: number;
@@ -261,7 +287,31 @@ function b64url(buf: Buffer): string {
   return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+/** The Rust helper (meshdrop-helper gdrive-hash), set when a GDrive starts: hashing then runs off the main thread. */
+let hashHelper: string | undefined;
+
+/** A file's hex digest from the Rust helper; null when there is no helper or it could not read the file. */
+function rustDigest(filePath: string, md5: boolean): Promise<string | null> {
+  const helper = hashHelper;
+  if (!helper || !existsSync(helper)) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const child = execFile(helper, ['gdrive-hash', ...(md5 ? ['--md5'] : [])], { maxBuffer: 1024 * 1024 }, (err, stdout) => {
+      if (err) return resolve(null);
+      try {
+        const hex = (JSON.parse(String(stdout)) as Record<string, string>)[filePath];
+        resolve(typeof hex === 'string' && /^[0-9a-f]+$/.test(hex) ? hex : null);
+      } catch {
+        resolve(null);
+      }
+    });
+    child.stdin?.on('error', () => undefined);
+    child.stdin?.end(JSON.stringify([filePath]));
+  });
+}
+
 async function computeMd5(filePath: string): Promise<string> {
+  const fromRust = await rustDigest(filePath, true);
+  if (fromRust) return fromRust;
   return new Promise((resolve, reject) => {
     const hash = createHash('md5');
     const stream = createReadStream(filePath, { highWaterMark: 1024 * 1024 });
@@ -271,7 +321,9 @@ async function computeMd5(filePath: string): Promise<string> {
   });
 }
 
-function computeSha256(filePath: string): Promise<string> {
+async function computeSha256(filePath: string): Promise<string> {
+  const fromRust = await rustDigest(filePath, false);
+  if (fromRust) return fromRust;
   return new Promise((resolve, reject) => {
     const hash = createHash('sha256');
     const stream = createReadStream(filePath, { highWaterMark: 1024 * 1024 });
@@ -385,14 +437,18 @@ export class GDriveManager {
   private readonly store: DriveQueue;
   private readonly transfersById = new Map<string, GDriveTransfer>();
   private cachedRclone?: boolean;
+  private cachedSummary?: { revision: number; summary: ReturnType<typeof summarizeDrive> };
   private revision = 0;
   private resetRevision = 0;
   private readonly changedSince = new Map<string, number>();
 
   private readonly liveSyncNotice?: (folder: string, message: string) => void;
+  private readonly rustHelperPath?: string;
 
-  constructor(homeDir: string, liveSyncNotice?: (folder: string, message: string) => void) {
+  constructor(homeDir: string, liveSyncNotice?: (folder: string, message: string) => void, rustHelperPath?: string) {
     this.liveSyncNotice = liveSyncNotice;
+    this.rustHelperPath = rustHelperPath;
+    hashHelper = rustHelperPath;
     this.statePath = join(homeDir, 'gdrive-state.json');
     this.store = new DriveQueue(join(homeDir, 'gdrive-queue.sqlite3'));
     const stored = this.store.load<PersistedState>();
@@ -545,12 +601,32 @@ export class GDriveManager {
       }
       transfers.reverse();
     } else if (mode !== 'summary') {
-      transfers = this.state.transfers.filter((t) => t.status !== 'completed')
-        .concat(this.state.transfers.filter((t) => t.status === 'completed'));
+      // Never serialize 100k+ historical completed rows over Electron IPC (blocks main-process event loop & audio streams).
+      // Keep 100% of active/queued/paused/failed transfers and the 500 most recent completed transfers for the UI.
+      const active = this.state.transfers.filter((t) => t.status !== 'completed');
+      const completed = this.state.transfers.filter((t) => t.status === 'completed').slice(0, 500);
+      transfers = active.concat(completed);
+    }
+    const savedAccounts = (c.accounts ?? []).filter((a) => Boolean(a.email));
+    if (c.accountEmail && this.isAuthenticated() && !savedAccounts.some((a) => a.email === c.accountEmail)) {
+      savedAccounts.unshift({
+        email: c.accountEmail,
+        accessToken: c.accessToken,
+        refreshToken: c.refreshToken,
+        expiresAt: c.expiresAt,
+        quotaUsageBytes: c.quotaUsageBytes,
+        quotaLimitBytes: c.quotaLimitBytes,
+      });
     }
     const view: GDrivePublicState = {
       authenticated: this.isAuthenticated(),
       accountEmail: c.accountEmail,
+      accounts: savedAccounts.map((a) => ({
+        email: a.email,
+        active: a.email === c.accountEmail,
+        quotaUsageBytes: a.quotaUsageBytes ?? 0,
+        quotaLimitBytes: a.quotaLimitBytes ?? 0,
+      })),
       quotaUsageBytes: c.quotaUsageBytes ?? 0,
       quotaLimitBytes: c.quotaLimitBytes ?? 0,
       totalFreedBytes: this.state.totalFreedBytes,
@@ -580,7 +656,15 @@ export class GDriveManager {
       ...(delta ? { delta: { removed } } : {}),
       liveRules: this.state.liveRules.map(({ synced: _s, ...rest }) => rest),
     };
-    if (mode === 'summary') view.summary = summarizeDrive({ ...view, transfers: this.state.transfers });
+    if (mode === 'summary') {
+      if (this.cachedSummary && this.cachedSummary.revision === this.revision) {
+        view.summary = this.cachedSummary.summary;
+      } else {
+        const summary = summarizeDrive({ ...view, transfers: this.state.transfers });
+        this.cachedSummary = { revision: this.revision, summary };
+        view.summary = summary;
+      }
+    }
     return view;
   }
 
@@ -819,12 +903,94 @@ export class GDriveManager {
     this.state.config.accountEmail = j.user?.emailAddress;
     this.state.config.quotaUsageBytes = Number(j.storageQuota?.usage ?? 0);
     this.state.config.quotaLimitBytes = Number(j.storageQuota?.limit ?? 0);
+    this.syncActiveAccountToList();
     this.save();
     return this.getPublicState();
   }
 
+  private syncActiveAccountToList(): void {
+    const c = this.state.config;
+    if (!c.accountEmail) return;
+    c.accounts ??= [];
+    const entry: GDriveSavedAccount = {
+      email: c.accountEmail,
+      accessToken: c.accessToken,
+      refreshToken: c.refreshToken,
+      expiresAt: c.expiresAt,
+      quotaUsageBytes: c.quotaUsageBytes,
+      quotaLimitBytes: c.quotaLimitBytes,
+    };
+    const idx = c.accounts.findIndex((a) => a.email === c.accountEmail);
+    if (idx >= 0) c.accounts[idx] = entry;
+    else c.accounts.push(entry);
+  }
+
+  public switchAccount(email: string): GDrivePublicState {
+    const c = this.state.config;
+    this.syncActiveAccountToList();
+    const target = (c.accounts ?? []).find((a) => a.email === email);
+    if (!target) throw new Error(`Account "${email}" not found.`);
+    c.accountEmail = target.email;
+    c.accessToken = target.accessToken;
+    c.refreshToken = target.refreshToken;
+    c.expiresAt = target.expiresAt;
+    c.quotaUsageBytes = target.quotaUsageBytes;
+    c.quotaLimitBytes = target.quotaLimitBytes;
+    this.save();
+    return this.getPublicState();
+  }
+
+  public removeAccount(email: string): GDrivePublicState {
+    const c = this.state.config;
+    this.syncActiveAccountToList();
+    c.accounts = (c.accounts ?? []).filter((a) => a.email !== email);
+    if (c.accountEmail === email) {
+      const next = c.accounts[0];
+      if (next) {
+        c.accountEmail = next.email;
+        c.accessToken = next.accessToken;
+        c.refreshToken = next.refreshToken;
+        c.expiresAt = next.expiresAt;
+        c.quotaUsageBytes = next.quotaUsageBytes;
+        c.quotaLimitBytes = next.quotaLimitBytes;
+      } else {
+        delete c.accountEmail;
+        delete c.accessToken;
+        delete c.refreshToken;
+        delete c.expiresAt;
+        c.quotaUsageBytes = 0;
+        c.quotaLimitBytes = 0;
+      }
+    }
+    this.save();
+    return this.getPublicState();
+  }
+
+  private callRustApi<T>(op: string, payload: unknown): Promise<T | null> {
+    if (!this.rustHelperPath || !existsSync(this.rustHelperPath)) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      try {
+        const child = spawn(this.rustHelperPath!, ['gdrive-api', op], { stdio: ['pipe', 'pipe', 'pipe'] });
+        let out = '';
+        child.stdout.on('data', (chunk: Buffer) => { out += chunk.toString('utf8'); });
+        child.on('error', () => resolve(null));
+        child.on('close', (code) => {
+          if (code !== 0) return resolve(null);
+          try { resolve(JSON.parse(out) as T); } catch { resolve(null); }
+        });
+        child.stdin.end(JSON.stringify(payload));
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
   public async listFiles(parentId = 'root', search?: string, foldersOnly = false): Promise<GDriveFile[]> {
     const token = await this.getAccessToken();
+    if (!foldersOnly) {
+      const rustFiles = await this.callRustApi<GDriveFile[]>('list', { token, parentId, search });
+      if (rustFiles) return rustFiles;
+    }
     const q = search?.trim()
       ? `trashed = false and name contains '${search.trim().replace(/'/g, "\\'")}'`
       : `'${parentId}' in parents and trashed = false`;
@@ -912,10 +1078,12 @@ export class GDriveManager {
     batchRootLocal?: string,
     batchRootDriveId?: string,
     batchExpectedFiles?: number,
+    options?: { fileName?: string; updateDriveFileId?: string },
   ): GDriveTransfer {
     const t = this.newFileUpload({
       localPath, driveId: driveParentId, totalBytes: statSync(localPath).size, deleteLocalAfter, driveFolderName,
       batchId, batchName, batchRootLocal, batchRootDriveId, batchExpectedFiles,
+      fileName: options?.fileName, updateDriveFileId: options?.updateDriveFileId,
     });
     this.addTransfers([t]);
     this.pumpQueue();
@@ -1566,20 +1734,31 @@ export class GDriveManager {
     }
   }
 
-  private async uploadSmallMultipart(localPath: string, parentId: string, fileName: string): Promise<{ id: string; md5Checksum?: string; sha256Checksum?: string }> {
+  private async uploadSmallMultipart(localPath: string, parentId: string, fileName: string, updateDriveFileId?: string): Promise<{ id: string; md5Checksum?: string; sha256Checksum?: string }> {
+    const tokenForRust = await this.getAccessToken();
+    const rustUp = await this.callRustApi<{ id: string; md5Checksum?: string; sha256Checksum?: string }>('upload-multipart', {
+      token: tokenForRust, localPath, parentId, fileName, updateDriveFileId,
+    });
+    if (rustUp?.id) return rustUp;
+
     const data = await readFile(localPath);
     const boundary = `meshdrop_${randomUUID().replace(/-/g, '')}`;
-    const meta = JSON.stringify({ name: fileName, parents: [parentId] });
+    const meta = JSON.stringify(updateDriveFileId ? { name: fileName } : { name: fileName, parents: [parentId] });
     const head = Buffer.from(
       `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`,
     );
     const tail = Buffer.from(`\r\n--${boundary}--`);
     const body = Buffer.concat([head, data, tail]);
 
+    const url = updateDriveFileId
+      ? `${DRIVE_UPLOAD_API}/files/${encodeURIComponent(updateDriveFileId)}?uploadType=multipart&fields=id,md5Checksum,sha256Checksum`
+      : `${DRIVE_UPLOAD_API}/files?uploadType=multipart&fields=id,md5Checksum,sha256Checksum`;
+    const method = updateDriveFileId ? 'PATCH' : 'POST';
+
     for (let attempt = 1; attempt <= 5; attempt++) {
       const token = await this.getAccessToken();
-      const r = await fetch(`${DRIVE_UPLOAD_API}/files?uploadType=multipart&fields=id,md5Checksum,sha256Checksum`, {
-        method: 'POST',
+      const r = await fetch(url, {
+        method,
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': `multipart/related; boundary=${boundary}`,
@@ -1979,7 +2158,7 @@ export class GDriveManager {
     }
 
     if (totalSize < SMALL_THRESHOLD) {
-      const up = await this.uploadSmallMultipart(t.localPath, t.driveId, t.fileName);
+      const up = await this.uploadSmallMultipart(t.localPath, t.driveId, t.fileName, t.updateDriveFileId);
       t.doneBytes = totalSize;
       await this.finalizeUpload(t, up.sha256Checksum, up.md5Checksum);
       return;
@@ -2019,15 +2198,18 @@ export class GDriveManager {
 
     if (!t.sessionUri) {
       const token = await this.getAccessToken();
-      const init = await fetch(`${DRIVE_UPLOAD_API}/files?uploadType=resumable&fields=id,md5Checksum,sha256Checksum`, {
-        method: 'POST',
+      const url = t.updateDriveFileId
+        ? `${DRIVE_UPLOAD_API}/files/${encodeURIComponent(t.updateDriveFileId)}?uploadType=resumable&fields=id,md5Checksum,sha256Checksum`
+        : `${DRIVE_UPLOAD_API}/files?uploadType=resumable&fields=id,md5Checksum,sha256Checksum`;
+      const init = await fetch(url, {
+        method: t.updateDriveFileId ? 'PATCH' : 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json; charset=UTF-8',
           'X-Upload-Content-Type': 'application/octet-stream',
           'X-Upload-Content-Length': String(totalSize),
         },
-        body: JSON.stringify({ name: t.fileName, parents: [t.driveId] }),
+        body: JSON.stringify(t.updateDriveFileId ? { name: t.fileName } : { name: t.fileName, parents: [t.driveId] }),
       });
       const loc = init.headers.get('Location');
       if (!init.ok || !loc) throw new Error(`Failed to start resumable session (${init.status})`);
@@ -2443,6 +2625,8 @@ export class GDriveManager {
     driveFolderName: string,
     deleteLocalAfter: boolean,
     onProgress?: (progress: GDriveUploadProgress) => void,
+    syncMode: GDriveLiveSyncMode = 'update-keep-deleted',
+    deleteProtection: GDriveDeleteProtectionLevel = 'normal',
   ): Promise<GDrivePublicState> {
     const rule: GDriveLiveRule = {
       id: randomUUID(),
@@ -2450,6 +2634,8 @@ export class GDriveManager {
       driveFolderId,
       driveFolderName,
       deleteLocalAfter,
+      syncMode,
+      deleteProtection,
       enabled: true,
       lastStatus: 'Watching for live changes...',
       synced: {},
@@ -2476,6 +2662,22 @@ export class GDriveManager {
     try {
       if (!(await stat(rule.localPath)).isDirectory()) return;
       if (this.stopped || this.watchers.has(rule.id) || !this.state.liveRules.includes(rule)) return;
+
+      // Prefer native Rust `notify` (inotify) recursive watcher on Linux
+      if (this.rustHelperPath && existsSync(this.rustHelperPath)) {
+        const child = spawn(this.rustHelperPath, ['gdrive-watch', rule.localPath], { stdio: ['ignore', 'pipe', 'ignore'] });
+        child.stdout.on('data', () => {
+          if (this.stopped) return;
+          void this.runLiveSync(rule.id).catch(() => {});
+        });
+        const handle = { close: () => { try { child.kill(); } catch {} } } as unknown as FSWatcher;
+        child.on('exit', () => {
+          if (this.watchers.get(rule.id) === handle) this.watchers.delete(rule.id);
+        });
+        this.watchers.set(rule.id, handle);
+        return;
+      }
+
       const w = watch(rule.localPath, { recursive: true }, () => {
         if (this.stopped) return;
         const existing = this.debounceTimers.get(rule.id);
@@ -2527,8 +2729,47 @@ export class GDriveManager {
         return this.getPublicState();
       }
       rule.lastStatus = 'Checking local files…';
-      if (!(await stat(rule.localPath)).isDirectory()) throw new Error('Live Sync folder is unavailable.');
-      const files = await walkFiles(rule.localPath);
+      let localDirExists = false;
+      try {
+        localDirExists = (await stat(rule.localPath)).isDirectory();
+      } catch {
+        localDirExists = false;
+      }
+      if (!localDirExists) {
+        const trackedFiles = Object.keys(rule.synced);
+        if ((rule.syncMode ?? 'update-keep-deleted') === 'mirror' && trackedFiles.length > 0) {
+          rule.pendingDelete = {
+            count: trackedFiles.length,
+            totalTracked: trackedFiles.length,
+            reason: 'The local synced folder was deleted, moved, or unmounted.',
+            files: trackedFiles,
+            detectedAt: Date.now(),
+          };
+          report(`⚠️ Safety pause: local folder missing (${trackedFiles.length} files). Nothing deleted from Google Drive — confirm in Live Sync.`, true);
+          return this.getPublicState();
+        }
+        throw new Error('Live Sync folder is unavailable.');
+      }
+      // Prefer the Rust helper (meshdrop-helper gdrive-scan) for parallel directory walking + stat;
+      // fall back to Node walkFiles on Windows or if the helper binary is unavailable.
+      let scanned: Array<{ path: string; rel: string; size: number; mtimeMs: number }> | null = null;
+      if (this.rustHelperPath && existsSync(this.rustHelperPath)) {
+        try {
+          const { stdout } = await execAsync(this.rustHelperPath, ['gdrive-scan', rule.localPath], { maxBuffer: 64 * 1024 * 1024 });
+          const parsed = JSON.parse(stdout);
+          if (Array.isArray(parsed)) scanned = parsed;
+        } catch {
+          scanned = null;
+        }
+      }
+      if (!scanned) {
+        const rawFiles = await walkFiles(rule.localPath);
+        scanned = [];
+        for (const file of rawFiles) {
+          const st = await stat(file);
+          scanned.push({ path: file, rel: relative(rule.localPath, file), size: st.size, mtimeMs: st.mtimeMs });
+        }
+      }
       const dirCache = new Map<string, string>([['', rule.driveFolderId]]);
 
       const ensureDir = async (relDir: string): Promise<string> => {
@@ -2547,21 +2788,34 @@ export class GDriveManager {
         return curId;
       };
 
+      const syncMode: GDriveLiveSyncMode = rule.syncMode ?? 'update-keep-deleted';
+      const currentRels = new Set<string>();
+      const nextNumberedName = (base: string, listing: Map<string, GDriveFile[]>): string => {
+        const dot = base.lastIndexOf('.');
+        const stem = dot > 0 ? base.slice(0, dot) : base;
+        const ext = dot > 0 ? base.slice(dot) : '';
+        let n = 2;
+        while (listing.has(`${stem} (${n})${ext}`)) n++;
+        return `${stem} (${n})${ext}`;
+      };
+      let trashed = 0;
+
       const listings = new Map<string, Map<string, GDriveFile[]>>();
       const pending = new Set(this.state.transfers
         .filter((t) => t.direction === 'upload' && (t.status === 'active' || t.status === 'paused'))
         .map((t) => JSON.stringify([t.driveId, t.localPath])));
-      if (files.length) onProgress?.({ phase: 'comparing', checked: 0, total: files.length });
+      if (scanned.length) onProgress?.({ phase: 'comparing', checked: 0, total: scanned.length });
       let nextProgressAt = Date.now() + 500;
-      for (const [checked, file] of files.entries()) {
+      for (const [checked, entry] of scanned.entries()) {
         if (this.stopped || !this.state.liveRules.includes(rule)) return this.getPublicState();
         if (onProgress && Date.now() >= nextProgressAt) {
-          onProgress({ phase: 'comparing', checked, total: files.length });
+          onProgress({ phase: 'comparing', checked, total: scanned.length });
           nextProgressAt = Date.now() + 500;
         }
-        const st = await stat(file);
-        const rel = relative(rule.localPath, file);
-        const signature = `${st.size}:${Math.floor(st.mtimeMs)}`;
+        const file = entry.path;
+        const rel = entry.rel;
+        currentRels.add(rel);
+        const signature = `${entry.size}:${Math.floor(entry.mtimeMs)}`;
         if (rule.synced[rel] === signature) continue;
 
         const parentId = await ensureDir(relative(rule.localPath, dirname(file)));
@@ -2575,14 +2829,28 @@ export class GDriveManager {
           listing = indexDriveFilesByName(await this.listFiles(parentId));
           listings.set(parentId, listing);
         }
-        const alreadyOnDrive = await alreadyAvailableOnDrive(file, st.size, listing.get(basename(file)) ?? []);
+        const base = basename(file);
+        const sameName = (listing.get(base) ?? []).filter((f) => !f.isFolder);
+        const alreadyOnDrive = await alreadyAvailableOnDrive(file, entry.size, sameName);
         if (this.stopped || !this.state.liveRules.includes(rule)) return this.getPublicState();
         if (alreadyOnDrive) {
           alreadyAvailable++;
         } else {
+          let uploadOptions: { fileName?: string; updateDriveFileId?: string } | undefined;
+          if (sameName.length > 0) {
+            if (syncMode === 'keep-all-numbered') {
+              const numbered = nextNumberedName(base, listing);
+              uploadOptions = { fileName: numbered };
+              listing.set(numbered, [{ id: 'pending', name: numbered, mimeType: 'application/octet-stream', size: entry.size, isFolder: false }]);
+            } else {
+              // mirror or update-keep-deleted: overwrite existing Drive file in-place
+              uploadOptions = { fileName: base, updateDriveFileId: sameName[0]!.id };
+            }
+          }
           this.queueFileUpload(
             file, parentId, rule.deleteLocalAfter, rule.driveFolderName || 'My Drive',
             `live:${rule.id}`, `Live Sync: ${label}`, rule.localPath, rule.driveFolderId,
+            undefined, uploadOptions,
           );
           pending.add(key);
           queued++;
@@ -2590,12 +2858,83 @@ export class GDriveManager {
         rule.synced[rel] = signature;
       }
 
+      // Handle locally deleted files (with mass-deletion protection in mirror mode)
+      const trackedKeys = Object.keys(rule.synced);
+      const deletedRels = trackedKeys.filter((rel) => !currentRels.has(rel));
+      if (deletedRels.length > 0 && syncMode === 'mirror') {
+        const trackedCount = trackedKeys.length;
+        const level: GDriveDeleteProtectionLevel = rule.deleteProtection ?? 'normal';
+        const isMassDelete =
+          level === 'strict'
+            ? deletedRels.length >= 3 || (deletedRels.length === trackedCount && trackedCount >= 2)
+            : level === 'relaxed'
+              ? (deletedRels.length === trackedCount && trackedCount >= 2)
+                || deletedRels.length >= 50
+                || (deletedRels.length >= 10 && deletedRels.length * 5 >= trackedCount * 4)
+              : (deletedRels.length === trackedCount && trackedCount >= 2)
+                || deletedRels.length >= 10
+                || (deletedRels.length >= 3 && deletedRels.length * 2 >= trackedCount);
+        if (isMassDelete) {
+          rule.pendingDelete = {
+            count: deletedRels.length,
+            totalTracked: trackedCount,
+            reason: deletedRels.length === trackedCount
+              ? 'All tracked files in this folder were deleted or moved.'
+              : `${deletedRels.length} of ${trackedCount} tracked files were deleted at once.`,
+            files: deletedRels,
+            detectedAt: Date.now(),
+          };
+          rule.lastSyncAt = Date.now();
+          report(`⚠️ Safety pause: ${deletedRels.length} files deleted locally. Nothing deleted from Google Drive — confirm in Live Sync.`, true);
+          return this.getPublicState();
+        }
+      }
+      if (rule.pendingDelete && deletedRels.length === 0) {
+        delete rule.pendingDelete;
+      }
+      for (const rel of deletedRels) {
+        if (this.stopped || !this.state.liveRules.includes(rule)) return this.getPublicState();
+        if (syncMode === 'mirror') {
+          try {
+            const relDir = dirname(rel) === '.' ? '' : dirname(rel);
+            const parts = relDir.split(/[\\/]/).filter(Boolean);
+            let curId: string | undefined = rule.driveFolderId;
+            for (const p of parts) {
+              if (!curId) break;
+              let l = listings.get(curId);
+              if (!l) {
+                l = indexDriveFilesByName(await this.listFiles(curId));
+                listings.set(curId, l);
+              }
+              curId = l.get(p)?.find((f) => f.isFolder)?.id;
+            }
+            if (curId) {
+              let l = listings.get(curId);
+              if (!l) {
+                l = indexDriveFilesByName(await this.listFiles(curId));
+                listings.set(curId, l);
+              }
+              const targets = (l.get(basename(rel)) ?? []).filter((f) => !f.isFolder);
+              for (const target of targets) {
+                await this.trashFile(target.id);
+                trashed++;
+              }
+              if (targets.length) l.delete(basename(rel));
+            }
+          } catch {
+            // Keep going if a single trash call fails
+          }
+        }
+        delete rule.synced[rel];
+      }
+
       rule.lastSyncAt = Date.now();
       const messages: string[] = [];
       if (alreadyAvailable) messages.push(`Already available on Google Drive: ${alreadyAvailable} ${alreadyAvailable === 1 ? 'file' : 'files'}.`);
       if (queued) messages.push(`Queued ${queued} ${queued === 1 ? 'file' : 'files'} for upload.`);
+      if (trashed) messages.push(`Moved ${trashed} deleted ${trashed === 1 ? 'file' : 'files'} to Drive Trash.`);
       if (alreadyQueued) messages.push(`Already queued: ${alreadyQueued} ${alreadyQueued === 1 ? 'file' : 'files'}.`);
-      report(messages.join(' ') || 'Up to date. No local changes.', queued > 0 || alreadyAvailable > 0);
+      report(messages.join(' ') || 'Up to date. No local changes.', queued > 0 || alreadyAvailable > 0 || trashed > 0);
     } catch (error) {
       if (!this.stopped && this.state.liveRules.includes(rule)) {
         const message = `Live Sync could not finish. ${error instanceof Error ? error.message : String(error)}`;
@@ -2604,6 +2943,122 @@ export class GDriveManager {
     } finally {
       this.liveSyncing.delete(ruleId);
     }
+    return this.getPublicState();
+  }
+
+  public async resolveLiveDeleteWarning(ruleId: string, confirmTrash: boolean): Promise<GDrivePublicState> {
+    const rule = this.state.liveRules.find((r) => r.id === ruleId);
+    if (!rule || !rule.pendingDelete) return this.getPublicState();
+    const pending = rule.pendingDelete;
+    rule.synced ??= {};
+
+    // Immediately clear pendingDelete & synced entries and persist so the UI popup
+    // closes right away and cannot re-appear during the 4s poll while Drive API calls run.
+    delete rule.pendingDelete;
+    for (const rel of pending.files) {
+      delete rule.synced[rel];
+    }
+
+    if (!confirmTrash) {
+      rule.lastStatus = `Cancelled deletion: kept ${pending.count} ${pending.count === 1 ? 'file' : 'files'} safe on Google Drive.`;
+      rule.lastSyncAt = Date.now();
+      this.save();
+      return this.getPublicState();
+    }
+
+    rule.lastStatus = `Moving ${pending.count} ${pending.count === 1 ? 'file' : 'files'} to Drive Trash…`;
+    this.save();
+
+    let trashed = 0;
+    const listings = new Map<string, Map<string, GDriveFile[]>>();
+    const targetIds: string[] = [];
+
+    for (const rel of pending.files) {
+      try {
+        const relDir = dirname(rel) === '.' ? '' : dirname(rel);
+        const parts = relDir.split(/[\\/]/).filter(Boolean);
+        let curId: string | undefined = rule.driveFolderId;
+        for (const p of parts) {
+          if (!curId) break;
+          let l = listings.get(curId);
+          if (!l) {
+            l = indexDriveFilesByName(await this.listFiles(curId));
+            listings.set(curId, l);
+          }
+          curId = l.get(p)?.find((f) => f.isFolder)?.id;
+        }
+        if (curId) {
+          let l = listings.get(curId);
+          if (!l) {
+            l = indexDriveFilesByName(await this.listFiles(curId));
+            listings.set(curId, l);
+          }
+          const targets = (l.get(basename(rel)) ?? []).filter((f) => !f.isFolder);
+          for (const target of targets) {
+            targetIds.push(target.id);
+          }
+          if (targets.length) l.delete(basename(rel));
+        }
+      } catch {
+        // Continue resolving remaining confirmed files
+      }
+    }
+
+    // Prefer Rust rayon parallel trash-batch; fall back to Node parallel batches of 10
+    const rustTrash = targetIds.length
+      ? await this.callRustApi<{ trashed: number; failed: number }>('trash-batch', {
+          token: await this.getAccessToken(),
+          fileIds: targetIds,
+        })
+      : null;
+    if (rustTrash) {
+      trashed = rustTrash.trashed;
+    } else {
+      const BATCH = 10;
+      for (let i = 0; i < targetIds.length; i += BATCH) {
+        const slice = targetIds.slice(i, i + BATCH);
+        const results = await Promise.allSettled(slice.map((id) => this.trashFile(id)));
+        for (const r of results) {
+          if (r.status === 'fulfilled') trashed++;
+        }
+      }
+    }
+
+    rule.lastStatus = `Confirmed: moved ${trashed} ${trashed === 1 ? 'file' : 'files'} to Drive Trash.`;
+    rule.lastSyncAt = Date.now();
+    this.save();
+    return this.getPublicState();
+  }
+
+  public async relinkLiveRule(
+    ruleId: string,
+    newLocalPath: string,
+    onProgress?: (progress: GDriveUploadProgress) => void,
+  ): Promise<GDrivePublicState> {
+    const rule = this.state.liveRules.find((r) => r.id === ruleId);
+    if (!rule) return this.getPublicState();
+    if (!(await stat(newLocalPath)).isDirectory()) {
+      throw new Error('Selected path is not a folder.');
+    }
+    this.watchers.get(rule.id)?.close();
+    this.watchers.delete(rule.id);
+    const timer = this.debounceTimers.get(rule.id);
+    if (timer) clearTimeout(timer);
+    this.debounceTimers.delete(rule.id);
+
+    rule.localPath = newLocalPath;
+    delete rule.pendingDelete;
+    rule.lastStatus = 'Re-linked folder. Checking files…';
+    this.save();
+    void this.attachWatcher(rule);
+    return this.runLiveSync(rule.id, onProgress);
+  }
+
+  public setLiveRuleProtection(ruleId: string, level: GDriveDeleteProtectionLevel): GDrivePublicState {
+    const rule = this.state.liveRules.find((r) => r.id === ruleId);
+    if (!rule) return this.getPublicState();
+    rule.deleteProtection = level;
+    this.save();
     return this.getPublicState();
   }
 

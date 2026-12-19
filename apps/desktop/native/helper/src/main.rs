@@ -15,17 +15,29 @@
 //!   jitter buffer (was pw-cat).
 //! - `phone-sessions [SERIAL]`: what each adb phone is playing, as JSON (was polling in phone-media.ts).
 //! - `android-desk OP SERIAL ...`: Android Desk's adb side: apps, icons, keys, open/stop (was in engines.ts).
+//! - `fsdav --dir DIR`: the Device files WebDAV bridge on 127.0.0.1; device calls go back to the app
+//!   as JSON lines (was fsdav.ts).
+//! - `netman devices|wifi|host|join|stop|guard`: hotspots and the tether guard via nmcli (was netman.ts).
+//! - `adpcm-send HOST PORT [--qos]` / `adpcm-encode`: PC sound to a phone as IMA-ADPCM (was adpcm.ts).
+//! - `phone-setup devices|run`: "Set up a phone (USB)" through adb (was phonesetup.ts).
+//! - `wifi-adb`: reconnects paired wireless-debugging phones (was wifi-adb.ts).
 
 mod adb_discovery;
+mod adpcm;
 mod android_desk;
 mod bluetooth;
 mod camera_sink;
+mod fsdav;
+mod gdrive;
 mod kvm_capture;
+mod netman;
 mod pw_camera;
 mod phone_media;
+mod phone_setup;
 mod phone_sessions;
 mod remote_input;
 mod sound_sink;
+mod wifi_adb;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -39,7 +51,18 @@ fn main() {
         Some("phone-sessions") => phone_sessions::run(&args[1..]),
         Some("sound-sink") => sound_sink::run(&args[1..]),
         Some("android-desk") => android_desk::run_cli(&args[1..]),
-        _ => Err(anyhow::anyhow!("usage: meshdrop-helper camera-sink|phone-media|adb-discovery|remote-input|bluetooth|kvm-capture|android-desk|sound-sink|phone-sessions")),
+        Some("gdrive-scan") => gdrive::run_scan(&args[1..]),
+        Some("gdrive-hash") => gdrive::run_hash(),
+        Some("gdrive-api") => gdrive::run_api(&args[1..]),
+        Some("gdrive-watch") => gdrive::run_watch(&args[1..]),
+        Some("gdrive-queue") => gdrive::run_queue(&args[1..]),
+        Some("fsdav") => fsdav::run(&args[1..]),
+        Some("netman") => netman::run_cli(&args[1..]),
+        Some("adpcm-send") => adpcm::run_send(&args[1..]),
+        Some("adpcm-encode") => adpcm::run_encode(),
+        Some("phone-setup") => phone_setup::run(&args[1..]),
+        Some("wifi-adb") => wifi_adb::run(),
+        _ => Err(anyhow::anyhow!("usage: meshdrop-helper camera-sink|phone-media|adb-discovery|remote-input|bluetooth|kvm-capture|android-desk|sound-sink|phone-sessions|gdrive-scan|gdrive-hash|gdrive-api|gdrive-watch|gdrive-queue|fsdav|netman|adpcm-send|adpcm-encode|phone-setup|wifi-adb")),
     };
     if let Err(error) = result {
         eprintln!("meshdrop-helper: {error:#}");

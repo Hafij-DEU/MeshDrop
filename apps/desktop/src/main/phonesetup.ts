@@ -2,7 +2,7 @@
 // plugged in with USB debugging on gets every keep-alive setting and the permissions MeshDrop would ask
 // for, through adb (the phone's shell user may change them; an app cannot change them for itself).
 import { execFile } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
@@ -66,6 +66,14 @@ export async function adbDevices(adb = 'adb'): Promise<{ serial: string; state: 
       const [serial = '', state = ''] = l.split(/\s+/);
       const model = /model:(\S+)/.exec(l)?.[1]?.replace(/_/g, ' ') ?? serial;
       return { serial, state, model };
+    })
+    .sort((a, b) => {
+      const aReady = a.state === 'device' ? 0 : 1;
+      const bReady = b.state === 'device' ? 0 : 1;
+      if (aReady !== bReady) return aReady - bReady;
+      const aWifi = a.serial.includes(':') || a.serial.includes('_adb-tls-connect') ? 1 : 0;
+      const bWifi = b.serial.includes(':') || b.serial.includes('_adb-tls-connect') ? 1 : 0;
+      return aWifi - bWifi;
     });
 }
 
@@ -76,8 +84,19 @@ const shell = async (adb: string, serial: string, args: string[]) => {
   return r.stdout;
 };
 
-/** Sets up every phone plugged in (USB or wireless debugging). */
-export async function setupPhones(adb = 'adb'): Promise<PhoneSetupResult[]> {
+/**
+ * Sets up every phone plugged in (USB or wireless debugging). With `helper` (meshdrop-helper) the
+ * work runs in Rust (`phone-setup run`); the code below is the fallback.
+ */
+export async function setupPhones(adb = 'adb', helper?: string): Promise<PhoneSetupResult[]> {
+  if (adb === 'adb' && helper && existsSync(helper)) {
+    try {
+      return JSON.parse((await run(helper, ['phone-setup', 'run'], { timeout: 600_000, maxBuffer: 4 * 1024 * 1024 })).stdout) as PhoneSetupResult[];
+    } catch (e) {
+      const msg = String((e as { stderr?: string }).stderr ?? '').trim().split('\n').pop()?.replace(/^meshdrop-helper: /, '');
+      throw new Error(msg || 'adb did not answer.');
+    }
+  }
   const out: PhoneSetupResult[] = [];
   for (const d of await adbDevices(adb)) {
     const r: PhoneSetupResult = { serial: d.serial, model: d.model, status: 'done', steps: [] };

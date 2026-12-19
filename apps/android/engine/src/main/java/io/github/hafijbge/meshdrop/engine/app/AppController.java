@@ -1323,6 +1323,24 @@ public final class AppController {
         if ("ring".equals(kind)) {
             ring(!Boolean.FALSE.equals(msg.get("on")));
             body.put("ok", true);
+        } else if ("audio-transport".equals(kind)) {
+            Object mode = msg.get("mode");
+            if (mode instanceof String && (mode.equals("classic") || mode.equals("udp-opus") || mode.equals("adpcm") || mode.equals("ultra") || mode.equals("pcm"))) {
+                try {
+                    settings.set(java.util.Collections.singletonMap("audioTransport", mode));
+                } catch (IOException ignored) {}
+                changed();
+                String activeAudioPeer = castTo.get("audio");
+                if (activeAudioPeer != null) {
+                    new Thread(() -> {
+                        try { streamStart(activeAudioPeer, "audio", false); } catch (Exception ignored) {}
+                    }, "audio-switch").start();
+                }
+                body.put("ok", true);
+            } else {
+                status = 400;
+                body.put("error", "invalid-mode");
+            }
         } else if ("desk-debugging-request".equals(kind)) {
             EngineDevice sender = null;
             for (EngineDevice device : e().devices()) {
@@ -1744,9 +1762,42 @@ public final class AppController {
         // M14: over a Bluetooth link sound goes as Opus (raw PCM needs 1.5 Mbit/s); the camera is refused there
         int ch = kind.equals("mic") ? 1 : 2;
         io.github.hafijbge.meshdrop.engine.bt.OpusRtp.Codec codec = null;
+        java.net.DatagramSocket udpSocket = null;
         try {
-            if (!kind.equals("camera") && e().viaBluetooth(deviceId)) {
+            boolean useUltra = kind.equals("audio") && !e().viaBluetooth(deviceId) && "ultra".equals(settings.get().audioTransport);
+            boolean useUdpOpus = useUltra || (kind.equals("audio") && !e().viaBluetooth(deviceId) && "udp-opus".equals(settings.get().audioTransport));
+            if (useUdpOpus) {
+                try {
+                    codec = platform.opusDecoder(ch);
+                    udpSocket = new java.net.DatagramSocket(0);
+                    udpSocket.setSoTimeout(2000);
+                } catch (IOException | RuntimeException x) {
+                    if (codec != null) { codec.close(); codec = null; }
+                    if (udpSocket != null) { udpSocket.close(); udpSocket = null; }
+                    useUdpOpus = false;
+                    java.util.logging.Logger.getLogger("MeshDropBt").info("udp-opus unavailable, falling back to classic: " + x);
+                }
+            }
+            boolean useAdpcm = kind.equals("audio") && !e().viaBluetooth(deviceId)
+                    && ("adpcm".equals(settings.get().audioTransport) || "pcm".equals(settings.get().audioTransport));
+            if (useAdpcm) {
+                try {
+                    udpSocket = new java.net.DatagramSocket(0);
+                    udpSocket.setSoTimeout(500);
+                } catch (IOException | RuntimeException x) {
+                    if (udpSocket != null) { udpSocket.close(); udpSocket = null; }
+                }
+            }
+            if (!useUdpOpus && !useAdpcm && !kind.equals("camera") && e().viaBluetooth(deviceId)) {
                 codec = kind.equals("audio") ? platform.opusDecoder(ch) : platform.opusEncoder(ch, io.github.hafijbge.meshdrop.engine.bt.OpusRtp.bitrate(settings.get().btSoundKbps));
+            } else if (!useUdpOpus && !useAdpcm && kind.equals("audio")) {
+                // Classic Wi-Fi mode: use Opus over TCP (96 kbps VBR + FEC) instead of 1.54 Mbps raw PCM
+                // so delivery is 100% reliable (zero missing words) with 16x less Wi-Fi traffic.
+                try {
+                    codec = platform.opusDecoder(ch);
+                } catch (IOException | RuntimeException x) {
+                    java.util.logging.Logger.getLogger("MeshDropBt").info("classic wifi opus unavailable, falling back to PCM: " + x);
+                }
             } else if (kind.equals("sound") || kind.equals("mic")) {
                 // over Wi-Fi too: raw PCM needs 1.5 Mbit/s, and next to the webcam on a weak link the sound
                 // starved (the PC got 70% of real time). Opus is ~1/10 of that. Raw PCM if Opus fails here.
@@ -1758,16 +1809,68 @@ public final class AppController {
             }
             String pcm = "audio/L16; rate=48000; channels=" + ch;
             String type = codec != null ? io.github.hafijbge.meshdrop.engine.bt.OpusRtp.contentType(ch) : pcm;
-            s = kind.equals("audio") ? e().streamFrom(deviceId, codec != null ? "audio?codec=opus" : "audio")
+            String audioPath = useUdpOpus ? ("audio?codec=opus&udpPort=" + udpSocket.getLocalPort() + (useUltra ? "&ultra=1" : ""))
+                    : useAdpcm ? (udpSocket != null ? "audio?codec=adpcm&udpPort=" + udpSocket.getLocalPort() : "audio?codec=adpcm")
+                    : (codec != null ? "audio?codec=opus" : "audio");
+            s = kind.equals("audio") ? e().streamFrom(deviceId, audioPath)
                     : e().streamTo(deviceId, kind, kind.equals("camera") ? "multipart/x-mixed-replace; camera=" + (back ? "back" : "front") : type);
         } catch (IOException | RuntimeException x) {
             java.util.logging.Logger.getLogger("MeshDropBt").info("stream " + kind + " start failed (bt=" + (codec != null) + "): " + x);
             if (codec != null) codec.close();
+            if (udpSocket != null) udpSocket.close();
             platform.mediaStopped(kind);
             throw x;
         }
         final io.github.hafijbge.meshdrop.engine.bt.OpusRtp.Codec opus = codec;
-        final java.io.InputStream sin = opus != null && s.in != null && kind.equals("audio") ? io.github.hafijbge.meshdrop.engine.bt.OpusRtp.decoding(s.in, opus) : s.in;
+        final java.net.DatagramSocket udpSock = udpSocket;
+        final java.io.InputStream rawAudioIn;
+        if (udpSock != null && kind.equals("audio")) {
+            rawAudioIn = new java.io.InputStream() {
+                private final byte[] pktBuf = new byte[4096];
+                private final byte[] frameBuf = new byte[4098];
+                private int pos = 0, len = 0;
+                @Override public int read() throws IOException {
+                    byte[] b = new byte[1];
+                    int n = read(b, 0, 1);
+                    return n < 0 ? -1 : (b[0] & 0xFF);
+                }
+                @Override public int read(byte[] b, int off, int req) throws IOException {
+                    while (pos >= len) {
+                        if (casts.get(kind) != s || udpSock.isClosed()) return -1;
+                        java.net.DatagramPacket p = new java.net.DatagramPacket(pktBuf, pktBuf.length);
+                        try {
+                            udpSock.receive(p);
+                        } catch (java.net.SocketTimeoutException te) {
+                            continue;
+                        } catch (java.net.SocketException se) {
+                            return -1;
+                        }
+                        int plen = p.getLength();
+                        if (plen <= 0) continue;
+                        frameBuf[0] = (byte) ((plen >>> 8) & 0xFF);
+                        frameBuf[1] = (byte) (plen & 0xFF);
+                        System.arraycopy(pktBuf, 0, frameBuf, 2, plen);
+                        pos = 0;
+                        len = plen + 2;
+                    }
+                    int take = Math.min(req, len - pos);
+                    System.arraycopy(frameBuf, pos, b, off, take);
+                    pos += take;
+                    return take;
+                }
+                @Override public void close() { udpSock.close(); }
+            };
+        } else {
+            rawAudioIn = s.in;
+        }
+        final boolean isUltraAudio = kind.equals("audio") && !e().viaBluetooth(deviceId) && "ultra".equals(settings.get().audioTransport);
+        final boolean isAdpcmAudio = kind.equals("audio") && !e().viaBluetooth(deviceId)
+                && ("adpcm".equals(settings.get().audioTransport) || "pcm".equals(settings.get().audioTransport));
+        final java.io.InputStream sin = opus != null && rawAudioIn != null && kind.equals("audio")
+                ? io.github.hafijbge.meshdrop.engine.bt.OpusRtp.decoding(rawAudioIn, opus)
+                : (isAdpcmAudio && udpSock != null
+                        ? io.github.hafijbge.meshdrop.engine.bt.ImaAdpcm.decodingUdp(udpSock, () -> casts.get(kind) != s)
+                        : (isAdpcmAudio && rawAudioIn != null ? io.github.hafijbge.meshdrop.engine.bt.ImaAdpcm.decoding(rawAudioIn) : rawAudioIn));
         final java.io.OutputStream sout;
         if (opus != null && s.out != null && !e().viaBluetooth(deviceId)) {
             sout = io.github.hafijbge.meshdrop.engine.bt.OpusRtp.encoding(s.out, opus, ch);
@@ -1787,7 +1890,11 @@ public final class AppController {
         Thread t = new Thread(() -> {
             java.util.function.BooleanSupplier stop = () -> casts.get(kind) != s;
             try {
-                if (kind.equals("audio")) platform.playAudio(sin, stop, opus != null, opus != null ? e().btAddress(deviceId) : null);
+                boolean isBtAudio = opus != null && udpSock == null && e().viaBluetooth(deviceId);
+                if (kind.equals("audio")) {
+                    if ((isUltraAudio || isAdpcmAudio) && udpSock != null) platform.playAudioUltra(sin, stop);
+                    else platform.playAudio(sin, stop, isBtAudio, isBtAudio ? e().btAddress(deviceId) : null);
+                }
                 else if (kind.equals("camera")) CameraRetry.keep(sout, stop, o -> platform.captureCamera(o, stop, back), 30_000, 1_000);
                 else if (kind.equals("sound")) platform.captureSound(sout, stop);
                 else platform.captureMic(sout, stop);
@@ -1800,6 +1907,7 @@ public final class AppController {
                 } catch (IOException | RuntimeException ignored) {
                     // closing anyway
                 }
+                if (udpSock != null) udpSock.close();
                 if (opus != null) opus.close();
                 s.close();
                 if (casts.remove(kind, s)) castTo.remove(kind);

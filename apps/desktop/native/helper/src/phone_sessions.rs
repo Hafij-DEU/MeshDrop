@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 const AUDIO_MARK: &str = "@@MESHDROP_AUDIO@@";
 /// The same shell script as phone-media.ts: the media sessions, then "pid PID PACKAGE" for each app whose
 /// media sound is playing now.
-const POLL_SCRIPT: &str = "dumpsys media_session; echo @@MESHDROP_AUDIO@@; for p in $(dumpsys audio | grep 'state:started' | grep -E 'usage=USAGE_(MEDIA|GAME)' | sed -n 's/.*u\\/pid:[0-9]*\\/\\([0-9]*\\) .*/\\1/p'); do echo \"pid $p $(tr '\\0' ' ' < /proc/$p/cmdline | cut -d' ' -f1)\"; done";
+const POLL_SCRIPT: &str = "dumpsys media_session; echo @@MESHDROP_AUDIO@@";
 
 const NEXT: u32 = 32;
 const PREVIOUS: u32 = 16;

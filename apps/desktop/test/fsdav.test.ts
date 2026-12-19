@@ -5,6 +5,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { FsDav } from '../src/main/fsdav.ts';
 import { FS_READ, fsReply } from '../src/main/fsshare.ts';
 
+// both servers: the TypeScript one and, once built, the Rust one (meshdrop-helper fsdav)
+const HELPER = join(__dirname, '..', 'build', 'meshdrop-helper');
+const IMPLS: [string, string | undefined][] = [['TypeScript', undefined], ...(existsSync(HELPER) ? [['Rust', HELPER] as [string, string]] : [])];
+
 const tmps: string[] = [];
 const daves: FsDav[] = [];
 const tmp = () => {
@@ -17,19 +21,19 @@ afterEach(() => {
   for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-async function bridge(dir: string) {
+async function bridge(dir: string, helper?: string) {
   const roots = [{ name: 'Phone', dir }];
-  const dav = new FsDav(async (_id, msg) => fsReply(true, roots, msg), () => [{ deviceId: 'a'.repeat(64), alias: 'Redmi Pad' }], tmp(), 0);
+  const dav = new FsDav(async (_id, msg) => fsReply(true, roots, msg), () => [{ deviceId: 'a'.repeat(64), alias: 'Redmi Pad' }], tmp(), 0, helper);
   daves.push(dav);
   const base = (await dav.start()).replace(/^dav:/, 'http:');
   return { base, dev: base + 'Redmi%20Pad/' };
 }
 
-describe('Device files WebDAV bridge', () => {
+describe.each(IMPLS)('Device files WebDAV bridge (%s)', (_impl, helper) => {
   it('lists devices, roots and folders with PROPFIND', async () => {
     const d = tmp();
     writeFileSync(join(d, 'a b.txt'), 'hello');
-    const { base, dev } = await bridge(d);
+    const { base, dev } = await bridge(d, helper);
     const top = await (await fetch(base, { method: 'PROPFIND', headers: { Depth: '1' } })).text();
     expect(top).toContain('<D:href>/');
     expect(top).toContain('Redmi%20Pad/</D:href>');
@@ -46,7 +50,7 @@ describe('Device files WebDAV bridge', () => {
     const big = Buffer.alloc(FS_READ + 5000, 3);
     big[FS_READ + 1] = 9;
     writeFileSync(join(d, 'big.bin'), big);
-    const { dev } = await bridge(d);
+    const { dev } = await bridge(d, helper);
     const all = Buffer.from(await (await fetch(dev + 'Phone/big.bin')).arrayBuffer());
     expect(all.equals(big)).toBe(true);
     const part = await fetch(dev + 'Phone/big.bin', { headers: { Range: `bytes=${FS_READ}-${FS_READ + 2}` } });
@@ -66,7 +70,7 @@ describe('Device files WebDAV bridge', () => {
   });
 });
 
-describe('Device files WebDAV bridge over a slow link', () => {
+describe.each(IMPLS)('Device files WebDAV bridge over a slow link (%s)', (_impl, helper) => {
   // a link with 20 to 60 ms of delay per request, answers arriving out of order
   const slow = (dir: string) => {
     const roots = [{ name: 'Phone', dir }];
@@ -83,6 +87,7 @@ describe('Device files WebDAV bridge over a slow link', () => {
       () => [{ deviceId: 'a'.repeat(64), alias: 'Pad' }],
       tmp(),
       0,
+      helper,
     );
     daves.push(dav);
     return { dav, maxFlight: () => maxFlight };

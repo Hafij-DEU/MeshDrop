@@ -639,15 +639,17 @@ export function ExtendoPage({
   run,
   status,
   onChange,
+  section = 'second-screen',
 }: {
   state: AppState;
   run: Run;
   status: SecondScreenStatus;
   onChange: () => void;
+  section?: 'second-screen' | 'mirror';
 }) {
   return (
     <section>
-      <ExtendoView state={state} run={run} status={status} onChange={onChange} />
+      <ExtendoView state={state} run={run} status={status} onChange={onChange} section={section} />
     </section>
   );
 }

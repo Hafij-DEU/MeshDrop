@@ -187,11 +187,12 @@ const MIRROR0: MirrorOpts = { res: 'native', fps: 60, bitrate: 8, audio: true, s
 
 type Tab = 'screen' | 'mirror' | 'keys';
 
-export function ExtendoView({ state, run, status, onChange }: { state: AppState; run: Run; status: SecondScreenStatus; onChange: () => void }) {
+export function ExtendoView({ state, run, status, onChange, section = 'second-screen' }: { state: AppState; run: Run; status: SecondScreenStatus; onChange: () => void; section?: 'second-screen' | 'mirror' }) {
   const { running, pairing, code, connected, error } = status;
-  const [tab, setTab] = useState<Tab>(() => (localStorage.getItem('md.ext.tab') as Tab | null) ?? 'screen');
+  const [tab, setTab] = useState<Tab>(() => (section === 'mirror' ? 'mirror' : 'screen'));
   const [o, setO] = useState<ScreenOpts>(() => load('md.ext.screen', SCREEN0));
   const [m, setM] = useState<MirrorOpts>(() => load('md.ext.mirror', MIRROR0));
+  const [codec, setCodec] = useState<'auto' | 'h264' | 'h265'>(() => load('md.desk.codec', 'auto'));
   const [applied, setApplied] = useState<string>('');
   const [monitors, setMonitors] = useState<string[]>([]);
   const adb = (state.kvm?.adb ?? []).filter((d) => d.state === 'device');
@@ -223,7 +224,7 @@ export function ExtendoView({ state, run, status, onChange }: { state: AppState;
     if (tab === 'mirror') void window.meshdrop.requestDebuggingFeature?.('mirror').catch(() => undefined);
   }, [tab]);
 
-  const opts = (): ExtendoOpts => ({ mode: o.mode, ...(o.monitor ? { monitor: o.monitor } : {}), fps: o.fps, bitrate: o.bitrate, scale: o.scale, usb: o.usb, wifi: o.wifi });
+  const opts = (): ExtendoOpts => ({ mode: 'extend', fps: o.fps, bitrate: o.bitrate, scale: o.scale, usb: o.usb, wifi: o.wifi });
   const sig = JSON.stringify(opts());
   // options changed while it runs: they take effect after a restart
   const stale = running && applied !== '' && applied !== sig;
@@ -258,29 +259,48 @@ export function ExtendoView({ state, run, status, onChange }: { state: AppState;
       void run(() => window.meshdrop.extendoAction!('toggle-mode'));
     }
   };
-  const mirror = () =>
-    void run(() => window.meshdrop.deskLaunch!({ serial, mode: 'mirror', resolution: m.res, fps: m.fps, bitrate: m.bitrate, audio: m.audio, turnScreenOff: m.screenOff, stayAwake: m.awake }), t('Opening the phone’s screen'));
+  const mirror = () => {
+    const deviceLabel = adb.find((d) => d.serial === serial)?.model;
+    return void run(
+      () =>
+        window.meshdrop.deskLaunch!({
+          serial,
+          ...(deviceLabel ? { deviceLabel } : {}),
+          mode: 'mirror',
+          resolution: m.res,
+          fps: m.fps,
+          bitrate: m.bitrate,
+          audio: m.audio,
+          turnScreenOff: m.screenOff,
+          stayAwake: m.awake,
+          videoCodec: codec,
+        }),
+      t('Opening the phone’s screen'),
+    );
+  };
   const key = (code: number) => void run(() => window.meshdrop.deskKey!(serial, code));
 
   const modeLabel = o.mode === 'extend' ? t('Extend') : t('Mirror');
 
+  const activeTab: Tab = section === 'second-screen' ? 'screen' : tab === 'keys' ? 'keys' : 'mirror';
   return (
     <div className="ext2">
-      <div className="ext2-tabs" role="tablist" aria-label={t('Second screen')}>
-        {(
-          [
-            ['screen', mark('Second screen'), 'M2 4h13v10H2zM17 7h5v12h-9v-3'],
-            ['mirror', mark('Phone screen'), 'M7 2h10v20H7zM11 18h2'],
-            ['keys', mark('Keys'), 'M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10'],
-          ] as const
-        ).map(([id, label, icon]) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'active' : ''} onClick={() => go(id)}>
-            <Ico d={icon} size={16} /> {t(label)}
-          </button>
-        ))}
-      </div>
+      {section === 'mirror' && (
+        <div className="ext2-tabs" role="tablist" aria-label={t('Phone screen mirroring')}>
+          {(
+            [
+              ['mirror', mark('Phone screen'), 'M7 2h10v20H7zM11 18h2'],
+              ['keys', mark('Keys'), 'M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10'],
+            ] as const
+          ).map(([id, label, icon]) => (
+            <button key={id} type="button" role="tab" aria-selected={activeTab === id} className={activeTab === id ? 'active' : ''} onClick={() => go(id)}>
+              <Ico d={icon} size={16} /> {t(label)}
+            </button>
+          ))}
+        </div>
+      )}
 
-      {tab === 'screen' && (
+      {activeTab === 'screen' && (
         <>
           <div className={`ext2-hero${running ? ' ext2-on' : ''}`} aria-live="polite">
             <div className="ext2-diagram" aria-hidden="true">
@@ -352,40 +372,8 @@ export function ExtendoView({ state, run, status, onChange }: { state: AppState;
             </div>
           )}
 
-          <h2 className="dctl-label">{t('How the tablet shows the PC')}</h2>
-          <div className="ext2-modes" role="radiogroup" aria-label={t('Display mode')}>
-            {(
-              [
-                ['extend', mark('Extend'), mark('A new screen next to the main display'), 'M2 5h11v9H2zM15 5h7v9h-7M7 18h3M18 18h2', ['#84cc16', '#22c55e']],
-                ['mirror', mark('Mirror'), mark('Shows a copy of your primary display'), 'M2 5h9v9H2zM13 5h9v9h-9M6 18h1M17 18h1', ['#3b82f6', '#6366f1']],
-              ] as const
-            ).map(([id, label, hint, icon, colors]) => (
-              <button
-                key={id}
-                type="button"
-                role="radio"
-                aria-checked={o.mode === id}
-                className={`ext2-mode${o.mode === id ? ' on' : ''}`}
-                style={{ '--t1': colors[0], '--t2': colors[1] } as CSSProperties}
-                onClick={() => (running && o.mode !== id ? switchMode() : setScreen({ mode: id }))}
-              >
-                <span className="ext2-mode-ico">
-                  <Ico d={icon} size={22} />
-                </span>
-                <span className="ext2-mode-text">
-                  <strong>{t(label)}</strong>
-                  <span>{t(hint)}</span>
-                </span>
-                <span className="ext2-radio" aria-hidden="true" />
-              </button>
-            ))}
-          </div>
-
           <h2 className="dctl-label">{t('Picture')}</h2>
           <div className="sgroup-card ext2-rows">
-            {monitors.length > 0 && (
-              <Seg label={t('Monitor')} hint={t('The screen Mirror shows')} items={[['', t('Automatic')], ...monitors.map((x): [string, string] => [x, x])]} value={o.monitor} onChange={(v) => setScreen({ monitor: v })} />
-            )}
             <Seg label={t('Text size on the tablet')} hint={t('Bigger makes text easier to read and fits less')} items={SCALES.map((s): [string, string] => [String(s), `${Math.round(s * 100)}%`])} value={String(o.scale)} onChange={(v) => setScreen({ scale: Number(v) })} />
             <Seg label={t('Frame rate')} items={FPS.map((f): [string, string] => [String(f), `${f} Hz`])} value={String(o.fps)} onChange={(v) => setScreen({ fps: Number(v) })} />
             <div className="srow">
@@ -409,7 +397,7 @@ export function ExtendoView({ state, run, status, onChange }: { state: AppState;
         </>
       )}
 
-      {tab === 'mirror' && (
+      {activeTab === 'mirror' && (
         <>
           <div className="adesk-phones" role="radiogroup" aria-label={t('Phone')}>
             {adb.map((d) => (
@@ -478,6 +466,7 @@ export function ExtendoView({ state, run, status, onChange }: { state: AppState;
           <h2 className="dctl-label">{t('Mirror options')}</h2>
           <div className="sgroup-card ext2-rows">
             <Seg label={t('Resolution')} items={MIRROR_RES.map(([v, l]): [string, string] => [v, t(l)])} value={m.res} onChange={(v) => setMirror({ res: v })} />
+            <Seg label={t('Video codec')} hint={t('Auto uses H.265 over Wi-Fi and H.264 over USB')} items={[['auto', t('Auto')], ['h264', 'H.264'], ['h265', 'H.265']]} value={codec} onChange={(v) => { const c = v as 'auto' | 'h264' | 'h265'; setCodec(c); localStorage.setItem('md.desk.codec', JSON.stringify(c)); }} />
             <Seg label={t('Frame rate')} items={FPS.map((f): [string, string] => [String(f), `${f} Hz`])} value={String(m.fps)} onChange={(v) => setMirror({ fps: Number(v) })} />
             <div className="srow">
               <span className="srow-text">
@@ -495,7 +484,7 @@ export function ExtendoView({ state, run, status, onChange }: { state: AppState;
         </>
       )}
 
-      {tab === 'keys' &&
+      {activeTab === 'keys' &&
         KEYS.map((part) => (
           <div key={part.title} className="ext2-part">
             <div className="ext2-part-head">

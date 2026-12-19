@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GDriveFileView, GDriveStateView, GDriveTransferView, GDriveVerifyReportView } from '../../shared/api.ts';
 import type { Run } from '../App.tsx';
 import { NewStamp } from '../components/ReleaseNotes.tsx';
 import { DriveDestinationPicker } from '../components/DriveDestinationPicker.tsx';
+import { PageArt } from '../components/PageArt.tsx';
 import { fmtBytes, fmtTime, formatDriveUploadResult } from '../format.ts';
 
 export type DriveSubTab = 'browse' | 'uploads' | 'downloads' | 'live' | 'history' | 'setup';
@@ -567,7 +568,10 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
   const [selectedUploadBatch, setSelectedUploadBatch] = useState('all');
   const [selectedDownloadBatch, setSelectedDownloadBatch] = useState('all');
   const [selectedSyncBatch, setSelectedSyncBatch] = useState('all');
+  const [liveSyncOpen, setLiveSyncOpen] = useState(false);
   const [liveSyncSource, setLiveSyncSource] = useState<string | null>(null);
+  const [liveSyncMode, setLiveSyncMode] = useState<'mirror' | 'update-keep-deleted' | 'keep-all-numbered'>('update-keep-deleted');
+  const [liveSyncProtection, setLiveSyncProtection] = useState<'strict' | 'normal' | 'relaxed'>('normal');
   const [historyFilter, setHistoryFilter] = useState<'all' | 'upload' | 'download' | 'live'>('all');
   const [expandedProofId, setExpandedProofId] = useState<string | null>(null);
   const [proofPage, setProofPage] = useState(0);
@@ -593,6 +597,14 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
   }, []);
   const [crumbs, setCrumbs] = useState<Crumb[]>([{ id: 'root', name: 'My Drive' }]);
   const [files, setFiles] = useState<GDriveFileView[]>([]);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [driveViewMode, setDriveViewMode] = useState<'grid' | 'list'>(() => {
+    try {
+      return localStorage.getItem('md.gdrive.view') === 'list' ? 'list' : 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [deleteAfter, setDeleteAfter] = useState(false);
@@ -624,6 +636,27 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
   }, [androidToken]);
 
   const currentFolder = crumbs[crumbs.length - 1]!;
+  const selectedItem = selectedItemId ? files.find((f) => f.id === selectedItemId) ?? null : null;
+
+  useEffect(() => {
+    setSelectedItemId(null);
+  }, [currentFolder.id]);
+
+  const setViewMode = (mode: 'grid' | 'list') => {
+    setDriveViewMode(mode);
+    try {
+      localStorage.setItem('md.gdrive.view', mode);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const openFolder = (f: GDriveFileView) => {
+    if (!f.isFolder) return;
+    setSelectedItemId(null);
+    setSearch('');
+    setCrumbs([...crumbs, { id: f.id, name: f.name }]);
+  };
 
   const refreshState = useCallback(async () => {
     if (!desktopApi?.gdriveState) return;
@@ -751,13 +784,22 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
     [desktopApi, run],
   );
 
-  const uploads = (gd?.transfers ?? []).filter((t) => t.direction === 'upload' && !t.batchId.startsWith('live:'));
-  const liveSyncTransfers = (gd?.transfers ?? []).filter((t) => t.direction === 'upload' && t.batchId.startsWith('live:'));
-  const downloads = (gd?.transfers ?? []).filter((t) => t.direction === 'download');
+  const { uploads, liveSyncTransfers, downloads } = useMemo(() => {
+    const all = gd?.transfers ?? [];
+    const up: GDriveTransferView[] = [];
+    const live: GDriveTransferView[] = [];
+    const dl: GDriveTransferView[] = [];
+    for (const t of all) {
+      if (t.direction === 'download') dl.push(t);
+      else if (t.batchId.startsWith('live:')) live.push(t);
+      else up.push(t);
+    }
+    return { uploads: up, liveSyncTransfers: live, downloads: dl };
+  }, [gd?.transfers]);
   const usagePct = gd && gd.quotaLimitBytes > 0 ? Math.min(100, (gd.quotaUsageBytes / gd.quotaLimitBytes) * 100) : 0;
 
   // Build compact History log (1 entry per 100%-completed folder/batch across Uploads, Downloads & Live Sync)
-  const finishedBatches = (() => {
+  const finishedBatches = useMemo(() => {
     const map = new Map<
       string,
       {
@@ -784,7 +826,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
     return Array.from(map.values())
       .filter((e) => e.items.length > 0 && e.items.every((x) => x.status === 'completed'))
       .sort((a, b) => b.updatedAt - a.updatedAt);
-  })();
+  }, [gd?.transfers]);
   const cancelRemaining = (batchId: string, name: string) => {
     if (!desktopApi?.gdriveCancelBatch || !window.confirm(`Cancel the remaining uploads for “${name}”? Completed files will be kept.`)) return;
     void run(async () => setGd(await desktopApi.gdriveCancelBatch!(batchId)), 'Remaining upload canceled.');
@@ -845,41 +887,190 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
     : androidDownloads.filter((j) => j.status !== 'completed').length;
 
   return (
-    <section>
-      <div className="row space" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
-        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-          <button className={subTab === 'browse' ? 'primary' : ''} onClick={() => setSubTab('browse')}>
-            Online Drive
+    <section className="gd-compact">
+      {/* Compact Account & Storage Quota Strip */}
+      {gd?.authenticated && (
+        <div className="gd-top-meta">
+          {desktopApi?.gdriveSwitchAccount && (
+            <div className="gd-acct-pills">
+              {(gd.accounts ?? []).map((acc) => (
+                <button
+                  key={acc.email}
+                  type="button"
+                  className={`gd-meta-pill${acc.active ? ' active' : ''}`}
+                  onClick={() => {
+                    if (acc.active) return;
+                    void run(async () => {
+                      const s = await desktopApi.gdriveSwitchAccount!(acc.email);
+                      setGd(s);
+                      setCrumbs([{ id: 'root', name: 'My Drive' }]);
+                      return `Switched to ${acc.email}`;
+                    });
+                  }}
+                  title={acc.active ? 'Active Google Drive account' : `Switch to ${acc.email}`}
+                >
+                  {acc.email}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="gd-meta-pill add"
+                onClick={() => void run(async () => {
+                  const s = await desktopApi.gdriveAuthStart!();
+                  setGd(s);
+                  return 'Signed in with Google account';
+                })}
+                title="Add another Google Drive account"
+              >
+                + Add
+              </button>
+            </div>
+          )}
+          <div className="gd-quota-pill" title={gd.totalFreedBytes > 0 ? `Freed ${fmtBytes(gd.totalFreedBytes)} locally` : undefined}>
+            <span className="gd-quota-text">
+              {fmtBytes(gd.quotaUsageBytes)} / {fmtBytes(gd.quotaLimitBytes)} ({usagePct.toFixed(1)}%)
+            </span>
+            <span className="gd-quota-track">
+              <span className="gd-quota-fill" style={{ width: `${Math.min(100, Math.max(4, usagePct))}%` }} />
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Single-Row Unified Drive Hero & Stat-Tab Bar */}
+      <div className="gd-hero-bar">
+        <button
+          type="button"
+          className={`gd-hero-drive${subTab === 'browse' ? ' active' : ''}`}
+          onClick={() => setSubTab('browse')}
+        >
+          <span className="gd-hero-cloud" aria-hidden="true">
+            <svg viewBox="0 0 60 46" width="54" height="42">
+              <defs>
+                <linearGradient id="gdCloudGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#38bdf8" />
+                  <stop offset="100%" stopColor="#2563eb" />
+                </linearGradient>
+              </defs>
+              <path
+                d="M16 40h29a11 11 0 0 0 2.2-21.78A15.5 15.5 0 0 0 17.5 12.8 11.5 11.5 0 0 0 16 40z"
+                fill="url(#gdCloudGrad)"
+              />
+              <path
+                d="M30 19l-7.5 7.5h4.8V36h5.4v-9.5h4.8L30 19z"
+                fill="#fff"
+              />
+            </svg>
+          </span>
+          <span className="gd-hero-drive-text">
+            <span className="gd-hero-drive-title">
+              <strong>Drive</strong>
+              <span className="gd-online-pill">
+                <span className="gd-online-dot" aria-hidden="true" />
+                Online
+              </span>
+            </span>
+            <span className="gd-hero-drive-sub">High-speed upload, live sync &amp; Harbor Files</span>
+          </span>
+        </button>
+
+        <span className="gd-hero-sep" aria-hidden="true" />
+
+        <div className="gd-stat-pills">
+          <button
+            type="button"
+            className={`gd-stat-pill${subTab === 'uploads' ? ' active' : ''}`}
+            onClick={() => setSubTab('uploads')}
+          >
+            <span className="gd-stat-ico upload" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 16V5" />
+                <path d="M7.5 9.5L12 5l4.5 4.5" />
+                <path d="M5 17.5v1a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1" />
+              </svg>
+            </span>
+            <span className="gd-stat-text">
+              <strong>{activeUploadCount}</strong>
+              <span>Uploads</span>
+            </span>
           </button>
-          <button className={subTab === 'uploads' ? 'primary' : ''} onClick={() => setSubTab('uploads')}>
-            Uploads ({activeUploadCount}){uploads.some((t) => t.status === 'active') ? ' • Live' : ''} {desktopApi && <NewStamp feature="driveUploads" />}
+
+          <button
+            type="button"
+            className={`gd-stat-pill${subTab === 'downloads' ? ' active' : ''}`}
+            onClick={() => setSubTab('downloads')}
+          >
+            <span className="gd-stat-ico download" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 5v11" />
+                <path d="M7.5 11.5L12 16l4.5-4.5" />
+                <path d="M5 17.5v1a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1" />
+              </svg>
+            </span>
+            <span className="gd-stat-text">
+              <strong>{activeDownloadCount}</strong>
+              <span>Downloads</span>
+            </span>
           </button>
-          <button className={subTab === 'downloads' ? 'primary' : ''} onClick={() => setSubTab('downloads')}>
-            Downloads ({activeDownloadCount}){downloads.some((t) => t.status === 'active') ? ' • Live' : ''}
-          </button>
-          {desktopApi && (
-            <button className={subTab === 'live' ? 'primary' : ''} onClick={() => setSubTab('live')}>
-              Live Sync ({gd?.liveRules.length ?? 0}){liveSyncTransfers.some((t) => t.status === 'active') ? ' • Live' : ''}
+
+          {Boolean(desktopApi) && (
+            <button
+              type="button"
+              className={`gd-stat-pill${subTab === 'live' ? ' active' : ''}`}
+              onClick={() => setSubTab('live')}
+            >
+              <span className="gd-stat-ico sync" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M17 2l4 4-4 4" />
+                  <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+                  <path d="M7 22l-4-4 4-4" />
+                  <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+                </svg>
+              </span>
+              <span className="gd-stat-text">
+                <strong>{gd?.liveRules.length ?? 0}</strong>
+                <span>Live Sync</span>
+              </span>
             </button>
           )}
-          <button className={subTab === 'history' ? 'primary' : ''} onClick={() => setSubTab('history')}>
-            History ({historyEntries.length})
-          </button>
-          <button className={subTab === 'setup' ? 'primary' : ''} onClick={() => setSubTab('setup')}>
-            Harbor Files &amp; Setup
+
+          <button
+            type="button"
+            className={`gd-stat-pill${subTab === 'history' ? ' active' : ''}`}
+            onClick={() => setSubTab('history')}
+          >
+            <span className="gd-stat-ico history" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7v5l3.5 2" />
+              </svg>
+            </span>
+            <span className="gd-stat-text">
+              <strong>{historyEntries.length}</strong>
+              <span>History</span>
+            </span>
           </button>
         </div>
-        {gd?.authenticated && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, minWidth: 220 }}>
-            <span className="muted" style={{ fontSize: 12 }}>
-              <strong>{gd.accountEmail ?? 'Connected'}</strong> · {fmtBytes(gd.quotaUsageBytes)} / {fmtBytes(gd.quotaLimitBytes)} ({usagePct.toFixed(1)}%)
-              {gd.totalFreedBytes > 0 ? ` · Freed ${fmtBytes(gd.totalFreedBytes)}` : ''}
-            </span>
-            <div style={{ width: '100%', height: 6, borderRadius: 999, background: 'rgba(148,163,184,0.2)', overflow: 'hidden' }}>
-              <div style={{ width: `${usagePct}%`, height: '100%', background: 'linear-gradient(90deg,#3b82f6,#10b981)', transition: 'width 0.25s' }} />
-            </div>
-          </div>
-        )}
+
+        <span className="gd-hero-sep" aria-hidden="true" />
+
+        <button
+          type="button"
+          className={`gd-stat-pill harbor${subTab === 'setup' ? ' active' : ''}`}
+          onClick={() => setSubTab('setup')}
+        >
+          <span className="gd-stat-ico harbor" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M5 14l2.4-7.2A2 2 0 0 1 9.3 5.5h5.4a2 2 0 0 1 1.9 1.3L19 14" />
+              <rect x="4" y="14" width="16" height="5.5" rx="2" />
+              <circle cx="16.5" cy="16.75" r="0.8" fill="currentColor" />
+            </svg>
+          </span>
+          <span className="gd-stat-text">
+            <strong>Harbor Files</strong>
+            <span>Setup &amp; Mount</span>
+          </span>
+        </button>
       </div>
 
       {/* Verification status / verdict banner */}
@@ -1008,67 +1199,71 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
             </div>
           ) : (
             <>
-              <div className="row" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
-                <input
-                  className="grow"
-                  placeholder="Search all 5 TB on Google Drive..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void run(() => loadFiles(currentFolder.id, search));
-                  }}
-                />
-                <button onClick={() => void run(() => loadFiles(currentFolder.id, search))}>Search</button>
+              <div className="gdrive-toolbar">
+                <label className="gdrive-search-pill">
+                  <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                    <circle cx="9" cy="9" r="6" />
+                    <path d="M13.5 13.5L17.5 17.5" strokeLinecap="round" />
+                  </svg>
+                  <input
+                    placeholder="Search all 5 TB on Google Drive..."
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void run(() => loadFiles(currentFolder.id, search));
+                    }}
+                  />
+                </label>
                 {desktopApi?.gdriveUploadFolder && (
-                  <span className="row" style={{ gap: 4 }}>
-                    <button
-                      className="primary"
-                      onClick={() =>
-                        void run(async () => {
-                          const folder = await window.meshdrop.pickFolder();
-                          if (!folder) return;
-                          const destLabel = crumbs.map((c) => c.name).join(' / ');
-                          const r = await desktopApi.gdriveUploadFolder!(folder, currentFolder.id, deleteAfter, destLabel);
-                          if (!r.queued && !r.deferred) return;
-                          await refreshState();
-                          setSelectedUploadBatch(r.batchId);
-                          setSubTab('uploads');
-                          if (r.deferred) return 'Waiting for Drive. MeshDrop will retry automatically.';
-                          return `Started upload tab (${r.queued} files) into "${currentFolder.name}"`;
-                        })
-                      }
-                    >
-                      Upload Folder Here
-                    </button>
-                    <HelpTip text="Uploads a local folder and its subfolders into the open Drive folder in its own Upload tab so you can pause or cancel just this upload." />
-                  </span>
+                  <button
+                    type="button"
+                    className="primary gdrive-tool-pill"
+                    title="Uploads a local folder and its subfolders into the open Drive folder"
+                    onClick={() =>
+                      void run(async () => {
+                        const folder = await window.meshdrop.pickFolder();
+                        if (!folder) return;
+                        const destLabel = crumbs.map((c) => c.name).join(' / ');
+                        const r = await desktopApi.gdriveUploadFolder!(folder, currentFolder.id, deleteAfter, destLabel);
+                        if (!r.queued && !r.deferred) return;
+                        await refreshState();
+                        setSelectedUploadBatch(r.batchId);
+                        setSubTab('uploads');
+                        if (r.deferred) return 'Waiting for Drive. MeshDrop will retry automatically.';
+                        return `Started upload tab (${r.queued} files) into "${currentFolder.name}"`;
+                      })
+                    }
+                  >
+                    Upload Folder
+                  </button>
                 )}
                 {desktopApi?.gdriveUploadFiles && (
-                  <span className="row" style={{ gap: 4 }}>
-                    <button
-                      onClick={() =>
-                        void run(async () => {
-                          const picked = await window.meshdrop.pickFiles();
-                          if (!picked.length) return;
-                          const destLabel = crumbs.map((c) => c.name).join(' / ');
-                          const result = await desktopApi.gdriveUploadFiles!(picked, currentFolder.id, deleteAfter, destLabel);
-                          if (result.queued) {
-                            await refreshState();
-                            setSelectedUploadBatch(result.batchId);
-                            setSubTab('uploads');
-                          }
-                          return formatDriveUploadResult(result, picked);
-                        })
-                      }
-                    >
-                      Upload File(s) Here
-                    </button>
-                    <HelpTip text="Upload one or more files (even 100–200 GB) in their own Upload tab. Progress saves every chunk and resumes automatically after PC restart." />
-                  </span>
+                  <button
+                    type="button"
+                    className="gdrive-tool-pill"
+                    title="Upload one or more files into the open Drive folder"
+                    onClick={() =>
+                      void run(async () => {
+                        const picked = await window.meshdrop.pickFiles();
+                        if (!picked.length) return;
+                        const destLabel = crumbs.map((c) => c.name).join(' / ');
+                        const result = await desktopApi.gdriveUploadFiles!(picked, currentFolder.id, deleteAfter, destLabel);
+                        if (result.queued) {
+                          await refreshState();
+                          setSelectedUploadBatch(result.batchId);
+                          setSubTab('uploads');
+                        }
+                        return formatDriveUploadResult(result, picked);
+                      })
+                    }
+                  >
+                    Upload File(s)
+                  </button>
                 )}
                 {!desktopApi && androidBridge?.gdriveAndroidUpload && (
                   <button
-                    className="primary"
+                    type="button"
+                    className="primary gdrive-tool-pill"
                     onClick={() =>
                       void run(async () => {
                         const picked = await window.meshdrop.pickFiles();
@@ -1084,25 +1279,48 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                   </button>
                 )}
                 {(desktopApi?.gdriveCreateFolder || androidBridge?.gdriveAndroidCreateFolder) && (
-                  <button onClick={() => setNewFolderOpen((v) => !v)}>+ New Folder</button>
+                  <button type="button" className="gdrive-tool-pill" onClick={() => setNewFolderOpen((v) => !v)}>
+                    + New Folder
+                  </button>
                 )}
-                {desktopApi?.gdriveVerifyFolder && (
-                  <span className="row" style={{ gap: 4, alignItems: 'center' }}>
-                    <button
-                      disabled={verifying}
-                      onClick={() =>
-                        void run(async () => {
-                          const localDir = await window.meshdrop.pickFolder();
-                          if (!localDir) return;
-                          runVerifyFolder(localDir, currentFolder.id, currentFolder.name);
-                        })
-                      }
-                    >
-                      {verifying ? 'Verifying…' : '🛡️ Verify Folder (SHA-256)'}
-                    </button>
-                    <HelpTip text="Pick any local folder to compare every file recursively against this Google Drive folder using SHA-256 checksums. Proves zero files were skipped or corrupted before you delete local copies." />
-                  </span>
-                )}
+                <div className="gdrive-view-toggle" role="group" aria-label="View mode">
+                  <button
+                    type="button"
+                    className={driveViewMode === 'grid' ? 'active' : ''}
+                    onClick={() => setViewMode('grid')}
+                    title="Grid view"
+                    aria-label="Grid view"
+                  >
+                    <svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor" aria-hidden="true">
+                      <rect x="2.5" y="2.5" width="6.5" height="6.5" rx="1.6" />
+                      <rect x="11" y="2.5" width="6.5" height="6.5" rx="1.6" />
+                      <rect x="2.5" y="11" width="6.5" height="6.5" rx="1.6" />
+                      <rect x="11" y="11" width="6.5" height="6.5" rx="1.6" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className={driveViewMode === 'list' ? 'active' : ''}
+                    onClick={() => setViewMode('list')}
+                    title="List view"
+                    aria-label="List view"
+                  >
+                    <svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor" aria-hidden="true">
+                      <rect x="2.5" y="3.5" width="15" height="2.4" rx="1.2" />
+                      <rect x="2.5" y="8.8" width="15" height="2.4" rx="1.2" />
+                      <rect x="2.5" y="14.1" width="15" height="2.4" rx="1.2" />
+                    </svg>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="gdrive-refresh-btn"
+                  title="Refresh folder"
+                  aria-label="Refresh folder"
+                  onClick={() => void run(() => loadFiles(currentFolder.id, search), 'Refreshed')}
+                >
+                  ↻
+                </button>
               </div>
 
               {newFolderOpen && (desktopApi?.gdriveCreateFolder || androidBridge?.gdriveAndroidCreateFolder) && (
@@ -1165,22 +1383,135 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                 </div>
               )}
 
-              <div className="row space" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 6 }}>
-                <div className="row" style={{ gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <span className="muted" style={{ fontSize: 12 }}>Current folder:</span>
-                  {crumbs.map((c, idx) => (
-                    <span key={c.id}>
-                      {idx > 0 && ' / '}
-                      <button className="link" onClick={() => setCrumbs(crumbs.slice(0, idx + 1))}>
-                        {c.name}
+              <div className={`gdrive-sel-bar${selectedItem ? ' active' : ''}`}>
+                <div className="gdrive-sel-left">
+                  <span className={`gdrive-sel-check${selectedItem ? ' checked' : ''}`} aria-hidden="true">
+                    {selectedItem ? '✓' : ''}
+                  </span>
+                  <span className="gdrive-sel-count">
+                    {selectedItem
+                      ? `1 ${selectedItem.isFolder ? 'folder' : 'file'} selected`
+                      : 'Select a folder or file'}
+                  </span>
+                  <span className="gdrive-sel-divider" aria-hidden="true" />
+                  <div className="gdrive-sel-actions">
+                    {selectedItem?.isFolder && (
+                      <button
+                        type="button"
+                        className="gdrive-sel-pill primary"
+                        onClick={() => openFolder(selectedItem)}
+                      >
+                        Open
                       </button>
-                    </span>
-                  ))}
-                  <HelpTip text="Click any folder below to open it. Uploads and New Folder always go inside the folder shown here." />
+                    )}
+                    {desktopApi?.gdriveVerifyFolder && (
+                      <button
+                        type="button"
+                        className={`gdrive-sel-pill${!selectedItem || !selectedItem.isFolder ? ' muted-opt' : ''}`}
+                        disabled={!selectedItem || !selectedItem.isFolder || verifying}
+                        onClick={() => {
+                          if (!selectedItem || !selectedItem.isFolder) return;
+                          void run(async () => {
+                            const localDir = await window.meshdrop.pickFolder();
+                            if (!localDir) return;
+                            runVerifyFolder(localDir, selectedItem.id, selectedItem.name);
+                          });
+                        }}
+                        title={
+                          selectedItem?.isFolder
+                            ? `Verify a local folder against "${selectedItem.name}" on Drive using SHA-256`
+                            : 'Select a folder to verify with SHA-256'
+                        }
+                      >
+                        🛡️ Verify (SHA-256)
+                      </button>
+                    )}
+                    {(desktopApi?.gdriveDownloadFolder ||
+                      desktopApi?.gdriveDownloadFile ||
+                      androidBridge?.gdriveAndroidDownloadFolder ||
+                      androidBridge?.gdriveAndroidDownload) && (
+                      <button
+                        type="button"
+                        className={`gdrive-sel-pill${!selectedItem ? ' muted-opt' : ''}`}
+                        disabled={!selectedItem}
+                        onClick={() => {
+                          if (!selectedItem) return;
+                          if (selectedItem.isFolder && desktopApi?.gdriveDownloadFolder) {
+                            void run(async () => {
+                              const dest = await window.meshdrop.pickFolder();
+                              if (!dest) return;
+                              const r = await desktopApi.gdriveDownloadFolder!(selectedItem.id, selectedItem.name, dest);
+                              await refreshState();
+                              setSelectedDownloadBatch(r.batchId);
+                              setSubTab('downloads');
+                              return `Started fast reboot-safe download (${r.queued} files) for "${selectedItem.name}"`;
+                            });
+                          } else if (selectedItem.isFolder && !desktopApi && androidBridge?.gdriveAndroidDownloadFolder) {
+                            void run(async () => {
+                              const r = await androidBridge.gdriveAndroidDownloadFolder!(selectedItem.id, selectedItem.name);
+                              const list = await androidBridge.gdriveAndroidTransfers?.();
+                              if (list) setAndroidJobs(list);
+                              if (!r.queued) return `"${selectedItem.name}" has no downloadable files`;
+                              setSubTab('downloads');
+                              return `Downloading folder "${selectedItem.name}" (${r.queued} file(s)) to Download/MeshDrop/${selectedItem.name}`;
+                            });
+                          } else if (!selectedItem.isFolder && !desktopApi && androidBridge?.gdriveAndroidDownload) {
+                            void run(async () => {
+                              await androidBridge.gdriveAndroidDownload!(selectedItem.id, selectedItem.name, selectedItem.size);
+                              const list = await androidBridge.gdriveAndroidTransfers?.();
+                              if (list) setAndroidJobs(list);
+                              return `Downloading "${selectedItem.name}" to Download/MeshDrop`;
+                            });
+                          } else if (!selectedItem.isFolder && desktopApi?.gdriveDownloadFile) {
+                            void run(async () => {
+                              const dest = await window.meshdrop.pickFolder();
+                              const t = await desktopApi.gdriveDownloadFile!(selectedItem.id, selectedItem.name, selectedItem.size, dest || undefined);
+                              await refreshState();
+                              setSelectedDownloadBatch(t.batchId);
+                              setSubTab('downloads');
+                              return `Started fast reboot-safe download: ${selectedItem.name}`;
+                            });
+                          }
+                        }}
+                      >
+                        ⬇ Download
+                      </button>
+                    )}
+                    {desktopApi?.gdriveTrash && (
+                      <button
+                        type="button"
+                        className={`gdrive-sel-pill${!selectedItem ? ' muted-opt' : ' trash-opt'}`}
+                        disabled={!selectedItem}
+                        onClick={() => {
+                          if (!selectedItem) return;
+                          if (!window.confirm(`Move "${selectedItem.name}" to Google Drive Trash?`)) return;
+                          const target = selectedItem;
+                          void run(async () => {
+                            await desktopApi.gdriveTrash!(target.id);
+                            setSelectedItemId(null);
+                            await loadFiles();
+                            return `Moved "${target.name}" to Trash`;
+                          });
+                        }}
+                      >
+                        🗑️ Trash
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <span className="muted">
-                  Online-only · {files.length} items{!desktopApi ? ' · Downloads → Download/MeshDrop' : ''}
-                </span>
+                <div className="gdrive-sel-right">
+                  {selectedItem && (
+                    <button
+                      type="button"
+                      className="gdrive-sel-clear"
+                      onClick={() => setSelectedItemId(null)}
+                      title="Clear selection"
+                      aria-label="Clear selection"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
               </div>
 
               {!desktopApi && androidListErr && (
@@ -1276,121 +1607,135 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                 <p className="muted">Loading Google Drive folder…</p>
               ) : files.length === 0 ? (
                 <p className="muted">This folder is empty.</p>
-              ) : (
-                <ul className="list">
-                  {files.map((f) => (
-                    <li key={f.id} className="row space" style={{ gap: 6 }}>
-                      <span
-                        className="grow"
-                        style={{ cursor: f.isFolder ? 'pointer' : 'default', fontWeight: f.isFolder ? 600 : 400 }}
-                        onClick={() => {
-                          if (f.isFolder) {
-                            setSearch('');
-                            setCrumbs([...crumbs, { id: f.id, name: f.name }]);
-                          }
-                        }}
+              ) : driveViewMode === 'grid' ? (
+                <div
+                  className="gdrive-grid"
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) setSelectedItemId(null);
+                  }}
+                >
+                  {files.map((f) => {
+                    const isSelected = selectedItemId === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        className={`gdrive-tile${f.isFolder ? ' folder' : ' file'}${isSelected ? ' selected' : ''}`}
+                        onClick={() => setSelectedItemId(isSelected ? null : f.id)}
+                        onDoubleClick={() => openFolder(f)}
+                        title={f.isFolder ? `${f.name} — Click to select, double-click to open` : `${f.name} (${fmtBytes(f.size)})`}
                       >
-                        {f.isFolder ? '📁 ' : '📄 '}
-                        {f.name}
-                      </span>
-                      <span className="muted">{f.isFolder ? 'Folder' : fmtBytes(f.size)}</span>
-                      {f.isFolder && desktopApi?.gdriveVerifyFolder && (
-                        <button
-                          disabled={verifying}
-                          onClick={() =>
-                            void run(async () => {
-                              const localDir = await window.meshdrop.pickFolder();
-                              if (!localDir) return;
-                              runVerifyFolder(localDir, f.id, f.name);
-                            })
-                          }
-                          title={`Verify a local folder against "${f.name}" on Drive using SHA-256`}
-                        >
-                          🛡️ Verify
-                        </button>
-                      )}
-                      {f.isFolder && desktopApi?.gdriveDownloadFolder && (
-                        <button
-                          onClick={() =>
-                            void run(async () => {
-                              const dest = await window.meshdrop.pickFolder();
-                              if (!dest) return;
-                              const r = await desktopApi.gdriveDownloadFolder!(f.id, f.name, dest);
-                              await refreshState();
-                              setSelectedDownloadBatch(r.batchId);
-                              setSubTab('downloads');
-                              return `Started fast reboot-safe download (${r.queued} files) for "${f.name}"`;
-                            })
-                          }
-                        >
-                          Download Folder
-                        </button>
-                      )}
-                      {f.isFolder && !desktopApi && androidBridge?.gdriveAndroidDownloadFolder && (
-                        <button
-                          onClick={() =>
-                            void run(async () => {
-                              const r = await androidBridge.gdriveAndroidDownloadFolder!(f.id, f.name);
-                              const list = await androidBridge.gdriveAndroidTransfers?.();
-                              if (list) setAndroidJobs(list);
-                              if (!r.queued) return `"${f.name}" has no downloadable files`;
-                              setSubTab('downloads');
-                              return `Downloading folder "${f.name}" (${r.queued} file(s)) to Download/MeshDrop/${f.name}`;
-                            })
-                          }
-                        >
-                          Download Folder
-                        </button>
-                      )}
-                      {!f.isFolder && !desktopApi && androidBridge?.gdriveAndroidDownload && (
-                        <button
-                          onClick={() =>
-                            void run(async () => {
-                              await androidBridge.gdriveAndroidDownload!(f.id, f.name, f.size);
-                              const list = await androidBridge.gdriveAndroidTransfers?.();
-                              if (list) setAndroidJobs(list);
-                              return `Downloading "${f.name}" to Download/MeshDrop`;
-                            })
-                          }
-                        >
-                          Download
-                        </button>
-                      )}
-                      {!f.isFolder && desktopApi?.gdriveDownloadFile && (
-                        <button
-                          onClick={() =>
-                            void run(async () => {
-                              const dest = await window.meshdrop.pickFolder();
-                              const t = await desktopApi.gdriveDownloadFile!(f.id, f.name, f.size, dest || undefined);
-                              await refreshState();
-                              setSelectedDownloadBatch(t.batchId);
-                              setSubTab('downloads');
-                              return `Started fast reboot-safe download: ${f.name}`;
-                            })
-                          }
-                        >
-                          Download
-                        </button>
-                      )}
-                      {desktopApi?.gdriveTrash && (
-                        <button
-                          className="danger"
-                          onClick={() => {
-                            if (!window.confirm(`Move "${f.name}" to Google Drive Trash?`)) return;
-                            void run(async () => {
-                              await desktopApi.gdriveTrash!(f.id);
-                              await loadFiles();
-                              return `Moved "${f.name}" to Trash`;
-                            });
-                          }}
-                        >
-                          Trash
-                        </button>
-                      )}
-                    </li>
-                  ))}
+                        {isSelected && (
+                          <span className="gdrive-tile-check" aria-hidden="true">
+                            ✓
+                          </span>
+                        )}
+                        <span className="gdrive-tile-ico" aria-hidden="true">
+                          {f.isFolder ? (
+                            <svg viewBox="0 0 52 44" width="50" height="42">
+                              <path
+                                className="gdrive-folder-back"
+                                d="M4 9a5 5 0 0 1 5-5h11.2a4 4 0 0 1 2.83 1.17L26.2 8.4A2 2 0 0 0 27.6 9H43a5 5 0 0 1 5 5v21a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9z"
+                              />
+                              <path
+                                className="gdrive-folder-front"
+                                d="M4 15h44v20a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V15z"
+                              />
+                            </svg>
+                          ) : (
+                            <svg viewBox="0 0 48 48" width="44" height="44">
+                              <path
+                                d="M12 5h16l10 10v26a4 4 0 0 1-4 4H12a4 4 0 0 1-4-4V9a4 4 0 0 1 4-4z"
+                                fill="#dbeafe"
+                                stroke="#60a5fa"
+                                strokeWidth="2"
+                              />
+                              <path d="M28 5v10h10" fill="#93c5fd" />
+                              <rect x="14" y="23" width="18" height="2.6" rx="1.3" fill="#3b82f6" />
+                              <rect x="14" y="29" width="14" height="2.6" rx="1.3" fill="#60a5fa" />
+                              <rect x="14" y="35" width="10" height="2.6" rx="1.3" fill="#93c5fd" />
+                            </svg>
+                          )}
+                        </span>
+                        <span className="gdrive-tile-text">
+                          <span className="gdrive-tile-name">{f.name}</span>
+                          <span className="gdrive-tile-meta">{f.isFolder ? 'Folder' : fmtBytes(f.size)}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {(desktopApi?.gdriveCreateFolder || androidBridge?.gdriveAndroidCreateFolder) && (
+                    <button
+                      type="button"
+                      className="gdrive-tile gdrive-tile-new"
+                      onClick={() => setNewFolderOpen(true)}
+                    >
+                      <span className="gdrive-tile-plus" aria-hidden="true">+</span>
+                      <span className="gdrive-tile-name">New Folder</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <ul className="gdrive-list">
+                  {files.map((f) => {
+                    const isSelected = selectedItemId === f.id;
+                    return (
+                      <li
+                        key={f.id}
+                        className={`gdrive-list-row${isSelected ? ' selected' : ''}`}
+                        onClick={() => setSelectedItemId(isSelected ? null : f.id)}
+                        onDoubleClick={() => openFolder(f)}
+                      >
+                        <span className="gdrive-list-ico" aria-hidden="true">
+                          {f.isFolder ? (
+                            <svg viewBox="0 0 52 44" width="32" height="28">
+                              <path
+                                className="gdrive-folder-back"
+                                d="M4 9a5 5 0 0 1 5-5h11.2a4 4 0 0 1 2.83 1.17L26.2 8.4A2 2 0 0 0 27.6 9H43a5 5 0 0 1 5 5v21a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9z"
+                              />
+                              <path className="gdrive-folder-front" d="M4 15h44v20a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V15z" />
+                            </svg>
+                          ) : (
+                            <svg viewBox="0 0 48 48" width="28" height="28">
+                              <path
+                                d="M12 5h16l10 10v26a4 4 0 0 1-4 4H12a4 4 0 0 1-4-4V9a4 4 0 0 1 4-4z"
+                                fill="#dbeafe"
+                                stroke="#60a5fa"
+                                strokeWidth="2"
+                              />
+                              <path d="M28 5v10h10" fill="#93c5fd" />
+                            </svg>
+                          )}
+                        </span>
+                        <span className="gdrive-list-name">{f.name}</span>
+                        <span className="muted gdrive-list-meta">{f.isFolder ? 'Folder' : fmtBytes(f.size)}</span>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
+
+              <div className="gdrive-footer">
+                <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span className="muted" style={{ fontSize: 13 }}>Current folder:</span>
+                  {crumbs.map((c, idx) => (
+                    <span key={c.id} className="row" style={{ gap: 4, alignItems: 'center' }}>
+                      {idx > 0 && <span className="muted">/</span>}
+                      <button
+                        type="button"
+                        className={`gdrive-crumb-pill${idx === crumbs.length - 1 ? ' current' : ''}`}
+                        onClick={() => setCrumbs(crumbs.slice(0, idx + 1))}
+                      >
+                        {c.name}
+                      </button>
+                    </span>
+                  ))}
+                  <HelpTip text="Click a folder or file to select it and enable Verify, Download, and Trash above. Double-click any folder to open it." />
+                </div>
+                <span className="muted" style={{ fontSize: 13 }}>
+                  {files.length} items &nbsp;|&nbsp; Online-only{!desktopApi ? ' · Downloads → Download/MeshDrop' : ''}
+                </span>
+              </div>
             </>
           )}
         </>
@@ -1566,40 +1911,218 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
 
       {subTab === 'live' && desktopApi && (
         <div>
-          <p className="muted">
-            Watch local folders live and automatically sync new or modified files into a specific Google Drive folder (including catch-up on boot).
-          </p>
-          <div className="row" style={{ marginBottom: 12, gap: 8 }}>
-            <button
-              className="primary"
-              disabled={!isSignedIn}
-              onClick={() =>
-                void run(async () => {
-                  const localPath = await window.meshdrop.pickFolder();
-                  if (localPath) setLiveSyncSource(localPath);
-                })
-              }
-            >
-              Add Live Sync Folder
-            </button>
-            <HelpTip text="Watches a folder in real time. Whenever you add or edit a file inside it (or reboot your PC), MeshDrop automatically uploads the changes to that Google Drive folder." />
+          <div className="row space" style={{ marginBottom: 10, gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+              <button
+                className="primary"
+                disabled={!isSignedIn}
+                style={{ borderRadius: 999, padding: '7px 16px', fontWeight: 600 }}
+                onClick={() => {
+                  setLiveSyncOpen((prev) => {
+                    if (prev) setLiveSyncSource(null);
+                    return !prev;
+                  });
+                }}
+              >
+                {liveSyncOpen ? '× Close Live Sync Setup' : '+ Add Live Sync Folder'}
+              </button>
+              <HelpTip text="Watch local folders in real time and automatically sync changes to Google Drive (powered by Rust inotify + parallel scanning)." />
+            </div>
+            <span className="muted" style={{ fontSize: 12 }}>
+              {gd?.liveRules.length ?? 0} active {(gd?.liveRules.length ?? 0) === 1 ? 'folder' : 'folders'}
+            </span>
           </div>
-          {liveSyncSource && desktopApi.gdriveList && (
-            <DriveDestinationPicker
-              localPath={liveSyncSource}
-              listFiles={desktopApi.gdriveList}
-              createFolder={desktopApi.gdriveCreateFolder}
-              onCancel={() => setLiveSyncSource(null)}
-              onChoose={(destination) => {
-                const localPath = liveSyncSource;
-                setLiveSyncSource(null);
-                void run(async () => {
-                  const s = await desktopApi.gdriveLiveAdd!(localPath, destination.id, destination.name, deleteAfter);
-                  setGd(s);
-                  return s.liveRules.find((rule) => rule.localPath === localPath && rule.driveFolderId === destination.id)?.lastStatus;
-                });
+
+          {liveSyncOpen && (
+            <div
+              className="card"
+              style={{
+                marginBottom: 14,
+                padding: '14px 16px',
+                borderRadius: 14,
+                border: '1px solid rgba(59, 130, 246, 0.35)',
+                background: 'rgba(59, 130, 246, 0.05)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
               }}
-            />
+            >
+              {/* Section 1: Sync Mode */}
+              <div>
+                <div className="row" style={{ gap: 6, alignItems: 'center', marginBottom: 6 }}>
+                  <strong style={{ fontSize: 12.5 }}>1. Sync Mode</strong>
+                  <HelpTip text="Red (Mirror): deleting a local file moves it to Google Drive Trash and edits overwrite the file. Blue (Overwrite modified, keep deleted): edits replace the old file on Drive, but deleted local files stay on Drive. Green (Keep all): never deletes or overwrites—edits upload as numbered copies like file (2).ext." />
+                </div>
+                <div
+                  role="radiogroup"
+                  aria-label="Live Sync mode"
+                  style={{
+                    display: 'inline-flex',
+                    gap: 6,
+                    padding: 4,
+                    borderRadius: 999,
+                    background: 'rgba(148, 163, 184, 0.14)',
+                    border: '1px solid rgba(148, 163, 184, 0.22)',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  {([
+                    { id: 'mirror', label: 'Mirror (Trash deleted)', bg: '#dc2626', border: '#ef4444' },
+                    { id: 'update-keep-deleted', label: 'Overwrite modified, keep deleted', bg: '#2563eb', border: '#3b82f6' },
+                    { id: 'keep-all-numbered', label: 'Keep all (Numbered)', bg: '#16a34a', border: '#22c55e' },
+                  ] as const).map((opt) => {
+                    const active = liveSyncMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => setLiveSyncMode(opt.id)}
+                        style={{
+                          borderRadius: 999,
+                          padding: '5px 12px',
+                          fontSize: 12,
+                          fontWeight: active ? 600 : 500,
+                          background: active ? opt.bg : 'transparent',
+                          color: active ? '#fff' : 'inherit',
+                          border: `1px solid ${active ? opt.border : 'transparent'}`,
+                          boxShadow: active ? `0 2px 10px ${opt.bg}55` : 'none',
+                          transition: 'all 140ms ease',
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Section 2: Security / Deletion Protection Priority */}
+              <div>
+                <div className="row" style={{ gap: 6, alignItems: 'center', marginBottom: 6 }}>
+                  <strong style={{ fontSize: 12.5 }}>2. Security Priority (Deletion Protection)</strong>
+                  <HelpTip text="Controls when Mirror mode pauses and warns you before moving files to Google Drive Trash. High warns at 3+ deleted files, Normal at 10+ (or ≥50%), Low at 50+ (or ≥80%). Full-folder deletion or moves always trigger a warning." />
+                </div>
+                {liveSyncMode === 'mirror' ? (
+                  <div
+                    role="radiogroup"
+                    aria-label="Deletion protection level"
+                    style={{
+                      display: 'inline-flex',
+                      gap: 5,
+                      padding: 3,
+                      borderRadius: 999,
+                      background: 'rgba(148, 163, 184, 0.14)',
+                      border: '1px solid rgba(148, 163, 184, 0.22)',
+                      alignItems: 'center',
+                    }}
+                  >
+                    {([
+                      { id: 'strict', label: 'High (3+ files)', bg: '#dc2626' },
+                      { id: 'normal', label: 'Normal (10+ files)', bg: '#d97706' },
+                      { id: 'relaxed', label: 'Low (50+ files)', bg: '#475569' },
+                    ] as const).map((lvl) => {
+                      const active = liveSyncProtection === lvl.id;
+                      return (
+                        <button
+                          key={lvl.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => setLiveSyncProtection(lvl.id)}
+                          style={{
+                            borderRadius: 999,
+                            padding: '4px 11px',
+                            fontSize: 11.5,
+                            fontWeight: active ? 600 : 500,
+                            background: active ? lvl.bg : 'transparent',
+                            color: active ? '#fff' : 'inherit',
+                            border: 'none',
+                          }}
+                        >
+                          {lvl.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    Files are never deleted from Google Drive in this mode (protection applies to Mirror mode).
+                  </span>
+                )}
+              </div>
+
+              {/* Section 3: Local Folder Selection */}
+              <div>
+                <div className="row" style={{ gap: 6, alignItems: 'center', marginBottom: 6 }}>
+                  <strong style={{ fontSize: 12.5 }}>3. Local Folder to Sync</strong>
+                  <HelpTip text="Pick the folder on your PC that MeshDrop will watch in real time." />
+                </div>
+                <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    className={liveSyncSource ? '' : 'primary'}
+                    style={{ borderRadius: 999, padding: '5px 14px', fontSize: 12 }}
+                    onClick={() =>
+                      void run(async () => {
+                        const localPath = await window.meshdrop.pickFolder();
+                        if (localPath) setLiveSyncSource(localPath);
+                      })
+                    }
+                  >
+                    {liveSyncSource ? 'Change Local Folder' : 'Choose Local Folder…'}
+                  </button>
+                  {liveSyncSource && (
+                    <span
+                      style={{
+                        fontSize: 12,
+                        padding: '4px 10px',
+                        borderRadius: 999,
+                        background: 'rgba(148, 163, 184, 0.16)',
+                      }}
+                    >
+                      📁 {liveSyncSource}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Section 4: Google Drive Destination */}
+              <div>
+                <div className="row" style={{ gap: 6, alignItems: 'center', marginBottom: 6 }}>
+                  <strong style={{ fontSize: 12.5 }}>4. Where to Save on Google Drive</strong>
+                  <HelpTip text="Choose an existing Google Drive folder or create a new one where your synced files will be saved." />
+                </div>
+                {liveSyncSource && desktopApi.gdriveList ? (
+                  <DriveDestinationPicker
+                    localPath={liveSyncSource}
+                    listFiles={desktopApi.gdriveList}
+                    createFolder={desktopApi.gdriveCreateFolder}
+                    onCancel={() => {
+                      setLiveSyncSource(null);
+                      setLiveSyncOpen(false);
+                    }}
+                    onChoose={(destination) => {
+                      const localPath = liveSyncSource;
+                      const mode = liveSyncMode;
+                      const protection = liveSyncProtection;
+                      setLiveSyncSource(null);
+                      setLiveSyncOpen(false);
+                      void run(async () => {
+                        const s = await desktopApi.gdriveLiveAdd!(localPath, destination.id, destination.name, deleteAfter, mode, protection);
+                        setGd(s);
+                        return s.liveRules.find((rule) => rule.localPath === localPath && rule.driveFolderId === destination.id)?.lastStatus;
+                      });
+                    }}
+                  />
+                ) : (
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    Select a local folder in Step 3 first to pick your Google Drive destination.
+                  </span>
+                )}
+              </div>
+            </div>
           )}
           {!gd?.liveRules.length ? (
             <p className="muted">No live sync folders configured yet.</p>
@@ -1610,34 +2133,151 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                   <div className="row space">
                     <div>
                       <strong>{r.localPath}</strong>
-                      <div className="muted" style={{ fontSize: 12 }}>
-                        → Google Drive: {r.driveFolderName} {r.deleteLocalAfter ? '· Auto-free local space' : ''}
+                      <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
+                        <span className="muted" style={{ fontSize: 12 }}>
+                          → Google Drive: {r.driveFolderName}
+                        </span>
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            padding: '2px 9px',
+                            borderRadius: 999,
+                            fontSize: 11,
+                            fontWeight: 600,
+                            letterSpacing: 0.2,
+                            color: '#fff',
+                            background:
+                              r.syncMode === 'mirror'
+                                ? '#dc2626'
+                                : r.syncMode === 'keep-all-numbered'
+                                  ? '#16a34a'
+                                  : '#2563eb',
+                          }}
+                        >
+                          {r.syncMode === 'mirror'
+                            ? 'Mirror (Trash deleted)'
+                            : r.syncMode === 'keep-all-numbered'
+                              ? 'Keep all (Numbered)'
+                              : 'Overwrite modified, keep deleted'}
+                        </span>
+                        {r.syncMode === 'mirror' && desktopApi?.gdriveLiveSetProtection && (
+                          <span style={{ display: 'inline-flex', gap: 3, alignItems: 'center', marginLeft: 4 }}>
+                            {([
+                              { id: 'strict', label: 'High', bg: '#dc2626' },
+                              { id: 'normal', label: 'Normal', bg: '#d97706' },
+                              { id: 'relaxed', label: 'Low', bg: '#475569' },
+                            ] as const).map((lvl) => {
+                              const active = (r.deleteProtection ?? 'normal') === lvl.id;
+                              return (
+                                <button
+                                  key={lvl.id}
+                                  type="button"
+                                  title={`Deletion protection: ${lvl.label}`}
+                                  onClick={() => void run(async () => {
+                                    const s = await desktopApi.gdriveLiveSetProtection!(r.id, lvl.id);
+                                    setGd(s);
+                                    return `Protection set to ${lvl.label}.`;
+                                  })}
+                                  style={{
+                                    borderRadius: 999,
+                                    padding: '1px 7px',
+                                    fontSize: 10,
+                                    fontWeight: active ? 600 : 400,
+                                    background: active ? lvl.bg : 'rgba(255,255,255,0.08)',
+                                    color: active ? '#fff' : 'inherit',
+                                    border: 'none',
+                                  }}
+                                >
+                                  {lvl.label}
+                                </button>
+                              );
+                            })}
+                          </span>
+                        )}
+                        {r.deleteLocalAfter && (
+                          <span className="muted" style={{ fontSize: 12 }}>· Auto-free local space</span>
+                        )}
                       </div>
                       <div className="muted" style={{ fontSize: 12 }}>
                         {r.lastStatus ?? 'Watching'}
                         {r.lastSyncAt ? ` · ${fmtTime(r.lastSyncAt)}` : ''}
                       </div>
                     </div>
-                    <div className="row" style={{ gap: 6 }}>
+                    <div className="row" style={{ gap: 5, flexWrap: 'nowrap', flexShrink: 0 }}>
                       {desktopApi?.gdriveVerifyFolder && (
                         <button
+                          className="gdrive-btn-sm"
                           disabled={verifying}
                           onClick={() => runVerifyFolder(r.localPath, r.driveFolderId, r.driveFolderName)}
                           title="Verify every local file against Google Drive using SHA-256 checksums"
                         >
-                          {verifying ? 'Verifying…' : '🛡️ Verify SHA-256'}
+                          {verifying ? 'Verifying…' : '🛡️ Verify'}
                         </button>
                       )}
-                      <button onClick={() => void run(async () => {
+                      <button className="gdrive-btn-sm" onClick={() => void run(async () => {
                         const s = await desktopApi.gdriveLiveSyncNow!(r.id);
                         setGd(s);
                         return s.liveRules.find((rule) => rule.id === r.id)?.lastStatus;
                       })}>Sync now</button>
-                      <button className="danger" onClick={() => void run(async () => setGd(await desktopApi.gdriveLiveRemove!(r.id)), 'Stopped')}>
+                      <button className="danger gdrive-btn-sm" onClick={() => void run(async () => setGd(await desktopApi.gdriveLiveRemove!(r.id)), 'Stopped')}>
                         Remove
                       </button>
                     </div>
                   </div>
+                  {r.pendingDelete && desktopApi?.gdriveLiveConfirmDelete && (
+                    <div
+                      style={{
+                        marginTop: 10,
+                        padding: '10px 12px',
+                        borderRadius: 8,
+                        border: '1px solid rgba(245, 158, 11, 0.5)',
+                        background: 'rgba(245, 158, 11, 0.12)',
+                      }}
+                    >
+                      <div style={{ fontWeight: 600, marginBottom: 4 }}>
+                        ⚠️ Deletion Protection: {r.pendingDelete.count} of {r.pendingDelete.totalTracked} files removed locally
+                      </div>
+                      <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+                        {r.pendingDelete.reason} Nothing has been deleted from Google Drive yet. Should MeshDrop move these files to Google Drive Trash?
+                      </div>
+                      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          style={{ background: '#16a34a', color: '#fff', borderColor: '#22c55e' }}
+                          onClick={() => void run(async () => {
+                            const s = await desktopApi.gdriveLiveConfirmDelete!(r.id, false);
+                            setGd(s);
+                            return s.liveRules.find((rule) => rule.id === r.id)?.lastStatus;
+                          })}
+                        >
+                          Keep on Google Drive
+                        </button>
+                        {desktopApi?.gdriveLiveRelink && (
+                          <button
+                            style={{ background: '#2563eb', color: '#fff', borderColor: '#3b82f6' }}
+                            onClick={() => void run(async () => {
+                              const picked = await window.meshdrop.pickFolder();
+                              if (!picked) return;
+                              const s = await desktopApi.gdriveLiveRelink!(r.id, picked);
+                              setGd(s);
+                              return s.liveRules.find((rule) => rule.id === r.id)?.lastStatus;
+                            })}
+                          >
+                            Re-link Moved Folder
+                          </button>
+                        )}
+                        <button
+                          style={{ background: '#dc2626', color: '#fff', borderColor: '#ef4444' }}
+                          onClick={() => void run(async () => {
+                            const s = await desktopApi.gdriveLiveConfirmDelete!(r.id, true);
+                            setGd(s);
+                            return s.liveRules.find((rule) => rule.id === r.id)?.lastStatus;
+                          })}
+                        >
+                          Move {r.pendingDelete.count} {r.pendingDelete.count === 1 ? 'file' : 'files'} to Drive Trash
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>

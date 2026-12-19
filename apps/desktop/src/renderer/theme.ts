@@ -68,30 +68,61 @@ dark.addEventListener('change', apply);
 window.addEventListener('meshdrop-system-theme', apply);
 
 // Colour palette: the accent and gradient colours, also kept per device (<html data-palette>).
-export const PALETTES = ['aurora', 'ocean', 'sunset', 'forest', 'candy', 'neon', 'graphite'] as const;
+// 'system' follows the computer's OS accent color (Ubuntu GNOME accent-color / Windows / macOS).
+export const PALETTES = ['system', 'aurora', 'ocean', 'sunset', 'forest', 'candy', 'neon', 'graphite'] as const;
 export type Palette = (typeof PALETTES)[number];
 const PKEY = 'md.palette';
+
+function clearSystemAccentVars(): void {
+  const s = document.documentElement.style;
+  for (const v of ['--accent-l', '--accent-d', '--c1', '--c2', '--c3']) s.removeProperty(v);
+}
+
+export async function applySystemAccent(): Promise<void> {
+  if (palette() !== 'system') {
+    clearSystemAccentVars();
+    return;
+  }
+  try {
+    const acc = await window.meshdrop?.systemAccentColor?.();
+    if (!acc || palette() !== 'system') return;
+    const s = document.documentElement.style;
+    s.setProperty('--accent-l', acc.light);
+    s.setProperty('--accent-d', acc.dark);
+    s.setProperty('--c1', acc.c1);
+    s.setProperty('--c2', acc.c2);
+    s.setProperty('--c3', acc.c3);
+  } catch {
+    // Fallback to default CSS variables if OS accent lookup is unavailable.
+  }
+}
 
 export function palette(): Palette {
   try {
     const v = localStorage.getItem(PKEY);
-    return (PALETTES as readonly string[]).includes(v ?? '') ? (v as Palette) : 'aurora';
+    return (PALETTES as readonly string[]).includes(v ?? '') ? (v as Palette) : 'system';
   } catch {
-    return 'aurora';
+    return 'system';
   }
 }
 
 export function setPalette(p: Palette): void {
   try {
-    if (p === 'aurora') localStorage.removeItem(PKEY);
+    if (p === 'system') localStorage.removeItem(PKEY);
     else localStorage.setItem(PKEY, p);
   } catch {
     // no storage: the choice lasts until the window closes
   }
   document.documentElement.dataset.palette = p;
+  if (p === 'system') void applySystemAccent();
+  else clearSystemAccentVars();
 }
 
 document.documentElement.dataset.palette = palette();
+if (palette() === 'system') void applySystemAccent();
+window.addEventListener('focus', () => {
+  if (palette() === 'system') void applySystemAccent();
+});
 
 // Another window (the clipboard picker, the main window) changed a choice: follow it.
 window.addEventListener('storage', (e) => {
@@ -99,5 +130,10 @@ window.addEventListener('storage', (e) => {
     apply();
     for (const f of listeners) f();
   }
-  if (e.key === PKEY || e.key === null) document.documentElement.dataset.palette = palette();
+  if (e.key === PKEY || e.key === null) {
+    const p = palette();
+    document.documentElement.dataset.palette = p;
+    if (p === 'system') void applySystemAccent();
+    else clearSystemAccentVars();
+  }
 });

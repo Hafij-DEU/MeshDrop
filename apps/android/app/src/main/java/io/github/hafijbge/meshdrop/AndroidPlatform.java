@@ -912,7 +912,12 @@ public class AndroidPlatform implements Platform {
 
     @Override
     public void playAudio(java.io.InputStream in, java.util.function.BooleanSupplier stop, boolean bluetooth, String pcAddress) throws java.io.IOException {
-        cast().play(in, stop, bluetooth, pcAddress);
+        cast().play(in, stop, bluetooth, pcAddress, false);
+    }
+
+    @Override
+    public void playAudioUltra(java.io.InputStream in, java.util.function.BooleanSupplier stop) throws java.io.IOException {
+        cast().play(in, stop, false, null, true);
     }
 
     @Override

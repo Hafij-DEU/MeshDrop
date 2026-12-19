@@ -362,7 +362,7 @@ const platform: Platform = {
   // sound, camera and microphone go through PipeWire: Linux only for now (absent: the UI says so)
   ...(WIN ? {} : mediaPlatform(nativeHelper())),
   // shared keyboard and mouse: reads /dev/input (Linux; packaged: resources/meshdrop-evdev.py)
-  ...(WIN || TEST ? {} : { kvmCaptureScript: app.isPackaged ? join(process.resourcesPath, 'meshdrop-evdev.py') : join(__dirname, '../../build/meshdrop-evdev.py'), kvmCaptureHelper: nativeHelper() }),
+  ...(WIN || TEST ? {} : { kvmCaptureScript: app.isPackaged ? join(process.resourcesPath, 'meshdrop-evdev.py') : join(__dirname, '../../build/meshdrop-evdev.py'), kvmCaptureHelper: nativeHelper(), nativeHelper: nativeHelper() }),
   openWindow: (url) => {
     // the watch-party player: an ordinary web page in its own window (no app powers)
     const w = new BrowserWindow({ width: 1280, height: 800, title: t('Watch party'), autoHideMenuBar: true, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } });
@@ -425,7 +425,7 @@ const SETTING_TYPES: Record<keyof Settings, 'string' | 'number' | 'boolean' | 's
   startHidden: 'boolean', closeToTray: 'boolean', clipboardReceive: 'boolean', clipboardSync: 'boolean', notifications: 'boolean',
   guestMinutes: 'number', remoteFrom: 'string[]', openLinks: 'boolean', shareFiles: 'boolean', phoneNotifications: 'boolean', notifyTo: null,
   printFromDevices: 'boolean', sortInbox: 'boolean', sendReceipts: 'boolean', cleanupDays: 'number',
-  bluetooth: 'boolean', allBluetooth: 'boolean', deviceLinks: 'links', tetherNoData: 'boolean', btSoundKbps: 'number', kvm: 'kvm',
+  bluetooth: 'boolean', allBluetooth: 'boolean', deviceLinks: 'links', tetherNoData: 'boolean', btSoundKbps: 'number', audioTransport: 'string', audioQos: 'boolean', kvm: 'kvm',
   webcam: 'kvm', phoneMic: 'kvm', phoneMusic: 'boolean',
 };
 const settingsPatch = (x: unknown): Partial<Settings> => {
@@ -514,6 +514,9 @@ function deskOpts(o: unknown): DeskLaunchOpts {
   out.audio = v.audio === true;
   out.turnScreenOff = v.turnScreenOff === true;
   out.stayAwake = v.stayAwake === true;
+  out.keepAppOnClose = v.keepAppOnClose === true;
+  if (v.videoCodec === 'auto' || v.videoCodec === 'h264' || v.videoCodec === 'h265') out.videoCodec = v.videoCodec;
+  if (v.displayQuality === 'auto' || v.displayQuality === '720p' || v.displayQuality === '1080p') out.displayQuality = v.displayQuality;
   return out;
 }
 
@@ -545,6 +548,62 @@ function wireIpc(): void {
   handle('phoneLoginForget', (event) => {
     if (event.sender !== win?.webContents || TEST) throw new Error('Open Phone sign-in in the main window.');
     return phoneLoginForget();
+  });
+  handle('systemAccentColor', async () => {
+    const GNOME_MAP: Record<string, { light: string; dark: string; c1: string; c2: string; c3: string }> = {
+      red: { light: '#dc2626', dark: '#f87171', c1: '#ef4444', c2: '#dc2626', c3: '#f97316' },
+      orange: { light: '#e95420', dark: '#fb923c', c1: '#f97316', c2: '#e95420', c3: '#f59e0b' },
+      blue: { light: '#2563eb', dark: '#60a5fa', c1: '#3b82f6', c2: '#2563eb', c3: '#06b6d4' },
+      teal: { light: '#0d9488', dark: '#2dd4bf', c1: '#14b8a6', c2: '#0d9488', c3: '#06b6d4' },
+      green: { light: '#16a34a', dark: '#4ade80', c1: '#22c55e', c2: '#16a34a', c3: '#10b981' },
+      yellow: { light: '#ca8a04', dark: '#facc15', c1: '#eab308', c2: '#ca8a04', c3: '#f59e0b' },
+      bark: { light: '#78716c', dark: '#a8a29e', c1: '#78716c', c2: '#57534e', c3: '#a8a29e' },
+      sage: { light: '#4d7c0f', dark: '#a3e635', c1: '#65a30d', c2: '#4d7c0f', c3: '#16a34a' },
+      olive: { light: '#65a30d', dark: '#bef264', c1: '#84cc16', c2: '#65a30d', c3: '#4d7c0f' },
+      viridian: { light: '#059669', dark: '#34d399', c1: '#10b981', c2: '#059669', c3: '#0d9488' },
+      prussiangreen: { light: '#0f766e', dark: '#2dd4bf', c1: '#14b8a6', c2: '#0f766e', c3: '#0e7490' },
+      purple: { light: '#7c3aed', dark: '#a78bfa', c1: '#8b5cf6', c2: '#7c3aed', c3: '#a855f7' },
+      magenta: { light: '#db2777', dark: '#f472b6', c1: '#ec4899', c2: '#db2777', c3: '#a855f7' },
+      pink: { light: '#db2777', dark: '#f472b6', c1: '#ec4899', c2: '#db2777', c3: '#f43f5e' },
+      slate: { light: '#475569', dark: '#94a3b8', c1: '#64748b', c2: '#475569', c3: '#334155' },
+    };
+    if (process.platform === 'linux') {
+      try {
+        const { execFileSync } = await import('node:child_process');
+        let raw = '';
+        try {
+          raw = execFileSync('gsettings', ['get', 'org.gnome.desktop.interface', 'accent-color'], { encoding: 'utf8', timeout: 1000 }).trim().replace(/^'|'$/g, '').toLowerCase();
+        } catch {
+          raw = '';
+        }
+        if (!raw || !GNOME_MAP[raw]) {
+          try {
+            const gtk = execFileSync('gsettings', ['get', 'org.gnome.desktop.interface', 'gtk-theme'], { encoding: 'utf8', timeout: 1000 }).trim().replace(/^'|'$/g, '').toLowerCase();
+            const m = gtk.match(/yaru-([a-z]+)/);
+            if (m && GNOME_MAP[m[1]]) raw = m[1];
+          } catch {
+            // ignore
+          }
+        }
+        const entry = GNOME_MAP[raw] ?? GNOME_MAP.orange;
+        return { name: raw || 'orange', ...entry };
+      } catch {
+        return null;
+      }
+    }
+    try {
+      const { systemPreferences } = await import('electron');
+      if (typeof systemPreferences.getAccentColor === 'function') {
+        const hex = systemPreferences.getAccentColor().slice(0, 6);
+        if (/^[0-9a-f]{6}$/i.test(hex)) {
+          const c = `#${hex}`;
+          return { name: 'system', light: c, dark: c, c1: c, c2: c, c3: c };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return null;
   });
   handle('setTitleBarColors', (event, color, symbolColor) => {
     if (event.sender !== win?.webContents || (process.platform !== 'linux' && !WIN)) return;
@@ -625,7 +684,7 @@ function wireIpc(): void {
   handle('watchOpen', (_e, u) => ctl().watchOpen(str(u, 2048)));
   handle('watchEnd', (_e, c) => ctl().watchEnd(str(c, 6)));
   handle('watchPlayLocal', (_e, c, p) => ctl().watchPlayLocal(str(c, 6), str(p)));
-  handle('setupPhones', () => setupPhones());
+  handle('setupPhones', () => setupPhones('adb', nativeHelper()));
   handle('installTimestamp', () => {
     if (!app.isPackaged) return null;
     try {
@@ -969,16 +1028,34 @@ function wireIpc(): void {
       direction === 'upload' || direction === 'download' ? direction : undefined,
       batchId ? str(batchId, 128) : undefined,
     ));
-  handle('gdriveLiveAdd', (event, localPath, folderId, folderName, del) => {
+  handle('gdriveLiveAdd', (event, localPath, folderId, folderName, del, syncMode, protection) => {
     const path = str(localPath);
     const destination = str(folderId, 256);
     const name = str(folderName, 256);
+    const mode = syncMode === 'mirror' || syncMode === 'update-keep-deleted' || syncMode === 'keep-all-numbered'
+      ? syncMode
+      : 'update-keep-deleted';
+    const level = protection === 'strict' || protection === 'normal' || protection === 'relaxed'
+      ? protection
+      : 'normal';
     return trackDriveUpload(event, basename(path), (publish) =>
-      gd().addLiveRule(path, destination, name, del === true, publish));
+      gd().addLiveRule(path, destination, name, del === true, publish, mode, level));
   });
   handle('gdriveLiveRemove', (_e, id) => gd().removeLiveRule(str(id, 128)));
   handle('gdriveLiveSyncNow', (event, id) =>
     trackDriveUpload(event, 'Live Sync', (publish) => gd().runLiveSync(str(id, 128), publish)));
+  handle('gdriveLiveConfirmDelete', (_e, id, confirmTrash) =>
+    gd().resolveLiveDeleteWarning(str(id, 128), confirmTrash === true));
+  handle('gdriveLiveRelink', (event, id, newLocalPath) =>
+    trackDriveUpload(event, 'Re-link Live Sync', (publish) =>
+      gd().relinkLiveRule(str(id, 128), str(newLocalPath), publish)));
+  handle('gdriveLiveSetProtection', (_e, id, level) =>
+    gd().setLiveRuleProtection(
+      str(id, 128),
+      level === 'strict' || level === 'normal' || level === 'relaxed' ? level : 'normal',
+    ));
+  handle('gdriveSwitchAccount', (_e, email) => gd().switchAccount(str(email, 256)));
+  handle('gdriveRemoveAccount', (_e, email) => gd().removeAccount(str(email, 256)));
   handle('gdriveMountStart', () => gd().startMount());
   handle('gdriveMountStop', () => gd().stopMount());
 }
@@ -1000,7 +1077,7 @@ async function startController(): Promise<void> {
   // M14: Bluetooth links through BlueZ (Linux; e2e tests run without a radio)
   const bt = WIN || TEST ? undefined : bluezPlatform({ script: app.isPackaged ? join(process.resourcesPath, 'meshdrop-bt.py') : join(__dirname, '../../build/meshdrop-bt.py'), helper: nativeHelper() });
   // M14: hotspots and the tether guard through NetworkManager (Linux desktops)
-  const net = process.platform === 'linux' && !TEST ? (onChange: () => void) => new NetMan(nmRun, onChange) : undefined;
+  const net = process.platform === 'linux' && !TEST ? (onChange: () => void) => new NetMan(nmRun, onChange, undefined, nativeHelper()) : undefined;
   controller = new AppController({ home: HOME, settings: settings!, history, platform, engineOptions, ...(bt ? { bt } : {}), ...(net ? { net } : {}) });
   if (TEST) {
     // Test-only hooks, reachable from Playwright's app.evaluate (main process), never from the page.
@@ -1070,7 +1147,7 @@ if (CLIP_HELPER) {
       try {
         gdrive = new GDriveManager(HOME, (folder, message) => {
           if (settings?.get().notifications) platform.notify('Google Drive Live Sync', `${folder} · ${message}`);
-        });
+        }, nativeHelper());
         if (!TEST) void gdrive.start().catch((error: unknown) => console.error('Could not start Google Drive:', error));
       } catch (error) {
         console.error('Could not load the Google Drive queue:', error);

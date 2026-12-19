@@ -163,6 +163,10 @@ export interface Settings {
   tetherNoData: boolean;
   /** Desktop: Opus bitrate in kbit/s (16, 24 or 32) for this PC's sound over Bluetooth. */
   btSoundKbps: number;
+  /** Wi-Fi PC-to-phone audio transport: 'classic' (TCP + Opus), 'udp-opus' (UDP + 20ms Opus), 'adpcm' (384 kbps 0ms), or 'ultra' (SonoBus-style 5ms UDP Opus). */
+  audioTransport?: 'classic' | 'udp-opus' | 'adpcm' | 'ultra' | 'pcm';
+  /** Tag UDP audio packets with DSCP EF (46 / Wi-Fi WMM Voice priority) so routers & Wi-Fi cards prioritize audio. */
+  audioQos?: boolean;
   /** Android: the devices this phone forwards its notifications to. */
   notifyTo?: string[];
 }
@@ -325,6 +329,8 @@ export interface AppState {
     camera?: 'front' | 'back';
     /** camera: its look here (settings.webcam) */
     look?: CameraLook;
+    /** live measured bitrate in kbit/s for audio/sound streams */
+    kbps?: number;
   }[];
   /** Desktop: why the Phone webcam / Phone microphone switch is on but nothing runs (a message to show). */
   feedError?: { webcam?: string; phoneMic?: string };
@@ -433,6 +439,12 @@ export interface DeskLaunchOpts {
   audio?: boolean;
   turnScreenOff?: boolean;
   stayAwake?: boolean;
+  /** Keep the app open on the phone's screen when its Android Desk window closes. */
+  keepAppOnClose?: boolean;
+  /** Video codec for scrcpy ('auto' picks h265 over Wi-Fi and h264 over USB). */
+  videoCodec?: 'auto' | 'h264' | 'h265';
+  /** Virtual display quality ('auto' uses 720p for video apps like YouTube and full size for other apps). */
+  displayQuality?: 'auto' | '720p' | '1080p';
 }
 
 export interface ExtendoOpts {
@@ -559,15 +571,29 @@ export interface GDriveTransferView {
   updatedAt: number;
 }
 
+export type GDriveLiveSyncMode = 'mirror' | 'update-keep-deleted' | 'keep-all-numbered';
+export type GDriveDeleteProtectionLevel = 'strict' | 'normal' | 'relaxed';
+
+export interface GDrivePendingDeleteWarning {
+  count: number;
+  totalTracked: number;
+  reason: string;
+  files: string[];
+  detectedAt: number;
+}
+
 export interface GDriveLiveRuleView {
   id: string;
   localPath: string;
   driveFolderId: string;
   driveFolderName: string;
   deleteLocalAfter: boolean;
+  syncMode?: GDriveLiveSyncMode;
+  deleteProtection?: GDriveDeleteProtectionLevel;
   enabled: boolean;
   lastSyncAt?: number;
   lastStatus?: string;
+  pendingDelete?: GDrivePendingDeleteWarning;
 }
 
 export type GDriveUploadProgress =
@@ -602,9 +628,17 @@ export interface GDriveFolderUploadView {
   retryAt: number;
 }
 
+export interface GDriveAccountView {
+  email: string;
+  active: boolean;
+  quotaUsageBytes: number;
+  quotaLimitBytes: number;
+}
+
 export interface GDriveStateView {
   authenticated: boolean;
   accountEmail?: string;
+  accounts?: GDriveAccountView[];
   quotaUsageBytes: number;
   quotaLimitBytes: number;
   totalFreedBytes: number;
@@ -656,6 +690,7 @@ export interface DesktopApi {
   phoneLoginPair?(code: string): Promise<void>;
   phoneLoginForget?(): Promise<void>;
   setTitleBarColors?(color: string, symbolColor: string): Promise<void>;
+  systemAccentColor?(): Promise<{ name: string; light: string; dark: string; c1: string; c2: string; c3: string } | null>;
   installTimestamp?(): Promise<number | null>;
   phoneMediaState?(): Promise<PhoneMediaView | null>;
   phoneMediaViews?(): Promise<(PhoneMediaView & { serial: string })[]>;
@@ -928,7 +963,12 @@ export interface DesktopApi {
   gdriveResumeAll?(): Promise<GDriveStateView>;
   gdriveCancelAll?(): Promise<GDriveStateView>;
   gdriveClearCompleted?(direction?: 'upload' | 'download', batchId?: string): Promise<GDriveStateView>;
-  gdriveLiveAdd?(localPath: string, driveFolderId: string, driveFolderName: string, deleteLocalAfter: boolean): Promise<GDriveStateView>;
+  gdriveLiveAdd?(localPath: string, driveFolderId: string, driveFolderName: string, deleteLocalAfter: boolean, syncMode?: GDriveLiveSyncMode, deleteProtection?: GDriveDeleteProtectionLevel): Promise<GDriveStateView>;
+  gdriveLiveConfirmDelete?(id: string, confirmTrash: boolean): Promise<GDriveStateView>;
+  gdriveLiveRelink?(id: string, newLocalPath: string): Promise<GDriveStateView>;
+  gdriveLiveSetProtection?(id: string, level: GDriveDeleteProtectionLevel): Promise<GDriveStateView>;
+  gdriveSwitchAccount?(email: string): Promise<GDriveStateView>;
+  gdriveRemoveAccount?(email: string): Promise<GDriveStateView>;
   gdriveLiveRemove?(id: string): Promise<GDriveStateView>;
   gdriveLiveSyncNow?(id: string): Promise<GDriveStateView>;
   gdriveMountStart?(): Promise<GDriveStateView>;

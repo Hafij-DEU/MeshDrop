@@ -34,7 +34,7 @@ export const AUDIO_MARK = '@@MESHDROP_AUDIO@@';
  * playing now (`dumpsys audio`). Some players (modded YouTube while showing a video) play with their
  * session left stopped and inactive; the second part still shows them.
  */
-export const POLL_SCRIPT = `dumpsys media_session; echo ${AUDIO_MARK}; for p in $(dumpsys audio | grep 'state:started' | grep -E 'usage=USAGE_(MEDIA|GAME)' | sed -n 's/.*u\\/pid:[0-9]*\\/\\([0-9]*\\) .*/\\1/p'); do echo "pid $p $(tr '\\0' ' ' < /proc/$p/cmdline | cut -d' ' -f1)"; done`;
+export const POLL_SCRIPT = `dumpsys media_session; echo ${AUDIO_MARK}`;
 
 /** "com.example.my_app" -> "My App" (the last part of the name that says something). */
 function appName(pkg: string): string {

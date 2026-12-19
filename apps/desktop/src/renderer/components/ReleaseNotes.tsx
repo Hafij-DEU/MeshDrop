@@ -23,6 +23,311 @@ function atOrBefore(a: string, b: string): boolean {
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.3-nightly.20261219.3',
+    changes: [
+      { page: 'Google Drive', kind: 'modified', text: 'File checks run in Rust, off the app\'s main thread.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261219.2',
+    changes: [
+      { page: 'Sound', kind: 'modified', text: 'ADPCM sound is encoded in Rust and gets Wi-Fi voice priority.' },
+      { page: 'Devices', kind: 'modified', text: 'Set up a phone (USB) runs in Rust.' },
+      { page: 'Android Desk', kind: 'modified', text: 'Reconnecting wireless ADB phones runs in Rust.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261219.1',
+    changes: [
+      { page: 'Device files', kind: 'modified', text: 'Opening device files in GNOME Files or Harbor Files runs in Rust.' },
+      { page: 'No Wi-Fi', kind: 'modified', text: 'Hotspots and the mobile-data guard run in Rust.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.19',
+    changes: [
+      { page: 'Sound', kind: 'modified', text: 'Fixed remoteHost ReferenceError and IPv4-mapped address handling in 5 ms UDP ADPCM mode.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.18',
+    changes: [
+      { page: 'Sound', kind: 'modified', on: 'both', text: 'Cut universal delay across TCP, UDP, ADPCM, and Ultra 5ms: fixed Android AudioTrack FastTrack buffer sizing, 10 ms PipeWire capture, and leaky 2-frame GStreamer UDP queues.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.17',
+    changes: [
+      { page: 'Sound', kind: 'modified', on: 'both', text: 'Switched ADPCM mode to self-synced 5 ms UDP packets (~394 kbps) to eliminate TCP bufferbloat delay.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.16',
+    changes: [
+      { page: 'Sound', kind: 'modified', on: 'both', text: 'Fixed peerOffline ReferenceError so TCP / UDP / ADPCM / Ultra 5ms sync reliably between PC and phone.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.15',
+    changes: [
+      { page: 'Sound', kind: 'modified', on: 'pc', text: 'Fixed "The PC refused (0)" when starting UDP or Ultra 5ms audio by flushing HTTP 200 headers immediately.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.14',
+    changes: [
+      { page: 'Sound', kind: 'new', on: 'both', text: 'Added SonoBus-style Ultra 5ms mode (5 ms Opus UDP + 15/45 ms low-latency mixer) alongside TCP, UDP, and ADPCM, with full bidirectional PC ↔ Phone sync.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.13',
+    changes: [
+      { page: 'Sound', kind: 'new', on: 'both', text: 'Replaced Raw PCM with zero-latency IMA-ADPCM (384 kbps, 0 ms codec delay) and added automatic PC → Phone transport sync when switching TCP / UDP / ADPCM.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.12',
+    changes: [
+      { page: 'Sound', kind: 'new', on: 'both', text: 'Added Raw PCM (uncompressed, zero codec delay) option alongside TCP and UDP inside PC sound to phone.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.11',
+    changes: [
+      { page: 'Sound', kind: 'modified', on: 'both', text: 'Fixed 3-second word-chopping stutter: stopped phone-sessions from running dumpsys audio every 3s over ADB and added 160 ms burst headroom to Android LiveTrim.lan().' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.10',
+    changes: [
+      { page: 'Sound', kind: 'modified', on: 'both', text: 'Embedded TCP and UDP selector cards inside PC sound to phone, moved Wi-Fi Voice QoS under Phone, and added live kbps bitrate badges to both audio directions.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.9',
+    changes: [
+      { page: 'Sound', kind: 'new', on: 'pc', text: 'Wi-Fi Voice Priority (QoS / DSCP EF 46) toggle right inside Sound between devices—streams UDP + Opus directly from GStreamer udpsink with WMM Voice priority, no router setup needed.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.8',
+    changes: [
+      { page: 'Sound', kind: 'modified', on: 'both', text: 'Added Wi-Fi sound transport switch directly inside Sound between devices, upgraded Classic Wi-Fi mode to reliable 96 kbps VBR Opus over TCP (zero missing words), and enabled 96 kbps VBR + In-Band FEC for UDP + Opus.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.7',
+    changes: [
+      { page: 'Sound', kind: 'modified', on: 'pc', text: 'Enabled Opus In-Band FEC (packet-loss-percentage=10) and tuned UDP + Opus to 64 kbps to eliminate missing words over Wi-Fi.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.6',
+    changes: [
+      { page: 'Sound', kind: 'new', on: 'both', text: 'Dual-mode Wi-Fi sound transport: keep Classic (GStreamer/PipeWire) or switch to UDP + Opus (96 kbps, AudioRelay-style) to eliminate Wi-Fi dropouts.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.5',
+    changes: [
+      { page: 'Sound', kind: 'modified', on: 'pc', text: 'Rolled back TCP_NODELAY and buffer shrinks to restore stable Wi-Fi audio while keeping the Google Drive CPU/RAM fixes.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.4',
+    changes: [
+      { page: 'Sound', kind: 'modified', on: 'pc', text: 'Cached Google Drive summary by revision so background polls no longer cause periodic main-thread audio micro-stalls.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.3',
+    changes: [
+      { page: 'Sound', kind: 'modified', on: 'pc', text: 'Fixed severe audio dropouts caused by a background Google Drive IPC poll serializing 131k+ rows every 4 seconds (CPU drops from ~90% to <2%, RAM from ~4.9 GB to ~250 MB).' },
+      { page: 'Google Drive', kind: 'modified', on: 'pc', text: 'Fixed high CPU/RAM usage by switching background deletion-guard polling to summary mode and capping IPC completed-row payloads to 500.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.2',
+    changes: [
+      { page: 'Sound', kind: 'modified', on: 'pc', text: 'Enabled TCP_NODELAY on PC → Phone audio streams and balanced jitter buffers to eliminate audio dropouts without adding delay.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.1',
+    changes: [
+      { page: 'Sound', kind: 'modified', on: 'pc', text: 'Low-latency bidirectional audio: tightened Rust sound-sink jitter buffer (40 ms start, 110 ms cap) and PC-to-phone liveAudio buffer (60 ms cap) to eliminate audio lag.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.12',
+    changes: [
+      { page: 'Appearance', kind: 'new', on: 'pc', text: 'Real Ubuntu/PC System Accent Color: MeshDrop now reads your Ubuntu GNOME / OS accent color automatically as the default "System (PC)" palette.' },
+      { page: 'Google Drive', kind: 'modified', on: 'pc', text: 'Truly compact Google Drive layout: scaled down text, badges, buttons, and rows across all tabs so everything takes much less space.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.11',
+    changes: [
+      { page: 'Google Drive', kind: 'modified', on: 'pc', text: 'Unified animated Google Drive header (no duplicate banner), computer/app accent color, and compact listings across all tabs while keeping all details.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.10',
+    changes: [
+      { page: 'Google Drive', kind: 'modified', on: 'pc', text: 'Sticky frosted-glass Google Drive header with larger stat-tabs and instant tab switching (memoized for 130k+ queue rows).' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.9',
+    changes: [
+      { page: 'Phone mirror', kind: 'modified', on: 'pc', text: 'Fixed Phone screen mirroring page so it renders the scrcpy Phone Mirroring view (Phone screen, Mirror options, and Phone keys) instead of Second screen.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.8',
+    changes: [
+      { page: 'Android Desk', kind: 'modified', on: 'pc', text: 'USB debugging now always takes first priority over Wi-Fi / wireless debugging whenever a phone is plugged in via USB.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.7',
+    changes: [
+      { page: 'Google Drive', kind: 'modified', on: 'pc', text: 'Modern compact Google Drive header + single-button expandable Live Sync setup panel with individual ? help tips for Sync Mode, Security Priority, Local Folder, and Save Location.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.6',
+    changes: [
+      { page: 'Google Drive', kind: 'new', on: 'pc', text: 'Full Rust Google Drive backend (parallel scan, hash, API list/upload/trash-batch, native inotify watcher, rusqlite queue) + Multi-Account Gmail switching.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.5',
+    changes: [
+      { page: 'Google Drive', kind: 'modified', on: 'pc', text: 'Fixed Google Drive engine startup bug so your saved login, queue, and Live Sync rules load immediately.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.4',
+    changes: [
+      { page: 'Google Drive', kind: 'modified', on: 'pc', text: 'Live Sync folder scanning now runs in Rust (meshdrop-helper gdrive-scan with rayon) for much faster large-folder checks.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.3',
+    changes: [
+      { page: 'Google Drive', kind: 'modified', on: 'pc', text: 'Fixed Deletion Protection pop-up repeating while trashing, and sped up Drive Trash by ~10× using parallel batches.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.2',
+    changes: [
+      { page: 'Google Drive', kind: 'new', on: 'pc', text: 'Added per-folder Deletion Protection sensitivity (High 3+, Normal 10+, Low 50+) for Mirror Live Sync rules.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.1',
+    changes: [
+      { page: 'Google Drive', kind: 'new', on: 'pc', text: 'Added 3 color-coded Live Sync modes (Mirror / Trash deleted, Overwrite modified & keep deleted, Keep all numbered copies) with matching status badges.' },
+      { page: 'Google Drive', kind: 'new', on: 'pc', text: 'Added Deletion Protection: pauses mass/folder deletions with a desktop notification and a persistent global pop-up to Keep on Drive, Re-link Moved Folder, or Move to Drive Trash.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.14',
+    changes: [
+      { page: 'Android Desk', kind: 'modified', on: 'pc', text: 'Direct Wi-Fi now automatically detects and reuses Harbor\'s active concurrent hostapd hotspot (10.42.10.x) with high-speed 60 fps / 8 Mbit/s streaming, with no pkexec error inside Electron.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.13',
+    changes: [
+      { page: 'Android Desk', kind: 'modified', on: 'pc', text: 'Direct Wi-Fi popup now has an On/Off toggle switch, displays errors clearly, and automatically shifts Intel Wi-Fi from 5 GHz to 2.4 GHz so concurrent Wi-Fi + Hotspot works without dropping internet.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.12',
+    changes: [
+      { page: 'Android Desk', kind: 'modified', on: 'pc', text: 'Fixed severe audio/video stutter on Wi-Fi by using fast hardware H.264 in Auto mode, added 4 Mbit/s bitrate option, and removed the redundant Phone desktop tile.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.11',
+    changes: [
+      { page: 'Extendo', kind: 'modified', on: 'pc', text: 'Second screen now only shows Extend mode (no Mirror option).' },
+      { page: 'Android Desk', kind: 'modified', on: 'pc', text: 'Direct Wi-Fi no longer silently disconnects your router Wi-Fi when concurrent virtual AP cannot start on a DFS channel.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.10',
+    changes: [
+      { page: 'Phone mirror', kind: 'modified', on: 'pc', text: 'Auto mode now adapts across all three transports: USB (H.264, 60 fps, 8–12 Mbps), Direct Hotspot (H.265, 60 fps, 8 Mbps), and Router Wi-Fi (H.265, 30 fps, 4 Mbps).' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.9',
+    changes: [
+      { page: 'Phone mirror', kind: 'new', on: 'pc', text: 'Dedicated Phone screen mirroring page with mirror button, all mirror settings (including Auto/H.264/H.265), and phone keys in one place; focuses the existing mirror window instead of opening duplicates.' },
+      { page: 'Android Desk', kind: 'modified', on: 'pc', text: 'Renamed to Phone apps and focused solely on Android Desk app windows.' },
+      { page: 'Extendo', kind: 'modified', on: 'pc', text: 'Second screen now focuses solely on using your phone/tablet as a second monitor.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.8',
+    changes: [
+      { page: 'Android Desk', kind: 'modified', on: 'pc', text: 'Direct Wi-Fi now keeps the same hotspot name and password every time and uses a concurrent virtual AP (meshdrop-ap0) so your PC stays connected to router Wi-Fi and shares internet.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.7',
+    changes: [
+      { page: 'Android Desk', kind: 'new', on: 'pc', text: 'Moved Direct Wi-Fi into the Android Desk top bar: clicking it starts the PC hotspot automatically, shows the QR code and password in a popup, and minimizes automatically when your phone connects.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.6',
+    changes: [
+      { page: 'Android Desk', kind: 'modified', on: 'pc', text: 'Moved the Back, Home, and Recents buttons to a phone-style bottom navigation bar (and removed the empty left sidebar in Mirror mode).' },
+      { page: 'Network', kind: 'modified', on: 'pc', text: 'Fixed the Direct Wi-Fi warning dialog so it renders cleanly over the whole window instead of clipping inside the settings card.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.5',
+    changes: [
+      { page: 'Android Desk', kind: 'new', on: 'pc', text: 'Added an Auto res / 720p / 1080p virtual display switch: Auto uses 720p for video apps like YouTube to stop dual-encoder lag, and full resolution for other apps.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.4',
+    changes: [
+      { page: 'Network', kind: 'new', on: 'pc', text: 'Added a Direct Wi-Fi (P2P hotspot) toggle with a confirmation warning popup in Settings → Network.' },
+      { page: 'Android Desk', kind: 'modified', on: 'pc', text: 'USB Android Desk sessions now use 128 kbps Opus with a tight 50 ms audio buffer and balanced 8–12 Mbps video cap for clearer voice and lower lag.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.3',
+    changes: [
+      { page: 'Android Desk', kind: 'new', on: 'pc', text: 'Added an Auto / H.264 / H.265 video codec switch in the top bar (Auto picks H.265 over Wi-Fi for ~half the bandwidth and H.264 over USB).' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.2',
+    changes: [
+      { page: 'Android Desk', kind: 'new', on: 'pc', text: 'Added a "Keep app on phone" toggle (off by default so closing a PC window does not reopen the app on your phone) and capped wireless ADB to 30 fps / 4 Mbps with Opus audio buffering.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.1',
+    changes: [
+      { page: 'Android Desk', kind: 'modified', on: 'pc', text: 'Wireless ADB sessions now use a smoother video bitrate cap and audio buffer to stop lag and audio dropouts while keeping full resolution.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261214.2',
+    changes: [
+      { page: 'Home', kind: 'modified', on: 'pc', text: 'Phone sound on the PC now uses adaptive rate matching and a tighter jitter buffer to prevent dropouts and lag.' },
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261213.26',
     changes: [
       { page: 'Devices', kind: 'modified', on: 'pc', text: 'Opening or copying phone files from other apps is about three times faster on a slow link.' },
@@ -160,6 +465,314 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.3-nightly.20261219.3',
+    items: [
+      ['Improved', 'Google Drive checks whether files are already on Drive, and verifies downloads, in MeshDrop\'s Rust helper. Big files no longer slow the app or break up live sound while they are checked.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261219.2',
+    items: [
+      ['Improved', 'ADPCM sound to your phone is encoded by MeshDrop\'s Rust helper, using less CPU, and gets Wi-Fi voice priority when Wi-Fi Voice Priority is on.'],
+      ['Improved', 'Set up a phone (USB) runs in the Rust helper.'],
+      ['Improved', 'Reconnecting paired wireless-debugging phones runs in the Rust helper.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261219.1',
+    items: [
+      ['Improved', 'Opening your devices\' files in GNOME Files or Harbor Files now runs in MeshDrop\'s Rust helper, using less memory and CPU during big copies.'],
+      ['Improved', 'Hosting and joining hotspots, and keeping a joined phone hotspot off your mobile data, now run in the Rust helper.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.19',
+    items: [
+      ['Fixed', 'ADPCM UDP startup crash: fixed remoteHost is not defined in controller.ts and stripped ::ffff: IPv4-mapped prefix in adpcm.ts.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.18',
+    items: [
+      ['Fixed', 'Universal audio delay across all 4 modes: fixed Android AudioTrack oversized 190 ms buffer (which caused AudioFlinger to reject FastTrack low-latency mode), tightened LiveTrim to 45/95 ms (TCP/UDP) and 15/45 ms min-buffer (ADPCM/Ultra 5ms), cut PipeWire capture to 10 ms, and added 2-buffer leaky GStreamer queues.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.17',
+    items: [
+      ['Fixed', 'ADPCM long delay: switched ADPCM mode from unbounded TCP to self-synced 5 ms UDP datagrams (246 bytes/packet with predictor state header, ~394 kbps) so TCP buffering can no longer trap 1–3 s of latency.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.16',
+    items: [
+      ['Fixed', 'Sound transport sync: fixed peerOffline is not defined in Sound.tsx so TCP, UDP, ADPCM, and Ultra 5ms now sync instantly between PC and phone.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.15',
+    items: [
+      ['Fixed', 'UDP / Ultra 5ms audio startup: flushed HTTP 200 headers immediately in controller.ts so Android no longer times out with "The PC refused (0)".'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.14',
+    items: [
+      ['New', 'SonoBus-style Ultra 5ms audio mode (Desktop + Android): 5 ms Opus frames over UDP + QoS DSCP 46 + 15/45 ms hardware low-latency mixer, plus full bidirectional PC ↔ Phone sync across TCP, UDP, ADPCM, and Ultra 5ms.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.13',
+    items: [
+      ['New', 'Zero-latency IMA-ADPCM (384 kbps, 4:1 compression, 0 ms framing delay) replaces Raw PCM inside PC sound to phone, and clicking TCP / UDP / ADPCM on your PC now automatically syncs and switches your phone stream immediately.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.12',
+    items: [
+      ['New', 'Sound between devices (Desktop + Android): added Raw PCM (uncompressed, zero codec delay) as a 3rd option alongside TCP (Opus) and UDP (Opus + FEC) inside the PC sound to phone card.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.11',
+    items: [
+      ['Fixed', 'Audio word-chopping stutter (Desktop + Android): removed dumpsys audio from the 3-second ADB phone-sessions poll (which locked Android AudioService every 3s) and gave Android LiveTrim.lan() 160 ms of burst headroom (100/260 ms instead of 120/120 ms) so bursts play whole instead of chopping words.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.10',
+    items: [
+      ['Improved', 'Sound between devices: embedded TCP and UDP selector cards inside "PC sound to phone", placed Wi-Fi Voice Priority (QoS / DSCP 46) under the Phone section, and added a live kbps bitrate meter to both Phone → PC and PC → Phone streams.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.9',
+    items: [
+      ['New', 'Wi-Fi Voice Priority (QoS / DSCP EF 46): added toggle inside Sound between devices (on by default) and switched UDP + Opus to stream directly from GStreamer udpsink with qos-dscp=46 so your PC Wi-Fi card and router prioritize audio over downloads without touching router settings.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.8',
+    items: [
+      ['Improved', 'Sound between devices (Desktop + Android): added the Wi-Fi sound transport switch directly inside the Sound control page, upgraded Classic Wi-Fi mode to reliable 96 kbps VBR Opus over TCP (zero missing words, 16× less Wi-Fi traffic), and enabled 96 kbps VBR + In-Band FEC for UDP + Opus.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.7',
+    items: [
+      ['Improved', 'UDP + Opus Wi-Fi sound: enabled Opus In-Band FEC (inband-fec=true, packet-loss-percentage=10) and tuned bitrate to 64 kbps so lost Wi-Fi packets recover cleanly instead of dropping words.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.6',
+    items: [
+      ['New', 'Dual-mode Wi-Fi sound transport (Desktop + Android): kept Classic (GStreamer/PipeWire) intact and added optional UDP + Opus (96 kbps stereo, zero TCP head-of-line blocking) in Settings → No Wi-Fi.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.5',
+    items: [
+      ['Fixed', 'Audio rollback: removed TCP_NODELAY fragmentation and restored proven sound-sink / liveAudio buffer defaults while keeping the Google Drive 90% CPU / 4.9 GB RAM fixes.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.4',
+    items: [
+      ['Fixed', 'Eliminated periodic audio micro-stalls by caching summarizeDrive() by revision in gdrive.ts instead of rescanning 131k+ rows on the main thread every 4 seconds.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.3',
+    items: [
+      ['Fixed', 'Severe audio dropouts & 90% CPU / 4.9 GB RAM spike: fixed background LiveSyncDeleteGuard polling gdriveState() without summary mode (which serialized 131,933 rows over IPC every 4 seconds and froze the main process event loop).'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.2',
+    items: [
+      ['Fixed', 'PC → Phone audio dropouts: enabled TCP_NODELAY (socket.setNoDelay(true)) on live audio streams so 20 ms chunks flush immediately without Nagle stalls, and balanced jitter buffers to stop cutouts without adding delay.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261217.1',
+    items: [
+      ['Fixed', 'PC ↔ Phone audio lag: tightened the Rust sound-sink jitter buffer (40 ms start / 110 ms cap / 8 s recovery) and PC-to-phone liveAudio buffer (60 ms max) for much lower latency in both directions.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.12',
+    items: [
+      ['New', 'System (PC) Accent Color: MeshDrop now reads your real Ubuntu GNOME accent color (and Windows/macOS system accent) and uses it automatically as the default palette.'],
+      ['Improved', 'Google Drive UI: scaled down text, buttons, badges, inputs, and list rows across all tabs for a genuinely compact view that takes far less space while keeping every detail.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.11',
+    items: [
+      ['Improved', 'Google Drive UI: merged the animated cloud banner and stat-tab bar into one unified sticky header using your computer/app accent color, and compacted all list views (Online Drive, Live Sync, Uploads, Downloads, History) to reduce scrolling while preserving every detail.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.10',
+    items: [
+      ['Improved', 'Google Drive UI: sticky frosted-glass hero header with pinned account/storage info, larger easy-to-click stat-tabs, and instant tab switching via memoized transfer grouping.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.9',
+    items: [
+      ['Fixed', 'Phone screen mirroring: forwarded the section prop in ExtendoPage so Phone screen mirroring renders the scrcpy Phone Mirroring interface instead of Second screen.'],
+      ['Improved', 'New / Modified sidebar badges now only show for pages changed in the last 3 builds (older badges clear automatically).'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.8',
+    items: [
+      ['Fixed', 'ADB connection priority: USB debugging now always takes first priority over Wi-Fi / wireless debugging across Phone apps, Mirroring, Second screen, and Phone setup.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.7',
+    items: [
+      ['Improved', 'Google Drive UI redesign: compact modern pill tab bar, sleek account/storage header, and a single "+ Add Live Sync Folder" button that expands a clean 4-section setup card (Sync Mode, Security Priority, Local Folder, Google Drive Destination) with its own ? help tip on every section.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.6',
+    items: [
+      ['New', 'Full Rust Google Drive backend (meshdrop-helper): folder scanning, SHA-256 hashing, Drive API listing, multipart uploads, parallel Drive Trash, native inotify Live Sync watching, and rusqlite WAL queue support now run in Rust for maximum speed.'],
+      ['New', 'Multi-Account Google Drive: sign in to multiple Gmail/Drive accounts (+ Add Account) and switch between them in 1 click without losing your existing session or queue.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.5',
+    items: [
+      ['Fixed', 'Google Drive engine startup: fixed helper reference in main.ts so Google Drive starts cleanly and restores your existing sign-in, queue, and Live Sync rules immediately.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.4',
+    items: [
+      ['Improved', 'Google Drive Live Sync: moved folder scanning & stat to Rust (meshdrop-helper gdrive-scan using rayon parallel threads) for much faster sync checks on large folders.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.3',
+    items: [
+      ['Fixed', 'Live Sync Deletion Protection: pop-up now closes immediately when confirmed (no more repeating prompts) and moves files to Google Drive Trash ~10× faster using parallel batches of 10.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.2',
+    items: [
+      ['New', 'Google Drive Live Sync: added per-folder Deletion Protection sensitivity (High: warns at 3+ deleted files, Normal: 10+ or ≥50%, Low: 50+ or ≥80%) so you can tune strictness per folder while always protecting against full-folder removal or moves.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261216.1',
+    items: [
+      ['New', 'Google Drive Live Sync: added three color-coded sync modes—Mirror (Red, trash deleted & overwrite modified), Overwrite modified & keep deleted (Blue), and Keep all versions as numbered copies (Green)—with matching status badges on every Live Sync folder card.'],
+      ['New', 'Live Sync Deletion Protection: pauses mass or full-folder deletions before touching Google Drive, sends a desktop notification, and shows a persistent global pop-up to Keep on Google Drive, Re-link Moved Folder, or Move to Drive Trash.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.14',
+    items: [
+      ['Fixed', 'Direct Wi-Fi now automatically detects and reuses Harbor\'s active concurrent hostapd hotspot (10.42.10.x) for 60 fps / 8 Mbit/s streaming without pkexec errors inside Electron.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.13',
+    items: [
+      ['Fixed', 'Direct Wi-Fi popup: added an On/Off toggle switch and inline error display, and automatically switches active Intel Wi-Fi to 2.4 GHz when starting the concurrent virtual AP (meshdrop-ap0) so both router Wi-Fi and hotspot run together.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.12',
+    items: [
+      ['Fixed', 'Android Desk & Mirroring audio/video stuttering: Auto codec now uses fast hardware H.264 (fixing MediaTek H.265 virtual-display stalls) and added 4 Mbit/s to the Bitrate choices.'],
+      ['Improved', 'Removed the redundant Phone desktop tile from Phone apps so Phone apps, Second screen, and Phone screen mirroring are completely separate.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.11',
+    items: [
+      ['Fixed', 'Second screen now strictly uses Extend mode with all Mirror UI removed; Phone screen mirroring has no Extend/Second screen UI.'],
+      ['Fixed', 'Direct Wi-Fi no longer silently drops your router Wi-Fi on DFS 5 GHz channels—it keeps your router connected and reports clearly if the router channel blocks concurrent AP mode.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.10',
+    items: [
+      ['Improved', 'Auto streaming profile now tunes codec, FPS, bitrate, and audio buffer separately for USB (H.264, 60 fps, 8–12 Mbps, 128K Opus), Direct Hotspot (H.265, 60 fps, 8 Mbps, 96K Opus), and Router Wi-Fi (H.265, 30 fps, 4 Mbps, 64K Opus).'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.9',
+    items: [
+      ['New', 'Split mirroring into three clean pages: Phone apps (Android Desk only), Second screen (phone as second monitor only), and a new dedicated Phone screen mirroring page with all mirror settings, codec switch, and phone keys in one place.'],
+      ['Improved', 'Phone screen mirroring now focuses the existing mirror window instead of opening a second duplicate stream.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.8',
+    items: [
+      ['Improved', 'Direct Wi-Fi: reuses a saved hotspot name and password every time (stored in ~/.config/meshdrop/hotspot.json) and creates a concurrent virtual AP (meshdrop-ap0) on the same Wi-Fi channel so your PC stays connected to your router and shares internet simultaneously.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.7',
+    items: [
+      ['Improved', 'Android Desk: moved Direct Wi-Fi from Settings to the Android Desk top bar—clicking it starts the PC hotspot automatically, shows a popup with the QR code and password, and auto-minimizes once your phone connects.'],
+      ['Fixed', 'Second Screen → Phone screen mirror now uses the exact same smooth mirror launcher and settings as Phone apps & screen.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.6',
+    items: [
+      ['Improved', 'Android Desk: moved Back, Home, and Recents to a phone-style bottom bar (and removed the unused left rail in Mirror mode).'],
+      ['Fixed', 'Settings → Network: Direct Wi-Fi warning popup now renders over the full window via portal instead of clipping inside the toggle card.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.5',
+    items: [
+      ['New', 'Android Desk: added an Auto res / 720p / 1080p switch in the top bar—Auto automatically uses 720p for video apps (YouTube, ReVanced/Morphe, Netflix, etc.) so audio and video stay smooth, while keeping full resolution for all other apps.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.4',
+    items: [
+      ['New', 'Settings → Network: added a Direct Wi-Fi (P2P hotspot) toggle with a confirmation warning popup explaining that router Wi-Fi disconnects while Direct Wi-Fi is active.'],
+      ['Fixed', 'Android Desk over USB: tuned audio to 128 kbps Opus with a 50 ms buffer and balanced video bitrate/FPS to improve voice clarity and cut lag.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.3',
+    items: [
+      ['New', 'Android Desk: added an Auto / H.264 / H.265 codec toggle in the top bar—Auto uses H.265 over Wi-Fi (half the bandwidth) and H.264 over USB.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.2',
+    items: [
+      ['New', 'Android Desk: added "Keep app on phone: On/Off" toggle so closing a PC window closes the app instead of moving it back to your phone (off by default).'],
+      ['Fixed', 'Android Desk over Wi-Fi: capped wireless ADB to 30 fps / 4 Mbps with Opus audio (120 ms buffer) to stop frame drops and keep app audio steady.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261215.1',
+    items: [
+      ['Fixed', 'Android Desk over Wi-Fi (wireless ADB): capped video bitrate to 5–6 Mbps and added an 80 ms audio buffer so video and app sound stay smooth without lowering resolution.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261214.2',
+    items: [
+      ['Fixed', 'Phone sound played on the PC: added gentle clock-drift rate matching, fast half-target resume with fade-in, and a tighter jitter buffer so audio stays steady without dropouts or 1-second lag.'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261213.26',
     items: [
@@ -510,8 +1123,8 @@ export function changesFor(page: PageId, version = __APP_VERSION__.replace('~', 
   const start = pageChanges.findIndex((release) => atOrBefore(release.version, version));
   if (start < 0) return [];
   const here = ON_PHONE ? 'phone' : 'pc';
-  // only the latest edit: the newest nightly (up to the installed one) that changed this page here
-  for (const release of pageChanges.slice(start)) {
+  // only the latest edit within the last 3 builds (older badges clear automatically)
+  for (const release of pageChanges.slice(start, start + 3)) {
     const changes = release.changes.filter((c) => c.page === page && (c.on ?? 'pc') === here);
     if (changes.length) return changes.map((c) => ({ ...c, version: release.version }));
   }
@@ -569,22 +1182,53 @@ export function PageChanges({ page }: { page: PageId }) {
   );
 }
 
+/** "0.13.3-nightly.20261219.1" -> "19 Dec 2026" (the build date is part of a nightly version). */
+function releaseDate(version: string): string {
+  const m = /(\d{4})(\d{2})(\d{2})/.exec(version);
+  if (!m) return '';
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+/** The installed release and the 3 before it, newest first. */
 export function ReleaseNotesList() {
   const version = __APP_VERSION__.replace('~', '-');
   const index = releases.findIndex((release) => release.version === version);
-  const entries = releases.slice(Math.max(0, index), Math.max(0, index) + 5);
+  const entries = releases.slice(Math.max(0, index), Math.max(0, index) + 4);
+  // red NEW tags on the installed release's changes, for 3 days after it was first opened
+  const [fresh, setFresh] = useState(false);
+  useEffect(() => {
+    if (index < 0) return;
+    let off = false;
+    void (badgeExpiry ??= getBadgeExpiry()).then((expiry) => {
+      if (!off) setFresh(expiry > Date.now());
+    });
+    return () => {
+      off = true;
+    };
+  }, [index]);
   return (
     <div className="release-notes">
-      {entries.map((release) => (
-        <section key={release.version}>
-          <h3>{release.version}{release.version === version && <span className="release-new">New</span>}</h3>
-          <ul>
-            {release.items.map(([platform, description]) => (
-              <li key={description}><span className="muted">{platform} · </span>{description}</li>
-            ))}
-          </ul>
-        </section>
-      ))}
+      {entries.map((release, i) => {
+        const latest = i === 0 && release.version === version;
+        const date = releaseDate(release.version);
+        return (
+          <section key={release.version}>
+            <h3>
+              {release.version}
+              {date && <span className="muted release-date"> · {date}</span>}
+            </h3>
+            <ul>
+              {release.items.map(([label, description]) => (
+                <li key={description}>
+                  {latest && fresh && <span className="release-new">New</span>}
+                  <span className="muted">{label} · </span>{description}
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
     </div>
   );
 }
@@ -593,7 +1237,10 @@ export function ReleaseNotesAfterUpdate({ ready }: { ready: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (!ready || !dialog.current || dialog.current.open) return;
-    if (localStorage.getItem(SEEN_RELEASE) === __APP_VERSION__) return;
+    const seen = localStorage.getItem(SEEN_RELEASE);
+    if (seen === __APP_VERSION__) return;
+    // a brand-new install has its onboarding instead: only remember the version
+    if (seen === null) return void localStorage.setItem(SEEN_RELEASE, __APP_VERSION__);
     dialog.current.showModal();
   }, [ready]);
 

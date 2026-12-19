@@ -31,6 +31,22 @@ export function DeviceFiles({ state, run }: { state: AppState; run: Run }) {
   const [hidden, setHidden] = useState(false);
   const [note, setNote] = useState('');
   const [edit, setEdit] = useState<{ kind: 'new' | 'rename'; name: string; from?: string } | null>(null);
+  const [selectedName, setSelectedName] = useState<string | null>(null);
+  const [viewMode, setViewModeState] = useState<'grid' | 'list'>(() => {
+    try {
+      return localStorage.getItem('md.fs.view') === 'list' ? 'list' : 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
+  const setViewMode = (m: 'grid' | 'list') => {
+    setViewModeState(m);
+    try {
+      localStorage.setItem('md.fs.view', m);
+    } catch {
+      /* ignore */
+    }
+  };
 
   const load = useCallback(
     async (p: string) => {
@@ -96,6 +112,12 @@ export function DeviceFiles({ state, run }: { state: AppState; run: Run }) {
   const shown = (entries ?? [])
     .filter((e) => hidden || !e.name.startsWith('.'))
     .sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) : a.dir ? -1 : 1));
+
+  useEffect(() => {
+    setSelectedName(null);
+  }, [path, device?.deviceId]);
+
+  const selectedEntry = selectedName ? shown.find((e) => e.name === selectedName) ?? null : null;
 
   const open = async (e: Entry) => {
     if (e.dir) return load(join(e.name));
@@ -218,6 +240,35 @@ export function DeviceFiles({ state, run }: { state: AppState; run: Run }) {
                 {t('Open in Harbor Files')}
               </button>
             )}
+            <div className="gdrive-view-toggle" role="group" aria-label="View mode">
+              <button
+                type="button"
+                className={viewMode === 'grid' ? 'active' : ''}
+                onClick={() => setViewMode('grid')}
+                title="Grid view"
+                aria-label="Grid view"
+              >
+                <svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor" aria-hidden="true">
+                  <rect x="2.5" y="2.5" width="6.5" height="6.5" rx="1.6" />
+                  <rect x="11" y="2.5" width="6.5" height="6.5" rx="1.6" />
+                  <rect x="2.5" y="11" width="6.5" height="6.5" rx="1.6" />
+                  <rect x="11" y="11" width="6.5" height="6.5" rx="1.6" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className={viewMode === 'list' ? 'active' : ''}
+                onClick={() => setViewMode('list')}
+                title="List view"
+                aria-label="List view"
+              >
+                <svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor" aria-hidden="true">
+                  <rect x="2.5" y="3.5" width="15" height="2.4" rx="1.2" />
+                  <rect x="2.5" y="8.8" width="15" height="2.4" rx="1.2" />
+                  <rect x="2.5" y="14.1" width="15" height="2.4" rx="1.2" />
+                </svg>
+              </button>
+            </div>
             <button className="dfiles-ico" disabled={!!busy} onClick={() => void load(path)} title={t('Refresh')} aria-label={t('Refresh')}>
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M4 12a8 8 0 0 1 14-5.3M20 4v4h-4M20 12a8 8 0 0 1-14 5.3M4 20v-4h4" />
@@ -245,7 +296,174 @@ export function DeviceFiles({ state, run }: { state: AppState; run: Run }) {
             </div>
           )}
 
-          {path && entries && (
+          {path && entries && viewMode === 'grid' && (
+            <>
+              <div className={`gdrive-sel-bar${selectedEntry ? ' active' : ''}`}>
+                <div className="gdrive-sel-left">
+                  <span className={`gdrive-sel-check${selectedEntry ? ' checked' : ''}`} aria-hidden="true">
+                    {selectedEntry ? '✓' : ''}
+                  </span>
+                  <span className="gdrive-sel-count">
+                    {selectedEntry ? selectedEntry.name : 'Select a folder or file'}
+                  </span>
+                  <span className="gdrive-sel-divider" aria-hidden="true" />
+                  <div className="gdrive-sel-actions">
+                    <button
+                      type="button"
+                      className={`gdrive-sel-pill${selectedEntry ? ' primary' : ' muted-opt'}`}
+                      disabled={!selectedEntry}
+                      onClick={() => selectedEntry && void open(selectedEntry)}
+                    >
+                      {t('Open')}
+                    </button>
+                    <button
+                      type="button"
+                      className={`gdrive-sel-pill${!selectedEntry || selectedEntry.dir ? ' muted-opt' : ''}`}
+                      disabled={!selectedEntry || selectedEntry.dir}
+                      onClick={() => selectedEntry && !selectedEntry.dir && void save(selectedEntry)}
+                    >
+                      ⬇ {t('Copy to this device')}
+                    </button>
+                    <button
+                      type="button"
+                      className={`gdrive-sel-pill${!selectedEntry ? ' muted-opt' : ''}`}
+                      disabled={!selectedEntry}
+                      onClick={() => selectedEntry && setEdit({ kind: 'rename', name: selectedEntry.name, from: selectedEntry.name })}
+                    >
+                      {t('Rename')}
+                    </button>
+                    <button
+                      type="button"
+                      className={`gdrive-sel-pill${!selectedEntry ? ' muted-opt' : ' trash-opt'}`}
+                      disabled={!selectedEntry}
+                      onClick={() => {
+                        if (!selectedEntry) return;
+                        const target = selectedEntry;
+                        setSelectedName(null);
+                        void remove(target);
+                      }}
+                    >
+                      🗑️ {t('Delete')}
+                    </button>
+                  </div>
+                </div>
+                <div className="gdrive-sel-right">
+                  {selectedEntry && (
+                    <button
+                      type="button"
+                      className="gdrive-sel-clear"
+                      onClick={() => setSelectedName(null)}
+                      aria-label="Clear selection"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {edit?.kind === 'new' && (
+                <div className="dfiles-row" style={{ marginBottom: 10 }}>
+                  <Icon dir />
+                  {editor}
+                </div>
+              )}
+
+              {shown.length === 0 && !edit ? (
+                <p className="muted dfiles-empty">{t('This folder is empty.')}</p>
+              ) : (
+                <div
+                  className="gdrive-grid"
+                  onClick={(ev) => {
+                    if (ev.target === ev.currentTarget) setSelectedName(null);
+                  }}
+                >
+                  {shown.map((e) => {
+                    const isSelected = selectedName === e.name;
+                    if (edit?.kind === 'rename' && edit.from === e.name) {
+                      return (
+                        <div key={e.name} className="gdrive-tile selected">
+                          <span className="gdrive-tile-ico" aria-hidden="true">
+                            {e.dir ? (
+                              <svg viewBox="0 0 52 44" width="50" height="42">
+                                <path className="gdrive-folder-back" d="M4 9a5 5 0 0 1 5-5h11.2a4 4 0 0 1 2.83 1.17L26.2 8.4A2 2 0 0 0 27.6 9H43a5 5 0 0 1 5 5v21a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9z" />
+                                <path className="gdrive-folder-front" d="M4 15h44v20a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V15z" />
+                              </svg>
+                            ) : (
+                              <svg viewBox="0 0 48 48" width="44" height="44">
+                                <path d="M12 5h16l10 10v26a4 4 0 0 1-4 4H12a4 4 0 0 1-4-4V9a4 4 0 0 1 4-4z" fill="#dbeafe" stroke="#60a5fa" strokeWidth="2" />
+                                <path d="M28 5v10h10" fill="#93c5fd" />
+                              </svg>
+                            )}
+                          </span>
+                          {editor}
+                        </div>
+                      );
+                    }
+                    return (
+                      <button
+                        key={e.name}
+                        type="button"
+                        className={`gdrive-tile${e.dir ? ' folder' : ' file'}${isSelected ? ' selected' : ''}`}
+                        onClick={() => setSelectedName(isSelected ? null : e.name)}
+                        onDoubleClick={() => void open(e)}
+                        title={e.dir ? `${e.name} — Click to select, double-click to open` : `${e.name} (${fmtBytes(e.size)})`}
+                      >
+                        {isSelected && (
+                          <span className="gdrive-tile-check" aria-hidden="true">
+                            ✓
+                          </span>
+                        )}
+                        <span className="gdrive-tile-ico" aria-hidden="true">
+                          {e.dir ? (
+                            <svg viewBox="0 0 52 44" width="50" height="42">
+                              <path
+                                className="gdrive-folder-back"
+                                d="M4 9a5 5 0 0 1 5-5h11.2a4 4 0 0 1 2.83 1.17L26.2 8.4A2 2 0 0 0 27.6 9H43a5 5 0 0 1 5 5v21a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9z"
+                              />
+                              <path
+                                className="gdrive-folder-front"
+                                d="M4 15h44v20a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V15z"
+                              />
+                            </svg>
+                          ) : (
+                            <svg viewBox="0 0 48 48" width="44" height="44">
+                              <path
+                                d="M12 5h16l10 10v26a4 4 0 0 1-4 4H12a4 4 0 0 1-4-4V9a4 4 0 0 1 4-4z"
+                                fill="#dbeafe"
+                                stroke="#60a5fa"
+                                strokeWidth="2"
+                              />
+                              <path d="M28 5v10h10" fill="#93c5fd" />
+                              <rect x="14" y="23" width="18" height="2.6" rx="1.3" fill="#3b82f6" />
+                              <rect x="14" y="29" width="14" height="2.6" rx="1.3" fill="#60a5fa" />
+                              <rect x="14" y="35" width="10" height="2.6" rx="1.3" fill="#93c5fd" />
+                            </svg>
+                          )}
+                        </span>
+                        <span className="gdrive-tile-text">
+                          <span className="gdrive-tile-name">{e.name}</span>
+                          <span className="gdrive-tile-meta">
+                            {e.dir ? (e.mtime ? fmtTime(e.mtime) : t('Folder')) : `${fmtBytes(e.size)}${e.mtime ? ` · ${fmtTime(e.mtime)}` : ''}`}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    className="gdrive-tile gdrive-tile-new"
+                    disabled={!path || !!busy}
+                    onClick={() => setEdit({ kind: 'new', name: t('New folder') })}
+                  >
+                    <span className="gdrive-tile-plus" aria-hidden="true">+</span>
+                    <span className="gdrive-tile-name">{t('New folder')}</span>
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+
+          {path && entries && viewMode === 'list' && (
             <div className="dfiles-list" role="list">
               {edit?.kind === 'new' && (
                 <div className="dfiles-row" role="listitem">

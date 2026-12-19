@@ -121,6 +121,21 @@ export function SoundView({ state, run, peers }: { state: AppState; run: Run; pe
             })}
           </div>
         )}
+        {!android && (
+          <div className="row space" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)', gap: 8 }}>
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 12.5 }}>{t('Wi-Fi Voice Priority (QoS / DSCP 46)')}</div>
+              <div className="muted" style={{ fontSize: 11.5 }}>
+                {t('Prioritizes audio packets on your PC Wi-Fi card and router without changing router settings.')}
+              </div>
+            </div>
+            <Switch
+              checked={state.settings.audioQos !== false}
+              label={t('Wi-Fi Voice Priority (QoS)')}
+              onChange={(audioQos) => void run(() => window.meshdrop.setSettings({ audioQos }))}
+            />
+          </div>
+        )}
       </div>
 
       {/* Bidirectional route cards */}
@@ -150,6 +165,7 @@ export function SoundView({ state, run, peers }: { state: AppState; run: Run; pe
                 <span className="cam-live-pill">
                   <span className="cam-live-dot" aria-hidden="true" />
                   {t('Live')}
+                  {phoneToPcStream?.kbps !== undefined ? ` · ${phoneToPcStream.kbps} kbps` : ''}
                 </span>
               )}
             </div>
@@ -193,6 +209,7 @@ export function SoundView({ state, run, peers }: { state: AppState; run: Run; pe
                 <span className="cam-live-pill">
                   <span className="cam-live-dot" aria-hidden="true" />
                   {t('Live')}
+                  {pcToPhoneStream?.kbps !== undefined ? ` · ${pcToPhoneStream.kbps} kbps` : ''}
                 </span>
               )}
             </div>
@@ -204,10 +221,53 @@ export function SoundView({ state, run, peers }: { state: AppState; run: Run; pe
                 : t('Pair a phone first.')}
             </p>
           </div>
-          <div className="sound-card-foot">
-            <button type="button" className={pcToPhoneOn ? '' : 'primary'} disabled={!canPcToPhone} onClick={() => togglePcToPhone(!pcToPhoneOn)}>
-              {pcToPhoneOn ? t('Stop') : t('Start')}
-            </button>
+          <div className="sound-card-foot" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              {([
+                { id: 'classic', title: 'TCP', desc: 'Opus · Zero drops' },
+                { id: 'udp-opus', title: 'UDP', desc: '20ms Opus · Balanced' },
+                { id: 'adpcm', title: 'ADPCM', desc: '384 kbps · 0 ms codec' },
+                { id: 'ultra', title: 'Ultra 5ms', desc: 'SonoBus-style · Lowest lag' },
+              ] as const).map((opt) => {
+                const cur = state.settings.audioTransport === 'pcm' ? 'adpcm' : (state.settings.audioTransport ?? 'classic');
+                const active = cur === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => void run(async () => {
+                      await window.meshdrop.setSettings({ audioTransport: opt.id });
+                      if (peer && !away) {
+                        await window.meshdrop.appSend(peer.deviceId, { kind: 'audio-transport', mode: opt.id }).catch(() => undefined);
+                      }
+                      if (android && pcToPhoneOn && peer) {
+                        await window.meshdrop.streamStart!(peer.deviceId, 'audio');
+                      }
+                    })}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'flex-start',
+                      gap: 2,
+                      padding: '7px 8px',
+                      borderRadius: 10,
+                      textAlign: 'left',
+                      background: active ? 'color-mix(in srgb, var(--accent) 14%, transparent)' : 'transparent',
+                      border: active ? '1.5px solid var(--accent)' : '1px solid var(--border)',
+                      color: active ? 'var(--accent)' : 'inherit',
+                    }}
+                  >
+                    <strong style={{ fontSize: 12 }}>{t(opt.title)}</strong>
+                    <span className="muted" style={{ fontSize: 10, lineHeight: 1.2 }}>{t(opt.desc)}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div>
+              <button type="button" className={pcToPhoneOn ? '' : 'primary'} disabled={!canPcToPhone} onClick={() => togglePcToPhone(!pcToPhoneOn)}>
+                {pcToPhoneOn ? t('Stop') : t('Start')}
+              </button>
+            </div>
           </div>
         </div>
       </div>

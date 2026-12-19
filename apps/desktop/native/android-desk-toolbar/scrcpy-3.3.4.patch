@@ -49,7 +49,7 @@
  
  #include <assert.h>
  #include <string.h>
-@@ -172,13 +173,18 @@
+@@ -172,13 +173,19 @@
  
      struct sc_size content_size = screen->content_size;
      // The drawable size is the window size * the HiDPI scale
@@ -59,7 +59,8 @@
 +    SDL_GetWindowSize(screen->window, &window_width, &window_height);
 +    int left = window_width > 0 ? (meshdrop_toolbar_inset(screen->window) * dw + window_width - 1) / window_width : 0;
 +    int top = window_height > 0 ? (meshdrop_toolbar_top_inset(screen->window) * dh + window_height - 1) / window_height : 0;
-+    struct sc_size drawable_size = {dw - left, dh - top};
++    int bottom = window_height > 0 ? (meshdrop_toolbar_bottom_inset(screen->window) * dh + window_height - 1) / window_height : 0;
++    struct sc_size drawable_size = {dw - left, dh - top - bottom};
  
      SDL_Rect *rect = &screen->rect;
  

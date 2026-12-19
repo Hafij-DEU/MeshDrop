@@ -151,6 +151,13 @@ public final class SettingsStore {
                 s.btSoundKbps = (int) kbps;
                 break;
             }
+            case "audioTransport": {
+                if (!(v instanceof String)) throw new SettingsError("Invalid value for audioTransport.");
+                String mode = (String) v;
+                if (!mode.equals("classic") && !mode.equals("udp-opus") && !mode.equals("adpcm") && !mode.equals("ultra") && !mode.equals("pcm")) throw new SettingsError("audioTransport must be 'classic', 'udp-opus', 'adpcm', or 'ultra'.");
+                s.audioTransport = mode;
+                break;
+            }
             case "guestMinutes":
                 if (!(v instanceof Long) && !(v instanceof Integer)) throw new SettingsError("Invalid value for guestMinutes.");
                 long gm = ((Number) v).longValue();
