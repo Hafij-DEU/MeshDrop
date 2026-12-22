@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { engineKind } from '@meshdrop/core/src/engine-select.ts';
-import { DriveQueue, TsQueue, tsAfter, type ChangeArgs, type Ended } from '../src/main/gdrive-queue.ts';
+import { DriveQueue, TsQueue, tsAfter, tsFolderAfter, type ChangeArgs, type Ended } from '../src/main/gdrive-queue.ts';
 import { GDriveManager, type GDriveTransfer } from '../src/main/gdrive.ts';
 
 let dir = '';
@@ -79,6 +79,18 @@ describe.skipIf(engineKind() !== 'rust')('the core and the fallback', () => {
     for (const direction of ['upload', 'download'] as const) {
       for (const message of ['Uploading', 'Waiting for source file — retrying automatically']) {
         for (const error of errors) expect(queue.after({ direction, message, error })).toEqual(tsAfter({ direction, message, error }, now));
+      }
+    }
+  });
+});
+
+describe.skipIf(engineKind() !== 'rust')('a folder that could not be made ready', () => {
+  it('is tried again at the same time by both', () => {
+    const queue = new DriveQueue(join(dir, 'q.sqlite3'));
+    for (const message of [...MESSAGES, 'User Rate Limit Exceeded', 'rate-limit', 'rateLimitExceeded', 'rate  limit', 'Quota exceeded', 'separate']) {
+      for (const [attempts, wait, network] of [[0, false, false], [2, true, false], [7, false, true]] as const) {
+        const ended = { attempts, message, wait, network };
+        expect(queue.folderAfter(ended), message).toEqual(tsFolderAfter(ended, now));
       }
     }
   });

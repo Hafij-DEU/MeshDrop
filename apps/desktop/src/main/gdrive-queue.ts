@@ -53,6 +53,17 @@ export interface Ended {
   error?: { message: string; code?: string; wait?: boolean; network?: boolean };
 }
 
+/** A folder that could not be made ready for upload. */
+export interface FolderEnded {
+  attempts: number;
+  message: string;
+  wait: boolean;
+  network: boolean;
+}
+
+/** When to try the folder again, or the error to show. */
+export type FolderNext = { attempts: number; retryAt: number; error?: undefined } | { error: string };
+
 export class DriveQueue {
   readonly #queue: number | undefined;
   readonly #ts: TsQueue | undefined;
@@ -88,6 +99,10 @@ export class DriveQueue {
     return this.#ts ? tsAfter(ended, Date.now()) : this.#core('after', { ...ended, now: Date.now() });
   }
 
+  folderAfter(ended: FolderEnded): FolderNext {
+    return this.#ts ? tsFolderAfter(ended, Date.now()) : this.#core('folderAfter', { ...ended, now: Date.now() });
+  }
+
   pick(args: PickArgs): Pick {
     return this.#ts ? this.#ts.pick(args) : this.#core<Pick>('pick', { ...args, running: [...args.running] });
   }
@@ -113,6 +128,12 @@ export function tsAfter({ direction, message, error }: Ended, now: number): Reco
   if (noStorage || error.code === 'ENOSPC') return later(upload ? 'Waiting for source file — retrying automatically' : 'Waiting for destination storage — retrying automatically');
   if (error.network || transient(error.message)) return later('Waiting for network or disk — retrying automatically');
   return { status: 'failed', speedBps: 0, message: error.message, updatedAt: now };
+}
+
+export function tsFolderAfter({ attempts, message, wait, network }: FolderEnded, now: number): FolderNext {
+  if (!wait && !network && !transient(message) && !/rate.?limit|quota exceeded/i.test(message)) return { error: message };
+  attempts = Math.min(5, attempts + 1);
+  return { attempts, retryAt: now + Math.min(300_000, 30_000 * 2 ** (attempts - 1)) };
 }
 
 const BATCH = "json_extract(data, '$.batchId')";

@@ -948,6 +948,9 @@ pub async fn call(m: &str, a: &Value) -> Result<Value> {
     if let Some(r) = crate::drive_sync::call(m, a).await {
         return r;
     }
+    if let Some(r) = crate::drive_folder::call(m, a) {
+        return r;
+    }
     match m {
         "driveStart" => start(a.clone()),
         "driveWait" => wait(a).await,

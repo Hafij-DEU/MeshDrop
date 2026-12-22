@@ -224,20 +224,37 @@ interface FolderUpload {
 }
 
 /** What a Live Sync round in the core found since the last look. */
+/** News of a job of the core; which of it there is depends on the job. */
 interface SyncNews {
   checked: number;
   total: number;
+  made: Record<string, string>;
   uploads: Array<{ rel: string; signature: string; path: string; parentId: string; fileName?: string; updateId?: string }>;
   synced: Record<string, string>;
   dropped: string[];
-  end: null | {
-    message?: string;
-    changed?: boolean;
-    finished?: boolean;
-    clearPending?: boolean;
-    pendingDelete?: Omit<GDrivePendingDeleteWarning, 'detectedAt'>;
-    error?: string;
-  };
+  end: null | { error?: string };
+}
+
+/** How a round of Live Sync ended. */
+interface SyncEnd {
+  message?: string;
+  changed?: boolean;
+  finished?: boolean;
+  clearPending?: boolean;
+  pendingDelete?: Omit<GDrivePendingDeleteWarning, 'detectedAt'>;
+}
+
+/** A folder here compared with the one on Drive. */
+interface ComparedFolder {
+  /** How many of its files were compared. */
+  files: number;
+  /** The folder on Drive, when it is there. */
+  root?: string;
+  conflicts: number;
+  planned: Array<{ path: string; dir: string; size: number }>;
+  there: Array<{ path: string; parentId: string; size: number; verified: 'sha256' | 'md5'; verifiedHash: string }>;
+  /** The folders below it that are on Drive: path → id. */
+  known: Map<string, string>;
 }
 
 interface PersistedState {
@@ -399,7 +416,7 @@ async function alreadyAvailableOnDrive(
   }
 }
 
-async function walkFiles(dir: string): Promise<string[]> {
+async function walkFiles(dir: string, unreadable?: () => void): Promise<string[]> {
   const out: string[] = [];
   const stack = [dir];
   while (stack.length > 0) {
@@ -408,6 +425,7 @@ async function walkFiles(dir: string): Promise<string[]> {
     try {
       entries = await readdir(cur, { withFileTypes: true });
     } catch {
+      unreadable?.();
       continue;
     }
     for (const e of entries) {
@@ -1551,27 +1569,15 @@ export class GDriveManager {
     if (!files.length) return { batchId, queued: 0, alreadyAvailable: 0, alreadyQueued: 0 };
 
     onProgress?.({ phase: 'comparing', checked: 0, total: files.length });
-    const byName = indexDriveFilesByName(await this.listFiles(driveParentId));
-
-    const planned: GDriveTransfer[] = [];
-    let alreadyAvailable = 0;
-    let nextProgressAt = Date.now() + 500;
-    for (const [checked, localPath] of files.entries()) {
-      if (onProgress && Date.now() >= nextProgressAt) {
-        onProgress({ phase: 'comparing', checked, total: files.length });
-        nextProgressAt = Date.now() + 500;
-      }
-      const source = await stat(localPath);
-      if (!source.isFile()) throw new Error(`"${basename(localPath)}" is not a file.`);
-      if (await alreadyAvailableOnDrive(localPath, source.size, byName.get(basename(localPath)) ?? [])) {
-        alreadyAvailable++;
-        continue;
-      }
-      planned.push(this.newFileUpload({
-        localPath, driveId: driveParentId, totalBytes: source.size,
-        deleteLocalAfter, driveFolderName, batchId, batchName,
-      }));
-    }
+    const compared = inCore
+      ? await this.coreJob<{ planned: Array<{ path: string; size: number }>; there: number }>('driveFilesPlan', { paths: files, parentId: driveParentId }, () => this.stopped,
+        (n) => { if (!n.end) onProgress?.({ phase: 'comparing', checked: n.checked, total: files.length }); })
+      : await this.compareFiles(files, driveParentId, onProgress);
+    if (!compared) return { batchId, queued: 0, alreadyAvailable: 0, alreadyQueued: 0 };
+    const planned = compared.planned.map(({ path, size }) => this.newFileUpload({
+      localPath: path, driveId: driveParentId, totalBytes: size,
+      deleteLocalAfter, driveFolderName, batchId, batchName,
+    }));
 
     const pending = new Set(this.state.transfers
       .filter((t) => t.direction === 'upload' && t.driveId === driveParentId && (t.status === 'active' || t.status === 'paused'))
@@ -1582,7 +1588,27 @@ export class GDriveManager {
       this.addTransfers(queued.reverse());
       this.pumpQueue();
     }
-    return { batchId, queued: queued.length, alreadyAvailable, alreadyQueued: planned.length - queued.length };
+    return { batchId, queued: queued.length, alreadyAvailable: compared.there, alreadyQueued: planned.length - queued.length };
+  }
+
+  private async compareFiles(
+    files: string[], driveParentId: string, onProgress?: (progress: GDriveUploadProgress) => void,
+  ): Promise<{ planned: Array<{ path: string; size: number }>; there: number }> {
+    const byName = indexDriveFilesByName(await this.listFiles(driveParentId));
+    const planned: Array<{ path: string; size: number }> = [];
+    let there = 0;
+    let nextProgressAt = Date.now() + 500;
+    for (const [checked, path] of files.entries()) {
+      if (onProgress && Date.now() >= nextProgressAt) {
+        onProgress({ phase: 'comparing', checked, total: files.length });
+        nextProgressAt = Date.now() + 500;
+      }
+      const source = await stat(path);
+      if (!source.isFile()) throw new Error(`"${basename(path)}" is not a file.`);
+      if (await alreadyAvailableOnDrive(path, source.size, byName.get(basename(path)) ?? [])) there++;
+      else planned.push({ path, size: source.size });
+    }
+    return { planned, there };
   }
 
   public async requireUploadSource(batchId: string): Promise<void> {
@@ -1663,6 +1689,123 @@ export class GDriveManager {
     }, Math.max(1, plan.retryAt - Date.now())).unref();
   }
 
+  /** What of a folder is on Drive already and what is to be uploaded. Only reads Drive. */
+  private async compareInCore(
+    a: { localDir: string; parentId: string; root?: string; skip: ReadonlySet<string>; queued: Array<[string, string]> },
+    stop: () => boolean, onProgress?: (progress: GDriveUploadProgress) => void,
+  ): Promise<ComparedFolder | undefined> {
+    type End = Omit<ComparedFolder, 'root' | 'known'> & { found: number; root: string | null; known: Record<string, string> };
+    const end = await this.coreJob<End>('driveFolderPlan', {
+      localPath: a.localDir, parentId: a.parentId, rootId: a.root, skip: [...a.skip], queued: a.queued,
+    }, stop, (n) => { if (!n.end && n.total) onProgress?.({ phase: 'comparing', checked: n.checked, total: n.total }); });
+    if (!end) return undefined;
+    if (!end.found) throw new Error('Folder has no files to upload');
+    return { ...end, root: end.root ?? undefined, known: new Map(Object.entries(end.known)) };
+  }
+
+  private async compareFolder(
+    a: { localDir: string; parentId: string; root?: string; skip: ReadonlySet<string>; queued: Array<[string, string]> },
+    stop: () => boolean, onProgress?: (progress: GDriveUploadProgress) => void,
+  ): Promise<ComparedFolder | undefined> {
+    const { localDir } = a;
+    const localFiles = await walkFiles(localDir);
+    if (stop()) return undefined;
+    if (!localFiles.length) throw new Error('Folder has no files to upload');
+    const files = localFiles.filter((file) => !a.skip.has(file));
+    const out: ComparedFolder = { files: files.length, root: a.root, conflicts: 0, planned: [], there: [], known: new Map() };
+    if (!files.length) return out;
+    onProgress?.({ phase: 'comparing', checked: 0, total: files.length });
+    if (!out.root) {
+      const baseName = basename(localDir);
+      const candidates = (await this.listFiles(a.parentId)).filter((file) => file.name === baseName);
+      if (candidates.length > 1 || (candidates.length === 1 && !candidates[0]?.isFolder)) {
+        throw new Error(`Choose a different Drive destination. "${baseName}" already exists there and does not identify one folder.`);
+      }
+      out.root = candidates[0]?.id;
+    }
+
+    const matchedFolders = new Map<string, string | null>([['', out.root ?? null]]);
+    const listings = new Map<string, Map<string, GDriveFile[]>>();
+    const listByName = async (id: string) => {
+      const cached = listings.get(id);
+      if (cached) return cached;
+      const byName = indexDriveFilesByName(await this.listFiles(id));
+      listings.set(id, byName);
+      return byName;
+    };
+    const conflictingDirs = new Set<string>();
+    const findDirectory = async (dir: string): Promise<string | null> => {
+      if (matchedFolders.has(dir)) return matchedFolders.get(dir)!;
+      const containingDir = dirname(dir) === '.' ? '' : dirname(dir);
+      const parentId = await findDirectory(containingDir);
+      const items = parentId ? (await listByName(parentId)).get(basename(dir)) ?? [] : [];
+      if (conflictingDirs.has(containingDir) || (items.length && (items.length > 1 || !items[0]?.isFolder))) {
+        conflictingDirs.add(dir);
+      }
+      const id = items.length === 1 && items[0]?.isFolder ? items[0].id : null;
+      matchedFolders.set(dir, id);
+      return id;
+    };
+
+    const queued = new Set(a.queued.map((q) => JSON.stringify(q)));
+    let nextProgressAt = Date.now() + 500;
+    for (const [checked, path] of files.entries()) {
+      if (stop()) return undefined;
+      if (onProgress && Date.now() >= nextProgressAt) {
+        onProgress({ phase: 'comparing', checked, total: files.length });
+        nextProgressAt = Date.now() + 500;
+      }
+      const dir = relative(localDir, dirname(path));
+      const parentId = await findDirectory(dir);
+      const local = await stat(path).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return undefined;
+        throw error;
+      });
+      if (!local?.isFile() || conflictingDirs.has(dir) || (parentId && queued.has(JSON.stringify([path, parentId])))) {
+        out.conflicts++;
+        continue;
+      }
+      const candidates = parentId ? (await listByName(parentId)).get(basename(path)) ?? [] : [];
+      if (!parentId || !candidates.length) {
+        out.planned.push({ path, dir, size: local.size });
+        continue;
+      }
+      const match = await alreadyAvailableOnDrive(path, local.size, candidates);
+      if (match) out.there.push({ path, parentId, size: local.size, ...match });
+      else out.conflicts++;
+    }
+    for (const [dir, id] of matchedFolders) if (id) out.known.set(dir, id);
+    return out;
+  }
+
+  /** Finds or makes folders below `root`, and `root` itself (`name` in `parentId`) when it is not known.
+      `made` hears of them as they come, first of the root (''). */
+  private async makeFolders(
+    a: { root?: string; name?: string; parentId?: string; known?: ReadonlyMap<string, string>; dirs: string[] },
+    stop: () => boolean, made: (folders: Array<[dir: string, id: string]>) => void | Promise<void>,
+  ): Promise<void> {
+    const dirs = [...new Set(a.dirs)];
+    if (inCore) {
+      await this.coreJob('driveFolderMake', { rootId: a.root, name: a.name, parentId: a.parentId, known: Object.fromEntries(a.known ?? []), dirs },
+        stop, (n) => made(Object.entries(n.made)));
+      return;
+    }
+    const root = a.root ?? await this.findOrCreateFolder(a.name!, a.parentId!);
+    if (stop()) return;
+    await made([['', root]]);
+    const known = new Map(a.known);
+    for (const dir of dirs) {
+      let [id, at] = [root, ''];
+      for (const part of dir.split(sep === '/' ? sep : /[\\/]/).filter(Boolean)) {
+        if (stop()) return;
+        at = join(at, part);
+        id = known.get(at) ?? await this.findOrCreateFolder(part, id);
+        known.set(at, id);
+      }
+      await made([[dir, id]]);
+    }
+  }
+
   public async uploadFolder(
     localDir: string,
     driveParentId: string,
@@ -1681,99 +1824,33 @@ export class GDriveManager {
       if (saved && await this.isOnMeteredOrCellular()) throw new TransferWait('Waiting for unmetered Wi-Fi');
       onProgress?.({ phase: 'scanning' });
       await this.requireLocalUploadFolder(localDir);
-      const localFiles = await walkFiles(localDir);
-      if (this.stopped || this.cancelledBatches.has(batchId)) return { queued: 0, batchId };
-      if (!localFiles.length) throw new Error('Folder has no files to upload');
-      const files = remaining ? localFiles.filter((file) => !remaining.completedPaths.has(file)) : localFiles;
-      if (!files.length) {
+      const baseName = basename(localDir);
+      const gone = () => this.stopped || this.cancelledBatches.has(batchId);
+      const compare = {
+        localDir, parentId: driveParentId, root: remaining?.rootDriveId, skip: remaining?.completedPaths ?? new Set<string>(),
+        queued: this.state.transfers
+          .filter((t) => t.direction === 'upload' && t.status !== 'completed' && t.status !== 'failed')
+          .map((t): [string, string] => [t.localPath, t.driveId]),
+      };
+      const compared = await (inCore ? this.compareInCore(compare, gone, onProgress) : this.compareFolder(compare, gone, onProgress));
+      if (!compared || gone()) return { queued: 0, batchId };
+      const { files, planned, conflicts } = compared;
+      if (!files) {
         this.finishFolderUpload(batchId);
         return { queued: 0, batchId };
       }
-      onProgress?.({ phase: 'comparing', checked: 0, total: files.length });
-      const baseName = basename(localDir);
-      let root = remaining?.rootDriveId;
-      if (!root) {
-        const candidates = (await this.listFiles(driveParentId)).filter((file) => file.name === baseName);
-        if (candidates.length > 1 || (candidates.length === 1 && !candidates[0]?.isFolder)) {
-          throw new Error(`Choose a different Drive destination. "${baseName}" already exists there and does not identify one folder.`);
-        }
-        root = candidates[0]?.id;
-      }
-
-      // The preview only reads Drive. Folder creation and queuing start after confirmation.
-      const matchedFolders = new Map<string, string | null>([['', root ?? null]]);
-      const listings = new Map<string, Map<string, GDriveFile[]>>();
-      const listByName = async (id: string) => {
-        const cached = listings.get(id);
-        if (cached) return cached;
-        const byName = indexDriveFilesByName(await this.listFiles(id));
-        listings.set(id, byName);
-        return byName;
-      };
-      const conflictingDirs = new Set<string>();
-      const findDirectory = async (dir: string): Promise<string | null> => {
-        if (matchedFolders.has(dir)) return matchedFolders.get(dir)!;
-        const containingDir = dirname(dir) === '.' ? '' : dirname(dir);
-        const parentId = await findDirectory(containingDir);
-        const items = parentId ? (await listByName(parentId)).get(basename(dir)) ?? [] : [];
-        if (conflictingDirs.has(containingDir) || (items.length && (items.length > 1 || !items[0]?.isFolder))) {
-          conflictingDirs.add(dir);
-        }
-        const id = items.length === 1 && items[0]?.isFolder ? items[0].id : null;
-        matchedFolders.set(dir, id);
-        return id;
-      };
-
-      const pending = new Set(this.state.transfers
-        .filter((t) => t.direction === 'upload' && t.status !== 'completed' && t.status !== 'failed')
-        .map((t) => JSON.stringify([t.localPath, t.driveId])));
-      const planned: Array<{ file: string; dir: string; size: number }> = [];
-      const verifiedExisting: GDriveTransfer[] = [];
-      let alreadyOnDrive = 0;
-      let conflicts = 0;
-      let nextProgressAt = Date.now() + 500;
-      for (const [checked, file] of files.entries()) {
-        if (this.stopped || this.cancelledBatches.has(batchId)) return { queued: 0, batchId };
-        if (onProgress && Date.now() >= nextProgressAt) {
-          onProgress({ phase: 'comparing', checked, total: files.length });
-          nextProgressAt = Date.now() + 500;
-        }
-        const dir = relative(localDir, dirname(file));
-        const remoteDir = await findDirectory(dir);
-        const local = await stat(file).catch((error: unknown) => {
-          if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return undefined;
-          throw error;
-        });
-        if (!local?.isFile() || conflictingDirs.has(dir) || (remoteDir && pending.has(JSON.stringify([file, remoteDir])))) {
-          conflicts++;
-          continue;
-        }
-        const candidates = remoteDir ? (await listByName(remoteDir)).get(basename(file)) ?? [] : [];
-        if (!candidates.length) {
-          planned.push({ file, dir, size: local.size });
-          continue;
-        }
-        const match = await alreadyAvailableOnDrive(file, local.size, candidates);
-        if (match) {
-          alreadyOnDrive++;
-          if (remaining && remoteDir) {
-            verifiedExisting.push({
-              ...this.newFileUpload({
-                localPath: file, driveId: remoteDir, totalBytes: local.size, deleteLocalAfter: false,
-                driveFolderName, batchId, batchName: baseName, batchRootLocal: localDir,
-                batchRootDriveId: root, batchExpectedFiles: remaining.expected,
-              }),
-              ...match, status: 'completed', doneBytes: local.size, message: 'Already available on Google Drive',
-            });
-          }
-        } else {
-          conflicts++;
-        }
-      }
-      if (this.stopped || this.cancelledBatches.has(batchId)) return { queued: 0, batchId };
-      onProgress?.({ phase: 'comparing', checked: files.length, total: files.length });
+      let root = compared.root;
+      const verifiedExisting = !remaining ? [] : compared.there.map((t): GDriveTransfer => ({
+        ...this.newFileUpload({
+          localPath: t.path, driveId: t.parentId, totalBytes: t.size, deleteLocalAfter: false,
+          driveFolderName, batchId, batchName: baseName, batchRootLocal: localDir,
+          batchRootDriveId: root, batchExpectedFiles: remaining.expected,
+        }),
+        verified: t.verified, verifiedHash: t.verifiedHash, status: 'completed', doneBytes: t.size, message: 'Already available on Google Drive',
+      }));
+      onProgress?.({ phase: 'comparing', checked: files, total: files });
       onProgress?.({ phase: 'review' });
-      if (!(await confirm({ folder: baseName, files: files.length, queued: planned.length, alreadyOnDrive, conflicts, examples: planned.slice(0, 3).map(({ file }) => relative(localDir, file)) }))) {
+      if (!(await confirm({ folder: baseName, files, queued: planned.length, alreadyOnDrive: compared.there.length, conflicts, examples: planned.slice(0, 3).map(({ path }) => relative(localDir, path)) }))) {
         return { queued: 0, batchId };
       }
       if (this.stopped || this.cancelledBatches.has(batchId)) return { queued: 0, batchId };
@@ -1793,22 +1870,7 @@ export class GDriveManager {
         this.save();
       }
       onProgress?.({ phase: 'queuing' });
-      root ??= await this.findOrCreateFolder(baseName, driveParentId);
-      if (this.stopped || this.cancelledBatches.has(batchId)) return { queued: 0, batchId };
-      if (saved.rootDriveId !== root) {
-        saved.rootDriveId = root;
-        this.save();
-      }
-      matchedFolders.set('', root);
-      const ensureDirectory = async (dir: string): Promise<string> => {
-        const found = matchedFolders.get(dir);
-        if (found) return found;
-        const parent = await ensureDirectory(dirname(dir) === '.' ? '' : dirname(dir));
-        if (this.stopped || this.cancelledBatches.has(batchId)) return parent;
-        const id = await this.findOrCreateFolder(basename(dir), parent);
-        matchedFolders.set(dir, id);
-        return id;
-      };
+      const plan = saved;
       const chunk: GDriveTransfer[] = [];
       let queued = 0;
       const flush = () => {
@@ -1824,36 +1886,45 @@ export class GDriveManager {
         queued += transfers.length;
         this.pumpQueue();
       };
-      for (const { file, dir, size } of planned) {
-        if (this.stopped || this.cancelledBatches.has(batchId) || saved.paused) break;
-        const parent = await ensureDirectory(dir);
-        if (this.stopped || this.cancelledBatches.has(batchId)) break;
-        const label = [driveFolderName, baseName, dir].filter(Boolean).join(' / ');
-        chunk.push(this.newFileUpload({
-          localPath: file, driveId: parent, totalBytes: size, deleteLocalAfter,
-          driveFolderName: label, batchId, batchName: baseName, batchRootLocal: localDir,
-          batchRootDriveId: root, batchExpectedFiles,
-        }));
-        if (chunk.length === 128) {
-          flush();
-          await new Promise<void>((resolve) => setImmediate(resolve));
+      const folders = new Map(compared.known);
+      let next = 0;
+      const halted = () => gone() || plan.paused === true;
+      await this.makeFolders({
+        root, name: baseName, parentId: driveParentId, known: compared.known, dirs: planned.map((p) => p.dir).filter((dir) => dir && !compared.known.has(dir)),
+      }, halted, async (made) => {
+        for (const [dir, id] of made) folders.set(dir, id);
+        root = folders.get('');
+        if (plan.rootDriveId !== root) {
+          plan.rootDriveId = root;
+          this.save();
         }
-      }
-      flush();
+        // in order, as far as their folders are there
+        for (; next < planned.length && !halted(); next++) {
+          const { path, dir, size } = planned[next]!;
+          const parent = folders.get(dir);
+          if (parent === undefined) break;
+          chunk.push(this.newFileUpload({
+            localPath: path, driveId: parent, totalBytes: size, deleteLocalAfter,
+            driveFolderName: [driveFolderName, baseName, dir].filter(Boolean).join(' / '), batchId, batchName: baseName, batchRootLocal: localDir,
+            batchRootDriveId: root, batchExpectedFiles,
+          }));
+          if (chunk.length === 128) {
+            flush();
+            await new Promise<void>((resolve) => setImmediate(resolve));
+          }
+        }
+        flush();
+      });
       if (!this.stopped && !this.cancelledBatches.has(batchId) && !saved.paused) this.finishFolderUpload(batchId);
       return { queued, batchId };
     } catch (error) {
       if (this.cancelledBatches.has(batchId)) return { queued: 0, batchId };
       if (!saved || !this.state.folderUploads.includes(saved)) throw error;
       const reason = error instanceof Error ? error.message : String(error);
-      if (error instanceof TransferWait || isTransient(error) || /rate.?limit|quota exceeded/i.test(reason)) {
-        saved.attempts = Math.min(5, (saved.attempts ?? 0) + 1);
-        saved.retryAt = Date.now() + Math.min(300_000, TRANSFER_RETRY_MS * 2 ** (saved.attempts - 1));
-        this.save();
-        return { queued: 0, batchId, deferred: true };
-      }
-      saved.error = reason;
+      const next = this.store.folderAfter({ attempts: saved.attempts ?? 0, message: reason, wait: error instanceof TransferWait, network: isTransient(error) });
+      Object.assign(saved, next);
       this.save();
+      if (next.error === undefined) return { queued: 0, batchId, deferred: true };
       throw error;
     } finally {
       this.preparingFolders.delete(key);
@@ -2430,8 +2501,15 @@ export class GDriveManager {
    * against `driveFolderId` by relative path, exact byte size, and SHA-256 (or MD5 fallback).
    */
   public async verifyFolder(localDir: string, driveFolderId: string, driveFolderName = 'Google Drive'): Promise<GDriveVerifyReport> {
+    if (inCore) {
+      const found = await this.coreJob<Omit<GDriveVerifyReport, 'localDir' | 'driveFolderId' | 'driveFolderName' | 'checkedAt'>>(
+        'driveFolderVerify', { localPath: localDir, driveFolderId }, () => this.stopped);
+      if (!found) throw new Error('MeshDrop is closing.');
+      return { localDir, driveFolderId, driveFolderName, checkedAt: Date.now(), ...found };
+    }
     if (!existsSync(localDir)) throw new Error(`Local folder not found: ${localDir}`);
-    const localFiles = await walkFiles(localDir);
+    let complete = true;
+    const localFiles = await walkFiles(localDir, () => { complete = false; });
 
     // Walk remote folder recursively and index by normalized relative path
     const remoteMap = new Map<string, GDriveFile>();
@@ -2499,7 +2577,7 @@ export class GDriveManager {
 
     const extraRemoteFiles = Math.max(0, remoteMap.size - matchedRemoteKeys.size);
     const safeToDelete =
-      localFiles.length > 0 && missing.length === 0 && mismatched.length === 0 && verifiedFiles === localFiles.length;
+      complete && localFiles.length > 0 && missing.length === 0 && mismatched.length === 0 && verifiedFiles === localFiles.length;
 
     return {
       localDir,
@@ -2528,30 +2606,19 @@ export class GDriveManager {
     if (!relPaths.length) return { queued: 0, batchId: '' };
     const batchId = randomUUID();
     const batchName = `Fix missing: ${basename(localDir) || driveFolderName}`;
-    const dirCache = new Map<string, string>([['', driveFolderId]]);
-
-    const ensureDir = async (relDir: string): Promise<string> => {
-      if (dirCache.has(relDir)) return dirCache.get(relDir)!;
-      const parts = relDir.split(/[\\/]/).filter(Boolean);
-      let curPath = '';
-      let curId = driveFolderId;
-      for (const p of parts) {
-        curPath = curPath ? `${curPath}/${p}` : p;
-        if (dirCache.has(curPath)) curId = dirCache.get(curPath)!;
-        else {
-          curId = await this.findOrCreateFolder(p, curId);
-          dirCache.set(curPath, curId);
-        }
-      }
-      return curId;
-    };
+    const dirOf = (rel: string) => (dirname(rel) === '.' ? '' : dirname(rel));
+    const here = relPaths.filter((rel) => existsSync(join(localDir, rel)));
+    const folders = new Map<string, string>();
+    await this.makeFolders({ root: driveFolderId, dirs: here.map(dirOf).filter(Boolean) }, () => this.stopped, (made) => {
+      for (const [dir, id] of made) folders.set(dir, id);
+    });
 
     let queued = 0;
-    for (const rel of relPaths) {
+    for (const rel of here) {
       const fullPath = join(localDir, rel);
-      if (!existsSync(fullPath)) continue;
-      const relDir = dirname(rel) === '.' ? '' : dirname(rel);
-      const parentId = await ensureDir(relDir);
+      const relDir = dirOf(rel);
+      const parentId = folders.get(relDir);
+      if (parentId === undefined || !existsSync(fullPath)) continue;
       const destLabel = relDir ? `${driveFolderName} / ${relDir}` : driveFolderName;
       const t = this.queueFileUpload(fullPath, parentId, false, destLabel, batchId, batchName, localDir, driveFolderId);
       t.priority = 2;
@@ -3032,8 +3099,7 @@ export class GDriveManager {
     rule: GDriveLiveRule, label: string, report: (message: string, changed: boolean) => void, onProgress?: (progress: GDriveUploadProgress) => void,
   ): Promise<void> {
     const synced = rule.synced ??= {};
-    const id = await coreAsync<number>('driveSyncStart', {
-      token: await this.getAccessToken(),
+    const end = await this.coreJob<SyncEnd>('driveSyncStart', {
       localPath: rule.localPath,
       driveFolderId: rule.driveFolderId,
       mode: rule.syncMode ?? 'update-keep-deleted',
@@ -3042,38 +3108,47 @@ export class GDriveManager {
       queued: this.state.transfers
         .filter((t) => t.direction === 'upload' && (t.status === 'active' || t.status === 'paused'))
         .map((t) => [t.driveId, t.localPath]),
+    }, () => this.stopped || !this.state.liveRules.includes(rule), (s) => {
+      for (const u of s.uploads) {
+        try {
+          this.queueFileUpload(
+            u.path, u.parentId, rule.deleteLocalAfter, rule.driveFolderName || 'My Drive',
+            `live:${rule.id}`, `Live Sync: ${label}`, rule.localPath, rule.driveFolderId,
+            undefined, { fileName: u.fileName, updateDriveFileId: u.updateId },
+          );
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; // deleted meanwhile: the next round sees it
+          throw e;
+        }
+        synced[u.rel] = u.signature;
+      }
+      Object.assign(synced, s.synced);
+      for (const rel of s.dropped) delete synced[rel];
+      if (!s.end && s.total) onProgress?.({ phase: 'comparing', checked: s.checked, total: s.total });
     });
+    if (!end) return;
+    if (end.pendingDelete) rule.pendingDelete = { ...end.pendingDelete, detectedAt: Date.now() };
+    else if (end.clearPending) delete rule.pendingDelete;
+    if (end.finished) rule.lastSyncAt = Date.now();
+    report(end.message ?? '', end.changed ?? false);
+  }
+
+  /** Runs a job of the core (drive_sync.rs, drive_folder.rs): how it ended, or undefined when `stop` ended it. */
+  private async coreJob<End>(
+    method: string, args: Record<string, unknown>, stop: () => boolean, onNews?: (news: SyncNews) => void | Promise<void>,
+  ): Promise<End | undefined> {
+    const id = await coreAsync<number>(method, { ...args, token: await this.getAccessToken() });
     let running = true;
     try {
       while (true) {
         const token = await this.getAccessToken().catch(() => undefined);
-        const s = await coreAsync<SyncNews>('driveSyncWait', { id, ms: 500, token });
-        running = s.end === null;
-        if (this.stopped || !this.state.liveRules.includes(rule)) return;
-        for (const u of s.uploads) {
-          try {
-            this.queueFileUpload(
-              u.path, u.parentId, rule.deleteLocalAfter, rule.driveFolderName || 'My Drive',
-              `live:${rule.id}`, `Live Sync: ${label}`, rule.localPath, rule.driveFolderId,
-              undefined, { fileName: u.fileName, updateDriveFileId: u.updateId },
-            );
-          } catch (e) {
-            if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; // deleted meanwhile: the next round sees it
-            throw e;
-          }
-          synced[u.rel] = u.signature;
-        }
-        Object.assign(synced, s.synced);
-        for (const rel of s.dropped) delete synced[rel];
-        if (s.end?.error !== undefined) throw new Error(s.end.error);
-        if (s.end) {
-          if (s.end.pendingDelete) rule.pendingDelete = { ...s.end.pendingDelete, detectedAt: Date.now() };
-          else if (s.end.clearPending) delete rule.pendingDelete;
-          if (s.end.finished) rule.lastSyncAt = Date.now();
-          report(s.end.message ?? '', s.end.changed ?? false);
-          return;
-        }
-        if (s.total) onProgress?.({ phase: 'comparing', checked: s.checked, total: s.total });
+        const news = await coreAsync<SyncNews>('driveSyncWait', { id, ms: 500, token });
+        running = news.end === null;
+        if (stop()) return undefined;
+        await onNews?.(news);
+        if (news.end?.error !== undefined) throw new Error(news.end.error);
+        if (news.end) return news.end as End;
+        if (stop()) return undefined;
       }
     } finally {
       if (running) await coreAsync('driveSyncStop', { id });

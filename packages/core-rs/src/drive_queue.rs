@@ -95,6 +95,23 @@ fn after(a: &Value) -> Value {
     }
 }
 
+/// What becomes of a folder that could not be made ready for upload: `{attempts, message, wait?, network?,
+/// now}`: when to try again (each time later, up to 5 minutes), or the error to show.
+fn folder_after(a: &Value) -> Value {
+    let message = a["message"].as_str().unwrap_or("");
+    let m = message.to_ascii_lowercase();
+    let limited = m.contains("quota exceeded") || m.match_indices("rate").any(|(i, _)| {
+        let rest = &m[i + 4..];
+        rest.starts_with("limit") || rest.char_indices().nth(1).is_some_and(|(n, _)| rest[n..].starts_with("limit"))
+    });
+    if a["wait"] == true || a["network"] == true || transient(message) || limited {
+        let attempts = (whole(&a["attempts"]) + 1).clamp(1, 5);
+        json!({ "attempts": attempts, "retryAt": whole(&a["now"]) + (RETRY_MS << (attempts - 1)).min(300_000) })
+    } else {
+        json!({ "error": message })
+    }
+}
+
 fn missing_source(now: i64) -> Value {
     json!({
         "status": "paused", "sourceMissing": true, "speedBps": 0, "updatedAt": now, "retryAt": null,
@@ -307,7 +324,7 @@ impl Queue {
 }
 
 /// `driveQueue {do, …}`: `open {path}` gives a queue's number; `load`, `write`, `pick` and `change` take
-/// it as `queue`. `after` needs none.
+/// it as `queue`. `after` and `folderAfter` need none.
 pub fn call(req: &Value) -> Result<Value> {
     static QUEUES: OnceLock<Mutex<Vec<Queue>>> = OnceLock::new();
     let mut queues = QUEUES.get_or_init(Default::default).lock().unwrap();
@@ -318,6 +335,9 @@ pub fn call(req: &Value) -> Result<Value> {
     }
     if what == "after" {
         return Ok(after(req));
+    }
+    if what == "folderAfter" {
+        return Ok(folder_after(req));
     }
     let q = req["queue"].as_u64().and_then(|i| queues.get_mut(i as usize)).context("no such queue")?;
     match what {

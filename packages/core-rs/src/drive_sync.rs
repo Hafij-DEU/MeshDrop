@@ -10,7 +10,9 @@ use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::ErrorKind;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, UNIX_EPOCH};
@@ -30,17 +32,17 @@ fn plural(n: usize) -> &'static str {
 
 // ---- the folder on this PC ------------------------------------------------------------------------
 
-struct Found {
-    path: PathBuf,
-    rel: String,
+pub(crate) struct Found {
+    pub path: PathBuf,
+    pub rel: String,
     size: u64,
     /// `size:mtime in ms`; what the rule remembers of a file it has handled.
     signature: String,
 }
 
-/// Every file below `root` (no links), and whether all of it could be read: a file missing from an
+/// Every file below `root` (no links; hidden and `.part` ones only with `hidden`), and whether all of it could be read: a file missing from an
 /// incomplete scan is not a deleted file.
-fn scan(root: &Path) -> (Vec<Found>, bool) {
+pub(crate) fn scan(root: &Path, hidden: bool) -> (Vec<Found>, bool) {
     let (mut found, mut complete) = (Vec::new(), true);
     let mut dirs = vec![root.to_path_buf()];
     while let Some(dir) = dirs.pop() {
@@ -53,6 +55,11 @@ fn scan(root: &Path) -> (Vec<Found>, bool) {
         };
         for entry in entries {
             let looked = entry.and_then(|e| {
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                if !hidden && (name.starts_with('.') || name.ends_with(".part")) {
+                    return Ok(());
+                }
                 let kind = e.file_type()?;
                 if kind.is_dir() {
                     dirs.push(e.path());
@@ -83,7 +90,7 @@ fn mass_delete(level: &str, gone: usize, tracked: usize) -> bool {
 // ---- the folder on Drive --------------------------------------------------------------------------
 
 /// Drive's folders as far as this round has looked, by id.
-struct Remote<'a> {
+pub(crate) struct Remote<'a> {
     token: &'a (dyn Fn() -> String + Sync),
     root: String,
     listings: HashMap<String, Listing>,
@@ -92,11 +99,11 @@ struct Remote<'a> {
 }
 
 impl<'a> Remote<'a> {
-    fn new(root: &str, token: &'a (dyn Fn() -> String + Sync)) -> Remote<'a> {
+    pub fn new(root: &str, token: &'a (dyn Fn() -> String + Sync)) -> Remote<'a> {
         Remote { token, root: root.into(), listings: HashMap::new(), dirs: HashMap::new() }
     }
 
-    async fn listing(&mut self, id: &str) -> Result<&mut Listing> {
+    pub async fn listing(&mut self, id: &str) -> Result<&mut Listing> {
         if !self.listings.contains_key(id) {
             let all = list(&json!({ "token": (self.token)(), "parentId": id, "natural": true })).await?;
             let mut by_name = Listing::new();
@@ -108,8 +115,12 @@ impl<'a> Remote<'a> {
         Ok(self.listings.get_mut(id).expect("just listed"))
     }
 
+    pub fn know(&mut self, dir: &str, id: &str) {
+        self.dirs.insert(format!("/{dir}"), id.into());
+    }
+
     /// The folder for `dir` (a path below the root), made when it is not there.
-    async fn ensure(&mut self, dir: &str) -> Result<String> {
+    pub async fn ensure(&mut self, dir: &str) -> Result<String> {
         let (mut id, mut at) = (self.root.clone(), String::new());
         for part in dir.split('/').filter(|p| !p.is_empty()) {
             at = format!("{at}/{part}");
@@ -156,8 +167,9 @@ impl<'a> Remote<'a> {
     }
 }
 
-/// Whether one of the files Drive has under this name is this very file (same size and checksum).
-async fn on_drive(path: &Path, size: u64, same_name: &[Value]) -> Result<bool> {
+/// Whether one of the files Drive has under this name is this very file (same size and checksum): the
+/// checksum that says so.
+pub(crate) async fn on_drive(path: &Path, size: u64, same_name: &[Value]) -> Result<Option<(&'static str, String)>> {
     let same_size: Vec<&Value> = same_name.iter().filter(|f| f["size"].as_u64() == Some(size)).collect();
     // MD5 only for the files that have no SHA-256
     for (algo, key) in [("sha256", "sha256Checksum"), ("md5", "md5Checksum")] {
@@ -165,11 +177,11 @@ async fn on_drive(path: &Path, size: u64, same_name: &[Value]) -> Result<bool> {
         if !sums.is_empty() {
             let mine = digest(&File::open(path)?, algo).await?;
             if sums.iter().any(|s| s.eq_ignore_ascii_case(&mine)) {
-                return Ok(true);
+                return Ok(Some((algo, mine)));
             }
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 /// `name (2).ext`, or the next number that is free.
@@ -184,9 +196,11 @@ fn numbered(name: &str, listing: &Listing) -> String {
 // ---- one round ------------------------------------------------------------------------------------
 
 #[derive(Default)]
-struct News {
-    checked: usize,
-    total: usize,
+pub(crate) struct News {
+    pub checked: usize,
+    pub total: usize,
+    /// Folders found or made on Drive, by path: their ids (`drive_folder`).
+    pub made: Map<String, Value>,
     /// `{rel, signature, path, parentId, fileName?, updateId?}`: to be queued by the app.
     uploads: Vec<Value>,
     /// Files that are on Drive already, by path: their signatures.
@@ -196,11 +210,25 @@ struct News {
     end: Option<Value>,
 }
 
-struct Job {
+pub(crate) struct Job {
     token: Mutex<String>,
     news: Mutex<News>,
     ended: Notify,
     cancelled: AtomicBool,
+}
+
+impl Job {
+    pub fn token(&self) -> String {
+        self.token.lock().unwrap().clone()
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    pub fn news<R>(&self, f: impl FnOnce(&mut News) -> R) -> R {
+        f(&mut self.news.lock().unwrap())
+    }
 }
 
 struct Rule {
@@ -219,8 +247,8 @@ fn warning(files: &[String], tracked: usize, reason: String) -> Value {
 
 /// `{message, changed, pendingDelete?, clearPending?, finished?}`; None when it was stopped.
 async fn round(j: &Job, r: Rule) -> Result<Option<Value>> {
-    let stopped = || j.cancelled.load(Ordering::SeqCst);
-    let token = || j.token.lock().unwrap().clone();
+    let stopped = || j.stopped();
+    let token = || j.token();
     let mirror = r.mode == "mirror";
     if !r.local.is_dir() {
         if mirror && !r.synced.is_empty() {
@@ -234,7 +262,7 @@ async fn round(j: &Job, r: Rule) -> Result<Option<Value>> {
         anyhow::bail!("Live Sync folder is unavailable.");
     }
     let root = r.local.clone();
-    let (found, complete) = tokio::task::spawn_blocking(move || scan(&root)).await?;
+    let (found, complete) = tokio::task::spawn_blocking(move || scan(&root, true)).await?;
     j.news.lock().unwrap().total = found.len();
     let mut drive = Remote::new(&r.drive, &token);
     let mut tracked: HashSet<&str> = r.synced.keys().map(String::as_str).collect();
@@ -258,7 +286,7 @@ async fn round(j: &Job, r: Rule) -> Result<Option<Value>> {
         let same_name: Vec<Value> = listing.get(name).into_iter().flatten().filter(|f| f["isFolder"] != true).cloned().collect();
         let there = match on_drive(&f.path, f.size, &same_name).await {
             Err(_) if !f.path.exists() => continue, // deleted meanwhile: the next round sees it
-            r => r?,
+            r => r?.is_some(),
         };
         if stopped() {
             return Ok(None);
@@ -342,7 +370,6 @@ fn jobs() -> &'static Mutex<HashMap<u64, Arc<Job>>> {
 
 /// `{token, localPath, driveFolderId, mode, protection, synced, queued: [[folder id, path]]}`: a job's number.
 fn start(a: &Value) -> Result<Value> {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
     let pair = |v: &Value| Some((v[0].as_str()?.to_owned(), v[1].as_str()?.to_owned()));
     let rule = Rule {
         local: need(a, "localPath")?.into(),
@@ -352,11 +379,20 @@ fn start(a: &Value) -> Result<Value> {
         synced: a["synced"].as_object().cloned().unwrap_or_default(),
         queued: a["queued"].as_array().into_iter().flatten().filter_map(pair).collect(),
     };
-    let job = Arc::new(Job { token: Mutex::new(need(a, "token")?.into()), news: Mutex::default(), ended: Notify::new(), cancelled: AtomicBool::new(false) });
+    begin(a.clone(), |j, _| Box::pin(async move { round(&j, rule).await }))
+}
+
+type Running = Pin<Box<dyn Future<Output = Result<Option<Value>>> + Send>>;
+
+/// Runs `work` with a new job, for `driveSyncWait` and `driveSyncStop`: its number.
+pub(crate) fn begin(a: Value, work: impl FnOnce(Arc<Job>, Value) -> Running) -> Result<Value> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let job = Arc::new(Job { token: Mutex::new(need(&a, "token")?.into()), news: Mutex::default(), ended: Notify::new(), cancelled: AtomicBool::new(false) });
     let id = NEXT.fetch_add(1, Ordering::SeqCst);
     jobs().lock().unwrap().insert(id, job.clone());
+    let run = work(job.clone(), a);
     crate::runtime().spawn(async move {
-        let end = match round(&job, rule).await {
+        let end = match run.await {
             Ok(Some(end)) => end,
             Ok(None) => json!({ "stopped": true }),
             Err(e) => json!({ "error": e.to_string() }),
@@ -383,6 +419,7 @@ async fn wait(a: &Value) -> Result<Value> {
     Ok(json!({
         "checked": n.checked, "total": n.total, "end": end,
         "uploads": std::mem::take(&mut n.uploads), "synced": std::mem::take(&mut n.synced), "dropped": std::mem::take(&mut n.dropped),
+        "made": std::mem::take(&mut n.made),
     }))
 }
 
@@ -447,7 +484,7 @@ mod tests {
         }
         std::os::unix::fs::symlink("a", dir.join("link")).unwrap();
         let names = || {
-            let (f, complete) = scan(&dir);
+            let (f, complete) = scan(&dir, true);
             let mut n: Vec<String> = f.into_iter().map(|f| f.rel).collect();
             n.sort();
             (n.join(" "), complete)
