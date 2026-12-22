@@ -3,7 +3,7 @@
 //! which answers when something changed (so the session address is saved and progress shows).
 //!
 //! Methods (`call`): driveStart, driveWait, driveStop, driveList, driveFolder, driveTrash, driveHash,
-//! and those of drive_auth.rs (accounts and sign-in).
+//! and those of drive_auth.rs (accounts and sign-in) and drive_sync.rs (Live Sync).
 
 use anyhow::{anyhow, bail, Context, Result};
 use bytes::Bytes;
@@ -722,7 +722,7 @@ async fn sums(j: &Job, id: &str) -> Value {
     }
 }
 
-async fn digest(f: &File, algo: &str) -> Result<String, Fail> {
+pub(crate) async fn digest(f: &File, algo: &str) -> Result<String, Fail> {
     use md5::Digest;
     let mut sha = ring::digest::Context::new(&ring::digest::SHA256);
     let mut md = md5::Md5::new();
@@ -862,7 +862,7 @@ pub(crate) async fn ask(method: &str, url: &str, token: &str, body: Option<Value
 }
 
 /// `{token, parentId, search?, foldersOnly?, shared?, natural?}`: every match, folders first.
-async fn list(a: &Value) -> Result<Value> {
+pub(crate) async fn list(a: &Value) -> Result<Value> {
     let token = need(a, "token")?;
     let mut q = match text(a, "search").map(str::trim).filter(|s| !s.is_empty()) {
         Some(s) => format!("trashed = false and name contains '{}'", quoted(s)),
@@ -892,7 +892,7 @@ async fn list(a: &Value) -> Result<Value> {
 }
 
 /// `{token, name, parentId, find?}`: makes the folder; with `find`, only when there is none of that name.
-async fn folder(a: &Value) -> Result<Value> {
+pub(crate) async fn folder(a: &Value) -> Result<Value> {
     if a.get("find") == Some(&json!(true)) {
         let q = format!("mimeType = '{FOLDER_MIME}' and name = '{}' and '{}' in parents and trashed = false", quoted(need(a, "name")?), quoted(text(a, "parentId").unwrap_or("root")));
         let v = ask("GET", &api(&format!("files?q={}&fields={}&pageSize=1", enc(&q), enc("files(id,name)"))), need(a, "token")?, None, "Drive list failed").await?;
@@ -905,7 +905,7 @@ async fn folder(a: &Value) -> Result<Value> {
 }
 
 /// `{token, ids}`: moves them to Trash, eight at a time.
-async fn trash(a: &Value) -> Result<Value> {
+pub(crate) async fn trash(a: &Value) -> Result<Value> {
     let token = need(a, "token")?.to_owned();
     let ids: Vec<String> = a["ids"].as_array().map(|l| l.iter().filter_map(|v| v.as_str().map(Into::into)).collect()).unwrap_or_default();
     let all = ids.len();
@@ -943,6 +943,9 @@ async fn hashes(a: &Value) -> Result<Value> {
 
 pub async fn call(m: &str, a: &Value) -> Result<Value> {
     if let Some(r) = crate::drive_auth::call(m, a).await {
+        return r;
+    }
+    if let Some(r) = crate::drive_sync::call(m, a).await {
         return r;
     }
     match m {

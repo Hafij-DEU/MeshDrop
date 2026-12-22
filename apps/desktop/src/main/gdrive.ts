@@ -223,6 +223,23 @@ interface FolderUpload {
   paused?: boolean;
 }
 
+/** What a Live Sync round in the core found since the last look. */
+interface SyncNews {
+  checked: number;
+  total: number;
+  uploads: Array<{ rel: string; signature: string; path: string; parentId: string; fileName?: string; updateId?: string }>;
+  synced: Record<string, string>;
+  dropped: string[];
+  end: null | {
+    message?: string;
+    changed?: boolean;
+    finished?: boolean;
+    clearPending?: boolean;
+    pendingDelete?: Omit<GDrivePendingDeleteWarning, 'detectedAt'>;
+    error?: string;
+  };
+}
+
 interface PersistedState {
   config: GDriveConfig;
   transfers: GDriveTransfer[];
@@ -2897,6 +2914,10 @@ export class GDriveManager {
         return this.getPublicState();
       }
       rule.lastStatus = 'Checking local files…';
+      if (inCore) {
+        await this.syncInCore(rule, label, report, onProgress);
+        return this.getPublicState();
+      }
       let localDirExists = false;
       try {
         localDirExists = (await stat(rule.localPath)).isDirectory();
@@ -3114,6 +3135,59 @@ export class GDriveManager {
     return this.getPublicState();
   }
 
+  /** One round in the core: queues the uploads it finds and keeps the rule's record of handled files. */
+  private async syncInCore(
+    rule: GDriveLiveRule, label: string, report: (message: string, changed: boolean) => void, onProgress?: (progress: GDriveUploadProgress) => void,
+  ): Promise<void> {
+    const synced = rule.synced ??= {};
+    const id = await coreAsync<number>('driveSyncStart', {
+      token: await this.getAccessToken(),
+      localPath: rule.localPath,
+      driveFolderId: rule.driveFolderId,
+      mode: rule.syncMode ?? 'update-keep-deleted',
+      protection: rule.deleteProtection ?? 'normal',
+      synced,
+      queued: this.state.transfers
+        .filter((t) => t.direction === 'upload' && (t.status === 'active' || t.status === 'paused'))
+        .map((t) => [t.driveId, t.localPath]),
+    });
+    let running = true;
+    try {
+      while (true) {
+        const token = await this.getAccessToken().catch(() => undefined);
+        const s = await coreAsync<SyncNews>('driveSyncWait', { id, ms: 500, token });
+        running = s.end === null;
+        if (this.stopped || !this.state.liveRules.includes(rule)) return;
+        for (const u of s.uploads) {
+          try {
+            this.queueFileUpload(
+              u.path, u.parentId, rule.deleteLocalAfter, rule.driveFolderName || 'My Drive',
+              `live:${rule.id}`, `Live Sync: ${label}`, rule.localPath, rule.driveFolderId,
+              undefined, { fileName: u.fileName, updateDriveFileId: u.updateId },
+            );
+          } catch (e) {
+            if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; // deleted meanwhile: the next round sees it
+            throw e;
+          }
+          synced[u.rel] = u.signature;
+        }
+        Object.assign(synced, s.synced);
+        for (const rel of s.dropped) delete synced[rel];
+        if (s.end?.error !== undefined) throw new Error(s.end.error);
+        if (s.end) {
+          if (s.end.pendingDelete) rule.pendingDelete = { ...s.end.pendingDelete, detectedAt: Date.now() };
+          else if (s.end.clearPending) delete rule.pendingDelete;
+          if (s.end.finished) rule.lastSyncAt = Date.now();
+          report(s.end.message ?? '', s.end.changed ?? false);
+          return;
+        }
+        if (s.total) onProgress?.({ phase: 'comparing', checked: s.checked, total: s.total });
+      }
+    } finally {
+      if (running) await coreAsync('driveSyncStop', { id });
+    }
+  }
+
   public async resolveLiveDeleteWarning(ruleId: string, confirmTrash: boolean): Promise<GDrivePublicState> {
     const rule = this.state.liveRules.find((r) => r.id === ruleId);
     if (!rule || !rule.pendingDelete) return this.getPublicState();
@@ -3138,10 +3212,13 @@ export class GDriveManager {
     this.save();
 
     let trashed = 0;
+    if (inCore) {
+      trashed = (await coreAsync<{ trashed: number }>('driveTrashPaths', { token: await this.getAccessToken(), driveFolderId: rule.driveFolderId, rels: pending.files })).trashed;
+    }
     const listings = new Map<string, Map<string, GDriveFile[]>>();
     const targetIds: string[] = [];
 
-    for (const rel of pending.files) {
+    for (const rel of inCore ? [] : pending.files) {
       try {
         const relDir = dirname(rel) === '.' ? '' : dirname(rel);
         const parts = relDir.split(/[\\/]/).filter(Boolean);
@@ -3172,16 +3249,12 @@ export class GDriveManager {
       }
     }
 
-    if (inCore && targetIds.length) {
-      trashed = (await coreAsync<{ trashed: number }>('driveTrash', { token: await this.getAccessToken(), ids: targetIds })).trashed;
-    } else {
-      const BATCH = 10;
-      for (let i = 0; i < targetIds.length; i += BATCH) {
-        const slice = targetIds.slice(i, i + BATCH);
-        const results = await Promise.allSettled(slice.map((id) => this.trashFile(id)));
-        for (const r of results) {
-          if (r.status === 'fulfilled') trashed++;
-        }
+    const BATCH = 10;
+    for (let i = 0; i < targetIds.length; i += BATCH) {
+      const slice = targetIds.slice(i, i + BATCH);
+      const results = await Promise.allSettled(slice.map((id) => this.trashFile(id)));
+      for (const r of results) {
+        if (r.status === 'fulfilled') trashed++;
       }
     }
 
