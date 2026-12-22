@@ -257,6 +257,15 @@ impl Discovery {
         self.0.table.lock().unwrap().clear();
     }
 
+    /// After a network change: re-binds on the current interfaces; manual peers stay (they never expire).
+    pub fn restart(&self) {
+        for t in self.0.tasks.lock().unwrap().drain(..) {
+            t.abort();
+        }
+        self.0.table.lock().unwrap().retain(|_, p| p.manual);
+        self.start();
+    }
+
     pub fn peers(&self) -> Vec<PeerInfo> {
         self.0.table.lock().unwrap().values().cloned().collect()
     }

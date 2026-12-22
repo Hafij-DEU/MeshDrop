@@ -1,5 +1,7 @@
 package io.github.hafijbge.meshdrop.engine.sync;
 
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -44,6 +46,26 @@ public interface SyncFolder {
 
     /** Moves a finished partial to `rel` (parents created; `rel` must be free) with modification time `mtime`. */
     void commitPartial(String name, String rel, long mtime) throws IOException;
+
+    /** Puts a finished download kept outside this folder at `rel`, as commitPartial does (the Rust core). */
+    default void commit(File data, String rel, long mtime) throws IOException {
+        String name = data.getName();
+        try (InputStream in = new FileInputStream(data); OutputStream out = writePartial(name, false)) {
+            byte[] buf = new byte[64 * 1024];
+            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+        }
+        commitPartial(name, rel, mtime);
+    }
+
+    /** The file at `rel` when it has a path this process can open, else null (use detachFd). */
+    default File localFile(String rel) {
+        return null;
+    }
+
+    /** A readable descriptor of the file at `rel` that the caller now owns and closes. */
+    default int detachFd(String rel) throws IOException {
+        throw new IOException("no descriptor for " + rel);
+    }
 
     /** Renames `rel` to `dest` inside the folder (parents created; `dest` must be free). */
     void move(String rel, String dest) throws IOException;

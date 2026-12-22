@@ -6,6 +6,7 @@
 //! second-screen addon: `{"op": ..., ...}` in, `{"ok": true, "value": ...}` or
 //! `{"ok": false, "error": "..."}` out.
 
+pub mod appfiles;
 pub mod books;
 pub mod bt;
 pub mod canonical;
@@ -1017,7 +1018,7 @@ pub fn dispatch(req: &Value) -> Result<Value> {
             let dir = PathBuf::from(s(req, "dir")?);
             let events: EventQueue = Arc::new(Mutex::new(Vec::new()));
             let ev = events.clone();
-            let uploads = guest::GuestUploads::new(PathBuf::from(s(req, "partial")?), PathBuf::from(s(req, "inbox")?), Box::new(move |e| ev.lock().unwrap().push(e)));
+            let uploads = guest::GuestUploads::new(PathBuf::from(s(req, "partial")?), Arc::new(inbox::Inbox::new(s(req, "inbox")?)), Box::new(move |e| ev.lock().unwrap().push(e)));
             let store = links::LinkStore::new(dir.join("links"), req.get("quotaBytes").and_then(Value::as_u64), None);
             let rooms = watch::WatchRooms::new(dir.join("watch"));
             let u2 = uploads.clone();
@@ -1065,7 +1066,7 @@ pub fn dispatch(req: &Value) -> Result<Value> {
             match s(req, "call")? {
                 "linkCreate" => {
                     let c = links::LinkCreate {
-                        files: req.get("files").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(PathBuf::from).collect()).unwrap_or_default(),
+                        files: req.get("files").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(|f| PathBuf::from(f).into()).collect()).unwrap_or_default(),
                         text: req.get("text").and_then(Value::as_str).map(str::to_string),
                         expires_in_ms: req.get("expiresInMs").and_then(Value::as_f64),
                         password: req.get("password").and_then(Value::as_str).map(str::to_string),
@@ -1152,7 +1153,7 @@ pub fn dispatch(req: &Value) -> Result<Value> {
         "guestServe" => {
             let events: EventQueue = Arc::new(Mutex::new(Vec::new()));
             let book = Arc::new(guest::GuestBook::default());
-            let shared: Vec<guest::SharedFile> = req.get("shared").and_then(Value::as_array).map(|a| a.iter().filter_map(|f| Some(guest::SharedFile { id: f["id"].as_str()?.into(), name: f["name"].as_str()?.into(), size: f["size"].as_u64()?, path: PathBuf::from(f["path"].as_str()?) })).collect()).unwrap_or_default();
+            let shared: Vec<guest::SharedFile> = req.get("shared").and_then(Value::as_array).map(|a| a.iter().filter_map(|f| Some(guest::SharedFile { id: f["id"].as_str()?.into(), name: f["name"].as_str()?.into(), size: f["size"].as_u64()?, path: PathBuf::from(f["path"].as_str()?), opener: None })).collect()).unwrap_or_default();
             let alias = s(req, "alias").unwrap_or("PC").to_string();
             let g = Arc::new(GuestEntry {
                 book: book.clone(),
@@ -1198,7 +1199,7 @@ pub fn dispatch(req: &Value) -> Result<Value> {
                 "open" => {
                     let (token, expires_at) = g.book.open(req.get("ttlMs").and_then(Value::as_u64));
                     let ev = g.events.clone();
-                    *g.uploads.lock().unwrap() = Some(guest::GuestUploads::new(g.partial.clone(), g.inbox.clone(), Box::new(move |e| ev.lock().unwrap().push(e))));
+                    *g.uploads.lock().unwrap() = Some(guest::GuestUploads::new(g.partial.clone(), Arc::new(inbox::Inbox::new(g.inbox.clone())), Box::new(move |e| ev.lock().unwrap().push(e))));
                     json!({ "token": token, "expiresAt": expires_at })
                 }
                 "end" => {

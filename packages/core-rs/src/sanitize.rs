@@ -103,13 +103,20 @@ pub fn split_ext(name: &str) -> (&str, &str) {
 
 /// `name`, or `stem (n).ext` for the smallest n >= 1 that does not exist in `dir`.
 pub fn unique_name(dir: &std::path::Path, name: &str) -> std::io::Result<String> {
+    unique_by(name, |c| match std::fs::symlink_metadata(dir.join(c)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+        Ok(_) => Ok(true),
+    })
+}
+
+/// The same for any place that can tell whether a name is `taken`.
+pub fn unique_by(name: &str, mut taken: impl FnMut(&str) -> std::io::Result<bool>) -> std::io::Result<String> {
     let (stem, ext) = split_ext(name);
     for n in 0u64.. {
         let c = if n == 0 { name.to_string() } else { format!("{stem} ({n}){ext}") };
-        match std::fs::symlink_metadata(dir.join(&c)) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(c),
-            Err(e) => return Err(e),
-            Ok(_) => {}
+        if !taken(&c)? {
+            return Ok(c);
         }
     }
     unreachable!()

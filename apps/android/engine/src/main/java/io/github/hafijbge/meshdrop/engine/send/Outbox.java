@@ -114,7 +114,7 @@ public final class Outbox {
                 for (Object c : (List<Object>) s.get("chunks")) chunks.add((String) c);
                 long size = ((Number) s.get("size")).longValue();
                 if (chunks.size() != Chunks.count(size)) return null;
-                e.sources.add(new SourceRec(((Number) s.get("fileId")).longValue(), (String) s.get("ref"), size, ((Number) s.get("mtimeMs")).longValue(), chunks));
+                e.sources.add(new SourceRec(((Number) s.get("fileId")).longValue(), (String) (s.get("ref") != null ? s.get("ref") : s.get("path")), size, ((Number) s.get("mtimeMs")).longValue(), chunks));
             }
             e.ctxExport = (String) m.get("ctxExport");
             e.lastError = (String) m.get("lastError");

@@ -99,6 +99,28 @@ fn from_parts(pkcs8: Vec<u8>, cert_der: Vec<u8>) -> Result<Identity> {
     Ok(Identity { device_id: device_id_of(&cert_der), key, pkcs8, cert_der })
 }
 
+/// An identity the app keeps itself (Android: the key is sealed by the Keystore), given in memory.
+#[derive(Clone)]
+pub struct GivenIdentity {
+    pub pkcs8: Vec<u8>,
+    pub cert_der: Vec<u8>,
+}
+
+impl std::fmt::Debug for GivenIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GivenIdentity(..)") // never the key
+    }
+}
+
+/// The identity from its parts; nothing is read from or written to disk.
+pub fn from_given(g: &GivenIdentity) -> Result<Identity> {
+    let id = from_parts(g.pkcs8.clone(), g.cert_der.clone())?;
+    if !x509::verify_cert(&id.cert_der, crate::canonical::public_point(&id.key)) {
+        bail!("the given identity cert does not match its key");
+    }
+    Ok(id)
+}
+
 /// Loads `<dir>/identity/{key.pem,cert.der}`, creating both on first run (neither file there).
 pub fn load_or_create(dir: &Path) -> Result<Identity> {
     let id_dir = dir.join("identity");

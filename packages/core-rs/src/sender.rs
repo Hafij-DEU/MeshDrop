@@ -229,7 +229,49 @@ impl Lan {
 pub enum SendItem {
     File(PathBuf),
     Dir(PathBuf),
+    /// A file the app opens itself (Android: a content URI); see `RefOpener`.
+    Ref(RefFile),
+    /// A folder of such files, walked by the app: paths below the folder, and its empty folders.
+    Tree { reference: String, name: String, files: Vec<RefFile>, empty_dirs: Vec<String> },
     Text { text: String, clipboard: bool },
+}
+
+/// `name`: the file's name, or its path below the folder of a `Tree`.
+#[derive(Clone, Debug)]
+pub struct RefFile {
+    pub reference: String,
+    pub name: String,
+    pub mime: String,
+}
+
+/// Opens the app's references for reading by position: the file and its modification time (ms).
+pub trait RefOpener: Send + Sync {
+    fn open(&self, reference: &str) -> std::io::Result<Arc<(File, f64)>>;
+}
+
+/// A source that is a reference ("content://…") and not a path.
+pub(crate) fn is_ref(path: &str) -> bool {
+    !path.starts_with('/') && path.contains("://")
+}
+
+fn open_source(path: &str, flags: i32, opener: Option<&dyn RefOpener>) -> R<(Arc<(File, f64)>, u64)> {
+    let f = if is_ref(path) {
+        opener.ok_or_else(|| SendError::Other(format!("cannot open {path} here")))?.open(path)?
+    } else {
+        let f = fs::OpenOptions::new().read(true).custom_flags(flags).open(path)?;
+        let mtime = mtime_ms(&f.metadata()?);
+        Arc::new((f, mtime))
+    };
+    let st = f.0.metadata()?;
+    if !st.is_file() {
+        return Err(SendError::Other(format!("not a regular file: {path}")));
+    }
+    Ok((f, st.len()))
+}
+
+/// The Java engine records whole milliseconds.
+fn same_mtime(recorded: f64, now: f64) -> bool {
+    recorded == now || (recorded.fract() == 0.0 && now.floor() == recorded)
 }
 
 #[derive(Clone, Debug)]
@@ -249,6 +291,19 @@ pub struct Prepared {
     text: Option<String>,
     clipboard: bool,
     sources: Vec<Source>,
+}
+
+impl Prepared {
+    /// What a held upload stores on the hub: ciphertext bytes (16 more per chunk) and frames.
+    pub fn hold_shape(&self) -> (u64, u64) {
+        let (mut bytes, mut frames) = (self.text.as_ref().map_or(0, |t| t.len() as u64), 4u64);
+        for f in &self.files {
+            let n = chunk::chunk_count(f.1);
+            bytes += f.1 + 16 * n;
+            frames += n + 1;
+        }
+        (bytes, frames)
+    }
 }
 
 fn mime_of(name: &str) -> &'static str {
@@ -292,13 +347,10 @@ fn mtime_ms(m: &fs::Metadata) -> f64 {
 }
 
 /// Whole-file SHA-256 plus one per chunk, failing if the file changes while read.
-fn hash_source(path: &Path, follow: bool, cancel: Option<&AtomicBool>) -> R<(String, Vec<String>, u64, f64)> {
-    let f = fs::OpenOptions::new().read(true).custom_flags(if follow { 0 } else { 0o400000 /* O_NOFOLLOW */ }).open(path)?;
-    let st = f.metadata()?;
-    if !st.is_file() {
-        return Err(SendError::Other(format!("not a regular file: {}", path.display())));
-    }
-    let (size, mtime) = (st.len(), mtime_ms(&st));
+fn hash_source(path: &str, follow: bool, cancel: Option<&AtomicBool>, opener: Option<&dyn RefOpener>) -> R<(String, Vec<String>, u64, f64)> {
+    // O_NOFOLLOW from libc: its value differs on arm64
+    let (opened, size) = open_source(path, if follow { 0 } else { libc::O_NOFOLLOW }, opener)?;
+    let (f, mtime) = (&opened.0, opened.1);
     let mut whole = Sha::new(&SHA256);
     let mut part = Sha::new(&SHA256);
     let mut chunks = Vec::new();
@@ -312,7 +364,7 @@ fn hash_source(path: &Path, follow: bool, cancel: Option<&AtomicBool>) -> R<(Str
         let want = (HASH_BUF as u64).min(size - pos).min(CHUNK_SIZE as u64 - pos % CHUNK_SIZE as u64) as usize;
         let n = f.read_at(&mut buf[..want], pos)?;
         if n == 0 {
-            return Err(SendError::SourceChanged(path.display().to_string()));
+            return Err(SendError::SourceChanged(path.to_string()));
         }
         whole.update(&buf[..n]);
         part.update(&buf[..n]);
@@ -322,8 +374,8 @@ fn hash_source(path: &Path, follow: bool, cancel: Option<&AtomicBool>) -> R<(Str
         }
     }
     let st2 = f.metadata()?;
-    if st2.len() != size || mtime_ms(&st2) != mtime {
-        return Err(SendError::SourceChanged(path.display().to_string()));
+    if st2.len() != size || (!is_ref(path) && mtime_ms(&st2) != mtime) {
+        return Err(SendError::SourceChanged(path.to_string()));
     }
     Ok((hex(whole.finish().as_ref()), chunks, size, mtime))
 }
@@ -349,22 +401,33 @@ fn name_str(p: &Path) -> R<String> {
 }
 
 /// Walks and hashes `items` (blocking file IO). Hashing stops with `Aborted` once `cancel` is set.
-pub fn prepare_items(items: &[SendItem], cancel: Option<&AtomicBool>) -> std::result::Result<Prepared, SendError> {
-    prepare(items, cancel)
+pub fn prepare_items(items: &[SendItem], cancel: Option<&AtomicBool>, opener: Option<&dyn RefOpener>) -> std::result::Result<Prepared, SendError> {
+    prepare(items, cancel, opener)
 }
 
-fn prepare(items: &[SendItem], cancel: Option<&AtomicBool>) -> R<Prepared> {
+fn prepare(items: &[SendItem], cancel: Option<&AtomicBool>, opener: Option<&dyn RefOpener>) -> R<Prepared> {
     if items.is_empty() {
         return Err(SendError::Other("nothing to send".into()));
     }
     let mut p = Prepared { items_key: String::new(), files: Vec::new(), dirs: Vec::new(), text: None, clipboard: false, sources: Vec::new() };
     fn add(p: &mut Prepared, abs: &Path, rel: String, follow: bool, cancel: Option<&AtomicBool>) -> R<()> {
-        let (sha, chunks, size, mtime) = hash_source(abs, follow, cancel)?;
+        let (sha, chunks, size, mtime) = hash_source(&name_str(abs)?, follow, cancel, None)?;
         let id = p.files.len() as u32;
         p.files.push((rel.clone(), size, mime_of(&rel).into(), sha));
         p.sources.push(Source { file_id: id, path: name_str(abs)?, size, mtime_ms: mtime, chunks });
         Ok(())
     }
+    let add_ref = |p: &mut Prepared, f: &RefFile, rel: String| -> R<()> {
+        if !is_ref(&f.reference) {
+            return Err(SendError::Other(format!("not a reference: {}", f.reference)));
+        }
+        let (sha, chunks, size, mtime) = hash_source(&f.reference, true, cancel, opener)?;
+        let id = p.files.len() as u32;
+        let mime = if f.mime.is_empty() { mime_of(&rel).to_string() } else { f.mime.clone() };
+        p.files.push((rel, size, mime, sha));
+        p.sources.push(Source { file_id: id, path: f.reference.clone(), size, mtime_ms: mtime, chunks });
+        Ok(())
+    };
     fn walk(p: &mut Prepared, abs: &Path, rel: &str, cancel: Option<&AtomicBool>) -> R<()> {
         let mut ents: Vec<(String, fs::FileType)> = Vec::new();
         for e in fs::read_dir(abs)? {
@@ -402,6 +465,17 @@ fn prepare(items: &[SendItem], cancel: Option<&AtomicBool>) -> R<Prepared> {
                 p.text = Some(text.clone());
                 p.clipboard |= *clipboard;
                 key_items.push(json!(["text", null, text, clipboard]));
+            }
+            SendItem::Ref(f) => {
+                key_items.push(json!(["file", f.reference, null, false]));
+                add_ref(&mut p, f, f.name.clone())?;
+            }
+            SendItem::Tree { reference, name, files, empty_dirs } => {
+                key_items.push(json!(["dir", reference, null, false]));
+                for f in files {
+                    add_ref(&mut p, f, format!("{name}/{}", f.name))?;
+                }
+                p.dirs.extend(empty_dirs.iter().map(|d| if d.is_empty() { name.clone() } else { format!("{name}/{d}") }));
             }
             SendItem::File(path) | SendItem::Dir(path) => {
                 let abs = abs_path(path);
@@ -535,9 +609,14 @@ fn valid_entry(x: &Value, sid: &str) -> bool {
         && x["sources"].as_array().is_some_and(|a| {
             a.iter().all(|s| {
                 let size = s["size"].as_u64();
-                s["fileId"].is_number() && s["path"].is_string() && s["mtimeMs"].is_number() && size.is_some() && s["chunks"].as_array().is_some_and(|c| c.len() as u64 == chunk::chunk_count(size.unwrap()) && c.iter().all(|h| h.as_str().is_some_and(hex64)))
+                s["fileId"].is_number() && source_path(s).is_some() && s["mtimeMs"].is_number() && size.is_some() && s["chunks"].as_array().is_some_and(|c| c.len() as u64 == chunk::chunk_count(size.unwrap()) && c.iter().all(|h| h.as_str().is_some_and(hex64)))
             })
         })
+}
+
+/// The Java engine writes a source's path or URI as `ref`.
+fn source_path(s: &Value) -> Option<&str> {
+    s["path"].as_str().or_else(|| s["ref"].as_str())
 }
 
 fn sources_of(e: &Value) -> Vec<Source> {
@@ -547,7 +626,7 @@ fn sources_of(e: &Value) -> Vec<Source> {
             a.iter()
                 .map(|s| Source {
                     file_id: s["fileId"].as_u64().unwrap_or(0) as u32,
-                    path: s["path"].as_str().unwrap_or_default().into(),
+                    path: source_path(s).unwrap_or_default().into(),
                     size: s["size"].as_u64().unwrap_or(0),
                     mtime_ms: s["mtimeMs"].as_f64().unwrap_or(0.0),
                     chunks: s["chunks"].as_array().map(|c| c.iter().filter_map(|h| h.as_str().map(String::from)).collect()).unwrap_or_default(),
@@ -592,6 +671,8 @@ pub struct SendOptions {
     /// Fail the session at once with this error after its outbox entry exists (the target is
     /// away: the entry waits to be resumed).
     pub fail_with: Option<String>,
+    /// Opens sources that are references and not paths.
+    pub opener: Option<Arc<dyn RefOpener>>,
 }
 
 #[derive(Debug, Clone)]
@@ -629,7 +710,7 @@ fn active() -> &'static Mutex<HashSet<String>> {
 /// Sends `items` to one device; never fails (the result says how it ended). With an outbox, the
 /// same items sent again after 'cancelled' or 'failed' resume the same session.
 pub async fn send_to(id: Arc<Identity>, t: &Target, items: &[SendItem], o: &SendOptions) -> SendResult {
-    let p = match tokio::task::block_in_place(|| prepare(items, o.cancel.as_deref())) {
+    let p = match tokio::task::block_in_place(|| prepare(items, o.cancel.as_deref(), o.opener.as_deref())) {
         Ok(p) => p,
         Err(SendError::Aborted) => return SendResult { device_id: t.device_id.clone(), status: "cancelled", session_id: String::new(), error: None },
         Err(e) => return SendResult { device_id: t.device_id.clone(), status: "failed", session_id: String::new(), error: Some(e.code()) },
@@ -742,6 +823,7 @@ impl SendOptions {
             burn: self.burn,
             print: self.print,
             fail_with: self.fail_with.clone(),
+            opener: self.opener.clone(),
         }
     }
 }
@@ -766,7 +848,7 @@ async fn run_session(t: &Target, lan: &Arc<dyn Transport>, mut entry: Value, o: 
             return Err(SendError::Other(e.clone()));
         }
         let sources = sources_of(&entry);
-        tokio::task::block_in_place(|| check_sources(&sources))?;
+        tokio::task::block_in_place(|| check_sources(&sources, o.opener.as_deref()))?;
         transfer(lan.clone(), &entry, ctx, sources, o).await
     }
     .await;
@@ -795,22 +877,26 @@ async fn run_session(t: &Target, lan: &Arc<dyn Transport>, mut entry: Value, o: 
     }
 }
 
-fn check_sources(sources: &[Source]) -> R<()> {
+fn check_sources(sources: &[Source], opener: Option<&dyn RefOpener>) -> R<()> {
     for s in sources {
-        let st = fs::metadata(&s.path).map_err(|_| SendError::SourceChanged(s.path.clone()))?;
-        if !st.is_file() || st.len() != s.size || mtime_ms(&st) != s.mtime_ms {
-            return Err(SendError::SourceChanged(s.path.clone()));
-        }
+        unchanged(s, opener)?;
     }
     Ok(())
 }
 
-fn read_chunk(src: &Source, index: u32) -> R<Vec<u8>> {
-    let f = File::open(&src.path)?;
-    let st = f.metadata()?;
-    if st.len() != src.size || mtime_ms(&st) != src.mtime_ms {
-        return Err(SendError::SourceChanged(src.path.clone()));
+/// Opens a source, failing with `SourceChanged` when it is gone or not what was hashed.
+fn unchanged(s: &Source, opener: Option<&dyn RefOpener>) -> R<Arc<(File, f64)>> {
+    let changed = || SendError::SourceChanged(s.path.clone());
+    let (f, len) = open_source(&s.path, 0, opener).map_err(|_| changed())?;
+    if len != s.size || !same_mtime(s.mtime_ms, f.1) {
+        return Err(changed());
     }
+    Ok(f)
+}
+
+fn read_chunk(src: &Source, index: u32, opener: Option<&dyn RefOpener>) -> R<Vec<u8>> {
+    let opened = unchanged(src, opener)?;
+    let f = &opened.0;
     let start = index as u64 * CHUNK_SIZE as u64;
     let len = (CHUNK_SIZE as u64).min(src.size - start) as usize;
     let mut buf = vec![0u8; len];
@@ -826,6 +912,7 @@ struct Shared {
     delays: Vec<u64>,
     cancel: Option<Arc<AtomicBool>>,
     stop: AtomicBool,
+    opener: Option<Arc<dyn RefOpener>>,
 }
 
 impl Shared {
@@ -865,7 +952,7 @@ async fn transfer(lan: Arc<dyn Transport>, entry: &Value, ctx: Context, sources:
     let sid = entry["sessionId"].as_str().unwrap_or_default().to_string();
     let timeout = o.timeout.unwrap_or(DEFAULT_TIMEOUT);
     let fin_timeout = o.finalize_timeout.unwrap_or(DEFAULT_FINALIZE_TIMEOUT);
-    let sh = Arc::new(Shared { lan, delays: o.retry_delays_ms.clone().unwrap_or(DEFAULT_RETRY_DELAYS.to_vec()), cancel: o.cancel.clone(), stop: AtomicBool::new(false) });
+    let sh = Arc::new(Shared { lan, delays: o.retry_delays_ms.clone().unwrap_or(DEFAULT_RETRY_DELAYS.to_vec()), cancel: o.cancel.clone(), stop: AtomicBool::new(false), opener: o.opener.clone() });
 
     // 1. offer: the stored offer, byte for byte
     let res = sh.call("POST", "offer", Bytes::from(entry["offer"].to_string()), Some("application/json"), timeout).await?;
@@ -953,7 +1040,7 @@ async fn transfer(lan: Arc<dyn Transport>, entry: &Value, ctx: Context, sources:
                     if sh.aborted() {
                         return Err(SendError::Aborted);
                     }
-                    let pt = tokio::task::block_in_place(|| read_chunk(&src, index as u32))?;
+                    let pt = tokio::task::block_in_place(|| read_chunk(&src, index as u32, sh.opener.as_deref()))?;
                     let ct = chunk::seal_chunk(&ctx, &sid, fid, index as u32, &pt)?;
                     drop(pt);
                     sh.call("PUT", &format!("chunk/{sid}/{fid}/{index}"), Bytes::from(ct), Some("application/octet-stream"), timeout).await?;

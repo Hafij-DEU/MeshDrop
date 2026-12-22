@@ -320,6 +320,20 @@ impl HubClient {
         }
     }
 
+    /// The network changed: the link may be half-open and announced old LAN addresses. Drops it and
+    /// connects again at once, with the backoff reset.
+    pub fn relink(&self) {
+        let was = self.state();
+        if self.0.stopped.load(Ordering::SeqCst) || matches!(was, "revoked" | "refused") {
+            return;
+        }
+        self.stop();
+        if was == "online" {
+            self.emit(json!({ "type": "offline" }));
+        }
+        self.start();
+    }
+
     fn live(&self, run: u64) -> bool {
         !self.0.stopped.load(Ordering::SeqCst) && self.0.run.load(Ordering::SeqCst) == run
     }
@@ -554,6 +568,10 @@ impl HubClient {
             }
             Err(c) => c,
         };
+        if !self.live(run) {
+            // stopped or relinked meanwhile: the state and the sender may already be the next link's
+            return LinkEnd::Closed(code);
+        }
         *self.0.tx.lock().unwrap() = None;
         self.fail_pending();
         if !matches!(self.state(), "revoked" | "refused") {

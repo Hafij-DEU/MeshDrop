@@ -37,14 +37,14 @@ public class GuestTest {
         if (engine != null) engine.stop();
     }
 
-    static final class Res {
-        int status;
-        String body;
-        String cookie;
-        String header;
+    public static final class Res {
+        public int status;
+        public String body;
+        public String cookie;
+        public String header;
     }
 
-    static Res http(String method, String url, Map<String, String> headers, byte[] body, String wantHeader) throws Exception {
+    public static Res http(String method, String url, Map<String, String> headers, byte[] body, String wantHeader) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setRequestMethod(method);
         for (Map.Entry<String, String> h : headers.entrySet()) c.setRequestProperty(h.getKey(), h.getValue());

@@ -49,7 +49,7 @@ public class MemberLinkTest {
             "const body = Buffer.concat(parts);",
             "console.log(JSON.stringify({ name: m.files[0].name, size: body.length, sha: (await import('node:crypto')).createHash('sha256').update(body).digest('hex'), text: m.text ?? null }));");
 
-    static String visit(String url, String password) throws Exception {
+    public static String visit(String url, String password) throws Exception {
         File js = new File(Files.createTempDirectory("visit").toFile(), "visit.mts");
         Files.write(js.toPath(), VISIT.getBytes(StandardCharsets.UTF_8));
         ProcessBuilder pb = new ProcessBuilder("node", js.getPath(), url, password).redirectErrorStream(true);

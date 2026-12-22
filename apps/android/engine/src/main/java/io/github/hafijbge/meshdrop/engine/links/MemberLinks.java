@@ -41,7 +41,7 @@ public final class MemberLinks {
         public final String url;
         public final long expiresAt;
 
-        Made(String id, String url, long expiresAt) {
+        public Made(String id, String url, long expiresAt) {
             this.id = id;
             this.url = url;
             this.expiresAt = expiresAt;

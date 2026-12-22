@@ -18,8 +18,7 @@
 
 use crate::localsend::{query, random_b64url, same};
 use crate::mesh::encode_uri_component;
-use crate::sanitize::{safe_rel_path, unique_name};
-use crate::uploads::{ensure_dir, land};
+use crate::sanitize::safe_rel_path;
 use anyhow::Result;
 use bytes::Bytes;
 use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full, StreamBody};
@@ -348,15 +347,15 @@ fn parse_offer(b: &Value) -> Result<(Vec<GuestFile>, Option<String>), GuestError
 /// free name once complete. Reject or end: partial data is deleted and further writes get 410.
 pub struct GuestUploads {
     pub partial_dir: PathBuf,
-    pub inbox_root: PathBuf,
+    pub inbox: Arc<crate::inbox::Inbox>,
     /// guest-offer, guest-file, guest-received, guest-rejected, guest-failed.
     on_event: Box<dyn Fn(Value) + Send + Sync>,
     offers: Mutex<HashMap<String, Offer>>,
 }
 
 impl GuestUploads {
-    pub fn new(partial_dir: PathBuf, inbox_root: PathBuf, on_event: Box<dyn Fn(Value) + Send + Sync>) -> Arc<GuestUploads> {
-        Arc::new(GuestUploads { partial_dir, inbox_root, on_event, offers: Mutex::new(HashMap::new()) })
+    pub fn new(partial_dir: PathBuf, inbox: Arc<crate::inbox::Inbox>, on_event: Box<dyn Fn(Value) + Send + Sync>) -> Arc<GuestUploads> {
+        Arc::new(GuestUploads { partial_dir, inbox, on_event, offers: Mutex::new(HashMap::new()) })
     }
 
     fn emit(&self, e: Value) {
@@ -554,7 +553,7 @@ impl GuestUploads {
         });
         let Some(Some(files)) = files else { return };
         let dir = self.partial_dir.join(id);
-        let (root, id2, dir2) = (self.inbox_root.clone(), id.to_string(), dir.clone());
+        let (inbox, dir2) = (self.inbox.clone(), dir.clone());
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<PathBuf>();
         let job = tokio::task::spawn_blocking(move || -> std::result::Result<Vec<PathBuf>, (Vec<PathBuf>, String)> {
             let mut tops: HashMap<String, String> = HashMap::new(); // a folder's top name -> its free name in the inbox
@@ -563,11 +562,11 @@ impl GuestUploads {
                 let mut parts: Vec<String> = f.rel.split('/').map(String::from).collect();
                 let base = parts.pop().unwrap_or_default();
                 if !parts.is_empty() {
-                    let top = tops.entry(parts[0].clone()).or_insert_with(|| unique_name(&root, &parts[0]).unwrap_or_else(|_| parts[0].clone())).clone();
+                    let top = tops.entry(parts[0].clone()).or_insert_with(|| inbox.free_top(&parts[0]).unwrap_or_else(|_| parts[0].clone())).clone();
                     parts[0] = top;
                 }
                 let refs: Vec<&str> = parts.iter().map(String::as_str).collect();
-                let r = ensure_dir(&root, &refs).and_then(|d| land(&dir2.join(i.to_string()), &d, &base));
+                let r = inbox.land(&dir2.join(i.to_string()), &refs, &base, f.ftype.as_deref().unwrap_or_default());
                 match r {
                     Ok(p) => {
                         let _ = tx.send(p.clone());
@@ -579,7 +578,6 @@ impl GuestUploads {
                     }
                 }
             }
-            let _ = id2;
             Ok(landed)
         });
         let mut paths = vec![];
@@ -617,7 +615,7 @@ impl GuestUploads {
                     _ => (paths, "error".into()),
                 };
                 for p in landed {
-                    let _ = tokio::fs::remove_file(p).await;
+                    self.inbox.unland(&p);
                 }
                 self.with(id, |o| o.status = "failed");
                 let _ = tokio::fs::remove_dir_all(&dir).await;
@@ -875,12 +873,39 @@ impl Room {
 
 // ---- the server ---------------------------------------------------------------------------------
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct SharedFile {
     pub id: String,
     pub name: String,
     pub size: u64,
     pub path: PathBuf,
+    /// Opens `path` when it is the app's reference and not a path.
+    pub opener: Option<Arc<dyn crate::sender::RefOpener>>,
+}
+
+impl SharedFile {
+    async fn body(&self, start: u64, len: u64) -> std::io::Result<Body> {
+        let Some(o) = self.opener.clone() else { return file_body(&self.path, start, len).await };
+        let reference = self.path.to_string_lossy().into_owned();
+        let opened = tokio::task::spawn_blocking(move || o.open(&reference)).await.map_err(std::io::Error::other)??;
+        // read by position: the open file is shared with other requests
+        let s = futures_util::stream::unfold((opened, start, len), |(f, at, left)| async move {
+            if left == 0 {
+                return None;
+            }
+            let n = left.min(256 * 1024);
+            let f2 = f.clone();
+            let read = tokio::task::spawn_blocking(move || {
+                let mut buf = vec![0u8; n as usize];
+                std::os::unix::fs::FileExt::read_exact_at(&f2.0, &mut buf, at).map(|_| buf)
+            });
+            match read.await.map_err(std::io::Error::other).and_then(|r| r) {
+                Ok(buf) => Some((Ok(Frame::data(Bytes::from(buf))), (f, at + n, left - n))),
+                Err(e) => Some((Err(e), (f, at, 0))),
+            }
+        });
+        Ok(StreamBody::new(s).boxed_unsync())
+    }
 }
 
 /// Another set of routes on the guest server (watch parties, /w/): the request back when not taken.
@@ -966,7 +991,7 @@ async fn serve_file(req: &Req, f: &SharedFile) -> Resp {
     if len == 0 {
         return b.body(full(Bytes::new())).unwrap();
     }
-    match file_body(&f.path, start, len).await {
+    match f.body(start, len).await {
         Ok(body) => b.body(body).unwrap(),
         Err(_) => json_resp(404, &json!({ "error": "not-found" })),
     }

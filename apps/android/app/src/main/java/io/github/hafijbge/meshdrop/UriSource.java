@@ -7,6 +7,7 @@ import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
+import io.github.hafijbge.meshdrop.engine.send.FdSource;
 import io.github.hafijbge.meshdrop.engine.send.PathSource;
 import io.github.hafijbge.meshdrop.engine.send.Source;
 import java.io.FileInputStream;
@@ -20,7 +21,7 @@ import java.util.List;
  * A picked or shared content URI as a Source: read by position through the descriptor's FileChannel,
  * never whole. Folders are SAF trees walked like the Node sender (sorted, empty folders listed).
  */
-final class UriSource implements Source {
+final class UriSource implements FdSource {
     private final Context ctx;
     private final Uri uri;
     private String name;
@@ -97,6 +98,17 @@ final class UriSource implements Source {
         FileInputStream in = new ParcelFileDescriptor.AutoCloseInputStream(pfd);
         FileChannel ch = in.getChannel();
         return ch;
+    }
+
+    @Override
+    public int detachFd() throws IOException {
+        try {
+            ParcelFileDescriptor pfd = ctx.getContentResolver().openFileDescriptor(uri, "r");
+            if (pfd == null) throw new IOException("cannot open " + uri);
+            return pfd.detachFd();
+        } catch (SecurityException | IllegalArgumentException e) {
+            throw new IOException("no access to " + uri, e);
+        }
     }
 
     @Override

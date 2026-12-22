@@ -276,14 +276,14 @@ impl Receiver {
         self.require_owned(&sid, peer)?;
         let fid = u32::try_from(fid).map_err(|_| Fail::Inbox(InboxError::ChunkRange(format!("unknown fileId {fid}"))))?;
         let was_done = blocking(|| self.o.inbox.is_done(&sid, fid))?;
-        let path = match blocking(|| self.o.inbox.finalize(&sid, fid)) {
+        let rel = match blocking(|| self.o.inbox.finalize(&sid, fid)) {
             Err(InboxError::Incomplete(_)) => return Err(Fail::Http(409, "incomplete")),
             r => r?,
         };
         if !was_done {
-            self.emit(json!({ "type": "file", "sessionId": sid, "from": peer, "fileId": fid, "path": path.display().to_string() }));
+            self.emit(json!({ "type": "file", "sessionId": sid, "from": peer, "fileId": fid, "path": blocking(|| self.o.inbox.locate(&rel)).display().to_string() }));
         }
-        Ok(reply(200, Some(json!({ "path": self.o.inbox.relative(&path) }))))
+        Ok(reply(200, Some(json!({ "path": rel }))))
     }
 
     async fn finish(&self, peer: &str, seg: &[&str]) -> R<Response> {
@@ -302,14 +302,14 @@ impl Receiver {
         }
         let s = self.require_owned(&sid, peer)?;
         let done = blocking(|| self.o.inbox.completed(&sid))?;
-        let mut abs = Vec::new();
+        let mut files: Vec<String> = Vec::new();
         for f in &s.manifest.files {
             if !done.contains(&f.file_id) {
                 return Err(Fail::Http(409, "incomplete"));
             }
-            abs.push(blocking(|| self.o.inbox.finalize(&sid, f.file_id))?);
+            files.push(blocking(|| self.o.inbox.finalize(&sid, f.file_id))?);
         }
-        let files: Vec<String> = abs.iter().map(|p| self.o.inbox.relative(p)).collect();
+        let abs: Vec<std::path::PathBuf> = blocking(|| files.iter().map(|r| self.o.inbox.locate(r)).collect());
         blocking(|| self.o.inbox.finalize_dirs(&sid))?;
         blocking(|| self.o.inbox.mark_finished(&sid, peer, &files))?;
         let mut ev = json!({ "type": "received", "sessionId": sid, "from": peer, "files": abs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>() });

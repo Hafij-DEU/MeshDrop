@@ -8,7 +8,7 @@ import java.util.Map;
 /**
  * The MeshDrop core in Rust (packages/core-rs, the engine the desktop app uses), reached through JNI.
  * Every request is the same JSON the desktop addon takes ({op, ...args}). On Android the library is
- * libmeshdrop_native.so (apps/android/rust-core links the core in); JVM tests point the system property
+ * libmeshdrop_native.so (apps/android/rust-core, which does not link the core in yet); JVM tests point the system property
  * meshdrop.rustcore at a host build. Without the library, or with -Dmeshdrop.rust=off, callers fall back
  * to the Java engine.
  */
@@ -79,8 +79,27 @@ public final class RustCore {
         Object r = Json.parse(call(Json.stringify(req)));
         if (!(r instanceof Map)) throw new IOException("rust core: bad answer");
         Map<?, ?> m = (Map<?, ?>) r;
-        if (!Boolean.TRUE.equals(m.get("ok"))) throw new IOException(String.valueOf(m.get("error")));
-        return m.get("value");
+        return value(m);
+    }
+
+    /** An error of the core that has a name (UnknownDeviceError...) and data. */
+    public static final class CoreException extends IOException {
+        public final String name;
+        public final Object data;
+
+        CoreException(String message, String name, Object data) {
+            super(message);
+            this.name = name;
+            this.data = data;
+        }
+    }
+
+    /** The value of an answer {ok, value | error, name?, data?}, or its error thrown. */
+    static Object value(Map<?, ?> m) throws IOException {
+        if (Boolean.TRUE.equals(m.get("ok"))) return m.get("value");
+        String error = String.valueOf(m.get("error"));
+        if (m.get("name") instanceof String) throw new CoreException(error, (String) m.get("name"), m.get("data"));
+        throw new IOException(error);
     }
 
     /** Arguments as key, value, key, value… */

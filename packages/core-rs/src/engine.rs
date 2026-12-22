@@ -28,7 +28,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const DEFAULT_MESH_PORT: u16 = 53318;
 const MAX_ALIAS_CHARS: usize = 64;
@@ -37,6 +37,9 @@ const SYNC_INTERVAL: Duration = Duration::from_secs(60);
 const SYNC_DEBOUNCE: Duration = Duration::from_millis(2000);
 const SCAN_MAX_ADDRESSES: usize = 512;
 const PAIR_TIMEOUT: Duration = Duration::from_millis(5000);
+/// While idle, periodic work runs this rarely.
+const IDLE_SYNC: Duration = Duration::from_secs(15 * 60);
+const IDLE_REPROBE: Duration = Duration::from_secs(5 * 60);
 const REPROBE_TIMEOUT: Duration = Duration::from_millis(2000);
 const DEVICE_TYPES: [&str; 3] = ["desktop", "mobile", "headless"];
 const PULL_INTERVAL_MS: u64 = 60_000;
@@ -476,6 +479,10 @@ pub struct DiscoveryOverrides {
 #[derive(Debug, Clone)]
 pub struct EngineOptions {
     pub home: Option<PathBuf>,
+    /// The identity (`{keyPkcs8, certDer}`, base64) when the app keeps it; None: files under `home`.
+    pub identity: Option<crate::identity::GivenIdentity>,
+    /// Finished files go to the app (`appfiles`); `inbox` then only holds partial data.
+    pub inbox_sink: bool,
     pub inbox: Option<PathBuf>,
     pub backup_dir: Option<PathBuf>,
     pub port: Option<u16>,
@@ -494,6 +501,10 @@ pub struct EngineOptions {
     pub hub_backoff_ms: Option<Vec<u64>>,
     pub hub_failback_ms: Option<u64>,
     pub hub_drain_ms: Option<u64>,
+    /// Re-probe paired devices this often and forget those that are gone (None: only on start).
+    pub manual_reprobe_ms: Option<u64>,
+    /// Poll the home folder every second for what the CLI wrote (invites, joins, hub requests).
+    pub cli_poll: bool,
     pub allow_loopback_hub_urls: bool,
     /// The LAN guest server's port (default 53320); `guest_off`: no guest server.
     pub guest_port: Option<u16>,
@@ -537,8 +548,18 @@ impl EngineOptions {
             }),
             _ => Some(DiscoveryOverrides::default()),
         };
+        let identity = match v.get("identity") {
+            None | Some(Value::Null) => None,
+            Some(i) => {
+                use base64::Engine as _;
+                let part = |k: &str| i.get(k).and_then(Value::as_str).and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok()).ok_or_else(|| anyhow!("invalid identity.{k}"));
+                Some(crate::identity::GivenIdentity { pkcs8: part("keyPkcs8")?, cert_der: part("certDer")? })
+            }
+        };
         Ok(EngineOptions {
             home: path("home"),
+            identity,
+            inbox_sink: v.get("inboxSink") == Some(&json!(true)),
             inbox: path("inbox"),
             backup_dir: path("backupDir"),
             port,
@@ -558,6 +579,8 @@ impl EngineOptions {
             hub_backoff_ms: v.get("hubBackoffMs").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).collect()),
             hub_failback_ms: v.get("hubFailbackMs").and_then(Value::as_u64),
             hub_drain_ms: v.get("hubDrainMs").and_then(Value::as_u64),
+            manual_reprobe_ms: v.get("manualReprobeMs").and_then(Value::as_u64).filter(|ms| *ms > 0),
+            cli_poll: v.get("cliPoll") != Some(&json!(false)),
             allow_loopback_hub_urls: v.get("allowLoopbackHubUrls").and_then(Value::as_bool).unwrap_or(false),
             guest_port: v.pointer("/guest/port").and_then(Value::as_u64).map(|p| p as u16),
             guest_off: v.get("guest") == Some(&json!(false)),
@@ -640,6 +663,8 @@ pub struct Engine {
     stream_on: AtomicBool,
     /// LAN addresses the app set (its `lanAddrs` option, re-read on start); overrides the options.
     lan_set: RwLock<Option<Vec<Addr>>>,
+    /// Idle (a phone's screen is off): periodic work slows down; receiving and the hub link do not.
+    idle: AtomicBool,
     guest: Arc<GuestState>,
     watch_rooms: std::sync::OnceLock<Arc<crate::watch::WatchRooms>>,
     watch_handler: std::sync::OnceLock<Arc<crate::watch::WatchHandler>>,
@@ -679,7 +704,10 @@ impl Engine {
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
         b.create(&home)?;
-        let id = Arc::new(crate::identity::load_or_create(&home)?);
+        let id = Arc::new(match &opts.identity {
+            Some(g) => crate::identity::from_given(g)?,
+            None => crate::identity::load_or_create(&home)?,
+        });
         let mesh: MeshCell = Arc::new(RwLock::new(MembershipStore::load(&home)?.map(Arc::new)));
         let root_key = if crate::rootkey::has_root_key(&home) { Some(crate::rootkey::load_or_create_root_key(&home)?) } else { None };
         let trust = Arc::new(LiveTrust::open(&home.join("trust.json"))?);
@@ -687,10 +715,21 @@ impl Engine {
         let alias = truncate_alias(&opts.alias.clone().unwrap_or_else(host_name));
         Ok(Arc::new_cyclic(|me| Engine {
             trust_source: Arc::new(EngineTrust { mesh: mesh.clone(), manual: trust.clone() }),
-            inbox: Arc::new(Inbox::new(&inbox_dir)),
+            inbox: Arc::new(if opts.inbox_sink {
+                let me = me.clone();
+                Inbox::with_sink(&inbox_dir, Arc::new(crate::appfiles::AppSink(Box::new(move || me.upgrade().and_then(|e: Arc<Engine>| e.requester())))))
+            } else {
+                Inbox::new(&inbox_dir)
+            }),
             outbox: Arc::new(Outbox::new(home.join("outbox"))),
             manual_file: home.join("manual-peers.json"),
-            sync_store: Arc::new(SyncStore::new(&home)),
+            sync_store: {
+                let me = me.clone();
+                Arc::new(sync::SyncStore::with_opener(&home, Box::new(move |folder| {
+                    let emit = me.upgrade().and_then(|e: Arc<Engine>| e.requester())?;
+                    Some(Arc::new(crate::appfiles::AppTree { emit, folder: folder.into() }) as Arc<dyn sync::SyncTree>)
+                })))
+            },
             relay_store: Arc::new(RelayStore::new(&home)),
             root_key: Mutex::new(root_key),
             invites: Arc::new(Mutex::new(InviteBook::new(system_clock()))),
@@ -700,6 +739,7 @@ impl Engine {
             app_on: AtomicBool::new(false),
             stream_on: AtomicBool::new(false),
             lan_set: RwLock::new(None),
+            idle: AtomicBool::new(false),
             guest: Arc::new(GuestState::default()),
             watch_rooms: std::sync::OnceLock::new(),
             watch_handler: std::sync::OnceLock::new(),
@@ -934,7 +974,11 @@ impl Engine {
                 self.start_client();
             }
             let me = self.me.clone();
+            let cli_poll = self.opts.cli_poll;
             r.tasks.lock().unwrap().push(tokio::spawn(async move {
+                if !cli_poll {
+                    return;
+                }
                 let mut every = tokio::time::interval(INVITE_POLL);
                 loop {
                     every.tick().await;
@@ -956,12 +1000,33 @@ impl Engine {
             let me = self.me.clone();
             r.tasks.lock().unwrap().push(tokio::spawn(async move {
                 let mut every = tokio::time::interval_at(tokio::time::Instant::now() + SYNC_INTERVAL, SYNC_INTERVAL);
+                let mut last: Option<Instant> = None;
                 loop {
                     every.tick().await;
                     let Some(e) = me.upgrade() else { return };
+                    if e.idle_skip(last, IDLE_SYNC) {
+                        continue;
+                    }
+                    last = Some(Instant::now());
                     e.sync_present();
                 }
             }));
+            // Paired devices come back by themselves after a blip (no multicast to announce them).
+            if let Some(ms) = self.opts.manual_reprobe_ms {
+                let (me, every) = (self.me.clone(), Duration::from_millis(ms));
+                r.tasks.lock().unwrap().push(tokio::spawn(async move {
+                    let mut last: Option<Instant> = None;
+                    loop {
+                        tokio::time::sleep(every).await;
+                        let Some(e) = me.upgrade() else { return };
+                        if e.idle_skip(last, IDLE_REPROBE) {
+                            continue;
+                        }
+                        last = Some(Instant::now());
+                        e.reprobe_manual().await;
+                    }
+                }));
+            }
             self.restart_sync_watch();
         }
         // Manually paired devices are not announced by multicast: look them up at their last address.
@@ -974,6 +1039,53 @@ impl Engine {
         });
         futures_util::future::join_all(probes).await;
         Ok(())
+    }
+
+    fn idle_skip(&self, last: Option<Instant>, every: Duration) -> bool {
+        self.idle.load(Ordering::SeqCst) && last.is_some_and(|t| t.elapsed() < every)
+    }
+
+    /// Idle on: periodic sync rounds and re-probing slow down. Off: both run at once.
+    pub fn set_idle(&self, on: bool) {
+        let was = self.idle.swap(on, Ordering::SeqCst);
+        if was && !on && self.running().is_some() {
+            let e = self.arc();
+            tokio::spawn(async move {
+                e.reprobe_manual().await;
+                e.sync_present();
+            });
+        }
+    }
+
+    /// After a network change: discovery re-binds on the current interfaces, paired devices are looked
+    /// up again, and the hub link is made anew.
+    pub fn network_changed(&self) {
+        let Some(r) = self.running() else { return };
+        if self.opts.discovery.is_some() && (r.serving || self.opts.client_discovery) {
+            r.discovery.restart();
+        }
+        let e = self.arc();
+        tokio::spawn(async move { e.reprobe_manual().await });
+        if let Some(c) = self.client() {
+            c.relink();
+        }
+    }
+
+    /// Looks up every paired device at its last address. One that neither a probe nor an announce
+    /// refreshed meanwhile is forgotten: manual peers never expire, so its old address would keep it
+    /// "on the LAN" and win over the other paths.
+    async fn reprobe_manual(&self) {
+        let Some(r) = self.running() else { return };
+        let started = now_ms();
+        let trusted: HashSet<String> = self.trust.list().into_iter().map(|d| d.device_id).collect();
+        let mut addrs: HashSet<(String, u16)> = read_manual(&self.manual_file).into_iter().filter(|m| trusted.contains(&m.device_id)).map(|m| (m.host, m.port)).collect();
+        addrs.extend(r.discovery.peers().into_iter().filter(|p| p.manual && self.trust_source.is_trusted(&p.announce.device_id)).map(|p| (p.host, p.announce.port)));
+        futures_util::future::join_all(addrs.iter().map(|(h, p)| r.discovery.probe(h, *p, REPROBE_TIMEOUT))).await;
+        for p in r.discovery.peers() {
+            if p.manual && p.last_seen < started && self.trust_source.is_trusted(&p.announce.device_id) {
+                r.discovery.forget(&p.announce.device_id);
+            }
+        }
     }
 
     fn make_discovery(&self, port: u16, announce: bool) -> Result<Discovery> {
@@ -1338,7 +1450,7 @@ impl Engine {
         for id in &unique {
             routes.insert(id.clone(), self.route(id).await);
         }
-        let hold_bytes = if routes.values().any(|r| *r == Route::Held) { estimate_hold_bytes(&items) } else { 0 };
+        let opener = self.ref_opener();
         let options = |id: &str, route: &Route, hold: u64| {
             let (transport, fail_with) = self.transport_for(route, id, hold);
             SendOptions {
@@ -1351,10 +1463,11 @@ impl Engine {
                 print: o.print,
                 transport,
                 fail_with,
+                opener: opener.clone(),
                 ..Default::default()
             }
         };
-        let prepared = tokio::task::block_in_place(|| sender::prepare_items(&items, Some(&r.cancel)));
+        let prepared = tokio::task::block_in_place(|| sender::prepare_items(&items, Some(&r.cancel), opener.as_deref()));
         let mut by_id: HashMap<String, SendResult> = HashMap::new();
         match prepared {
             Err(e) => {
@@ -1364,6 +1477,7 @@ impl Engine {
                 }
             }
             Ok(p) => {
+                let hold_bytes = estimate_hold_bytes(&p);
                 let jobs = unique.iter().filter_map(|id| {
                     let route = routes[id].clone();
                     let t = self.target_of(id, &route)?;
@@ -1382,7 +1496,7 @@ impl Engine {
                     if res.status == "failed" && self.hub_online() && member && self.link_mode_of(&res.device_id) != LinkMode::Bt && (lan_hiccup || relay_gone) {
                         let online = self.directory().into_iter().any(|d| d["deviceId"] == res.device_id.as_str() && d["online"] == true);
                         let route = if online && !relay_gone { Route::Relay } else { Route::Held };
-                        let hb = if route == Route::Held { estimate_hold_bytes(&items) } else { 0 };
+                        let hb = if route == Route::Held { hold_bytes } else { 0 };
                         if let Some(t) = self.target_of(&res.device_id, &route) {
                             let so = options(&res.device_id, &route, hb);
                             res = sender::send_prepared(self.id.clone(), &t, &p, &so).await;
@@ -1429,7 +1543,7 @@ impl Engine {
                 let t = if route != Route::Unreachable { self.target_of(&dev, &route) } else { None };
                 let Some(t) = t else { return SendResult { device_id: dev, status: "failed", session_id: sid, error: Some("target-unresolved".into()) } };
                 let (transport, fail_with) = self.transport_for(&route, &dev, 0);
-                let so = SendOptions { cancel: Some(r.cancel.clone()), on_progress: Some(self.progress_cb(&dev, None)), transport, fail_with, ..Default::default() };
+                let so = SendOptions { cancel: Some(r.cancel.clone()), on_progress: Some(self.progress_cb(&dev, None)), transport, fail_with, opener: self.ref_opener(), ..Default::default() };
                 sender::resume_entry(self.id.clone(), &self.outbox, &sid, &t, &so).await
             }
         });
@@ -1595,10 +1709,10 @@ impl Engine {
     }
 
     /// The phone side: redeems a pair link, then trusts its owner in turn.
-    pub async fn pair_by_link(&self, uri: &str) -> Result<Value> {
+    pub async fn pair_by_link(&self, uri: &str, alias: Option<&str>) -> Result<Value> {
         self.require_running()?;
         let link = crate::mesh::parse_pair_link_uri(uri.trim())?;
-        let (owner, a) = crate::pairing::pair_by_link(&self.id, uri, &self.alias).await?;
+        let (owner, a) = crate::pairing::pair_by_link(&self.id, uri, alias.unwrap_or(&self.alias)).await?;
         self.pair_manual(&a.host, a.port as f64, &link.alias, Some(&owner)).await
     }
 
@@ -1821,7 +1935,7 @@ impl Engine {
         let _guard = self.track();
         for e in entries {
             let (transport, fail_with) = self.transport_for(&route, id, 0);
-            let so = SendOptions { cancel: Some(r.cancel.clone()), on_progress: Some(self.progress_cb(id, None)), transport, fail_with, ..Default::default() };
+            let so = SendOptions { cancel: Some(r.cancel.clone()), on_progress: Some(self.progress_cb(id, None)), transport, fail_with, opener: self.ref_opener(), ..Default::default() };
             let res = sender::resume_entry(self.id.clone(), &self.outbox, e["sessionId"].as_str().unwrap_or_default(), &t, &so).await;
             self.emit_result(&res, None);
         }
@@ -1843,7 +1957,7 @@ impl Engine {
         if let Value::Object(m) = &e {
             out.as_object_mut().unwrap().extend(m.clone());
         }
-        if backup {
+        if backup && !self.opts.inbox_sink {
             let from = e["from"].as_str().unwrap_or_default();
             let alias = backup_folder_name(&self.alias_of(from).unwrap_or_else(|| from.chars().take(8).collect()));
             let files: Vec<Value> = e["files"]
@@ -1880,10 +1994,12 @@ impl Engine {
     /// Adds or changes a synced folder (`previous`: renames an existing entry).
     pub fn sync_put(&self, name: Option<&str>, folder: &str, partners: &[String], previous: Option<&str>) -> Result<Value> {
         let f = crate::guest::js_trim(folder);
-        if !Path::new(f).is_absolute() {
+        let picked = self.sync_store.tree(f);
+        if picked.is_none() && !Path::new(f).is_absolute() {
             bail!("Choose a folder (a full path).");
         }
-        let folder = normalize(Path::new(f));
+        // a picked folder is the app's reference: not a path to compare or create
+        let folder = if picked.is_some() { PathBuf::from(f) } else { normalize(Path::new(f)) };
         if folder == Path::new("/") || folder == normalize(&home_dir()) {
             bail!("Choose a dedicated folder for syncing, not your home folder.");
         }
@@ -1907,7 +2023,10 @@ impl Engine {
         if others.len() >= sync::MAX_SYNC_FOLDERS {
             bail!("At most {} synced folders.", sync::MAX_SYNC_FOLDERS);
         }
-        std::fs::create_dir_all(&folder)?;
+        match &picked {
+            Some(t) => tokio::task::block_in_place(|| t.check())?,
+            None => std::fs::create_dir_all(&folder)?,
+        }
         let saved = cfg.iter().find(|x| x.name == key).map(|x| x.partners.clone()).unwrap_or_default();
         let trusted: HashSet<String> = self.trusted_ids().into_iter().collect();
         let mut list: Vec<String> = vec![];
@@ -2085,6 +2204,10 @@ impl Engine {
                 let errors = res.errors.len();
                 self.sync_last.lock().unwrap().insert(key, json!({ "at": now_ms(), "pulled": res.pulled, "deleted": res.deleted, "conflicts": res.conflicts, "errors": errors }));
                 self.emit(json!({ "source": "sync", "type": "round", "folder": name, "partner": partner, "pulled": res.pulled, "deleted": res.deleted, "conflicts": res.conflicts, "errors": errors }));
+                // no watcher on a picked folder: tell the partner of this device's own changes now
+                if self.sync_store.tree(&f.folder).is_some() && (res.local_changed || res.pulled + res.deleted + res.conflicts > 0) {
+                    self.poke(&peer, name).await;
+                }
             }
             Err(e) => {
                 if r.cancel.load(Ordering::SeqCst) {
@@ -2112,7 +2235,7 @@ impl Engine {
             return;
         }
         let rt = tokio::runtime::Handle::current();
-        for f in self.sync_store.config() {
+        for f in self.sync_store.config().into_iter().filter(|f| Path::new(&f.folder).is_absolute()) {
             let (me, name, root) = (self.me.clone(), f.name.clone(), PathBuf::from(&f.folder));
             let root2 = root.clone();
             let rt = rt.clone();
@@ -2151,9 +2274,14 @@ impl Engine {
             if !f.partners.contains(&p.announce.device_id) {
                 continue;
             }
-            if let Ok(l) = sender::Lan::new(&self.id, &p.host, p.announce.port, &p.announce.device_id, crate::tls::DEFAULT_CONNECT_TIMEOUT) {
-                let _ = l.request("POST", &format!("/mesh/v1/sync/poke?f={}", crate::reach::form(name)), bytes::Bytes::new(), None, Duration::from_secs(10)).await;
-            }
+            self.poke(&p, name).await;
+        }
+    }
+
+    /// "I changed": the partner pulls soon.
+    async fn poke(&self, p: &PeerInfo, name: &str) {
+        if let Ok(l) = sender::Lan::new(&self.id, &p.host, p.announce.port, &p.announce.device_id, crate::tls::DEFAULT_CONNECT_TIMEOUT) {
+            let _ = l.request("POST", &format!("/mesh/v1/sync/poke?f={}", crate::reach::form(name)), bytes::Bytes::new(), None, Duration::from_secs(10)).await;
         }
     }
 }
@@ -2230,32 +2358,8 @@ async fn fetch_peer_cert(host: &str, port: u16, timeout: Duration) -> Result<(St
 }
 
 /// Bytes a held session may store on the hub: ciphertext (plaintext + 16 per chunk) plus framing.
-fn estimate_hold_bytes(items: &[SendItem]) -> u64 {
-    fn walk(p: &Path, bytes: &mut u64, frames: &mut u64) {
-        let Ok(st) = std::fs::symlink_metadata(p) else { return };
-        if st.file_type().is_symlink() {
-            return;
-        }
-        if st.is_dir() {
-            for e in std::fs::read_dir(p).into_iter().flatten().flatten() {
-                walk(&e.path(), bytes, frames);
-            }
-            return;
-        }
-        if !st.is_file() {
-            return;
-        }
-        let n = crate::chunk::chunk_count(st.len());
-        *bytes += st.len() + 16 * n;
-        *frames += n + 1;
-    }
-    let (mut bytes, mut frames) = (0u64, 4u64);
-    for it in items {
-        match it {
-            SendItem::Text { text, .. } => bytes += text.len() as u64,
-            SendItem::File(p) | SendItem::Dir(p) => walk(p, &mut bytes, &mut frames),
-        }
-    }
+fn estimate_hold_bytes(p: &sender::Prepared) -> u64 {
+    let (bytes, frames) = p.hold_shape();
     bytes + frames * HELD_FRAME_OVERHEAD + crate::chunk::CHUNK_SIZE as u64
 }
 
@@ -2983,7 +3087,7 @@ impl Engine {
         let (me, link) = (self.me.clone(), id.to_string());
         let u = crate::guest::GuestUploads::new(
             self.home.join("link-partial").join(id),
-            self.inbox_dir.clone(),
+            self.inbox.clone(),
             Box::new(move |ev| {
                 if let Some(e) = me.upgrade() {
                     e.on_guest(ev, Some(&link));
@@ -3078,7 +3182,7 @@ impl Engine {
         let me = self.me.clone();
         let uploads = crate::guest::GuestUploads::new(
             self.home.join("guest-partial"),
-            self.inbox_dir.clone(),
+            self.inbox.clone(),
             Box::new(move |ev| {
                 if let Some(e) = me.upgrade() {
                     e.on_guest(ev, None);
@@ -3119,22 +3223,37 @@ impl Engine {
     }
 
     /// Offers files (regular files only) to the guest; returns the new entries.
-    pub fn guest_share(&self, paths: &[String]) -> Result<Value> {
+    /// Each is a path, or `{ref, name}` for a file the app opens.
+    pub fn guest_share(&self, files: &[Value]) -> Result<Value> {
         if self.guest.book.current().is_none() {
             bail!("no guest session: start one first");
         }
         let mut added = vec![];
-        for p in paths {
-            let st = std::fs::metadata(p).map_err(|e| anyhow!("{e}"))?;
-            if !st.is_file() {
-                bail!("not a file: {p}");
+        for f in self.link_files(files)? {
+            let size = match &f.opener {
+                Some(o) => o.open(&f.path.to_string_lossy())?.0.metadata()?,
+                None => std::fs::metadata(&f.path)?,
+            };
+            if !size.is_file() {
+                bail!("not a file: {}", f.path.display());
             }
-            let path = PathBuf::from(p);
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            added.push(crate::guest::SharedFile { id: random_id(), name, size: st.len(), path });
+            added.push(crate::guest::SharedFile { id: random_id(), name: f.name, size: size.len(), path: f.path, opener: f.opener });
         }
         self.guest.shared.lock().unwrap().extend(added.iter().cloned());
         Ok(Value::Array(added.iter().map(|f| json!({ "id": f.id, "name": f.name, "size": f.size })).collect()))
+    }
+
+    /// Files named by the app: a path, or `{ref, name}`.
+    fn link_files(&self, files: &[Value]) -> Result<Vec<crate::links::LinkFile>> {
+        let opener = self.ref_opener();
+        files
+            .iter()
+            .map(|f| match (f.as_str(), f["ref"].as_str()) {
+                (Some(p), _) => Ok(PathBuf::from(p).into()),
+                (_, Some(r)) => Ok(crate::links::LinkFile { path: r.into(), name: f["name"].as_str().unwrap_or("file").into(), opener: opener.clone() }),
+                _ => bail!("not a file"),
+            })
+            .collect()
     }
 
     pub fn guest_unshare(&self, id: &str) {
@@ -3275,10 +3394,9 @@ impl Engine {
         let src = room.as_ref().and_then(|r| r.path_of(id));
         let post = room.as_ref().and_then(|r| r.posts().into_iter().find(|p| p.id == id));
         let (Some(src), Some(post)) = (src, post) else { bail!("That post is gone.") };
-        let dir = crate::uploads::ensure_dir(&self.inbox_dir, &[])?;
-        let tmp = dir.join(format!(".room-{id}.part"));
+        let tmp = crate::uploads::ensure_dir(&self.inbox_dir, &[])?.join(format!(".room-{id}.part"));
         std::fs::copy(&src, &tmp)?;
-        Ok(crate::uploads::land(&tmp, &dir, &post.name)?.display().to_string())
+        Ok(self.inbox.land(&tmp, &[], &post.name, "")?.display().to_string())
     }
 
     // ---- watch parties ----
@@ -3380,7 +3498,7 @@ impl Engine {
             Some(h) => h * 3_600_000.0,
             None => c.get("days").and_then(Value::as_f64).unwrap_or(7.0) * 24.0 * 3_600_000.0,
         };
-        let files: Vec<PathBuf> = c["files"].as_array().map(|a| a.iter().filter_map(|f| f.as_str().map(PathBuf::from)).collect()).unwrap_or_default();
+        let files = self.link_files(c["files"].as_array().map(Vec::as_slice).unwrap_or_default())?;
         let text = c.get("text").and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string);
         let password = c.get("password").and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string);
         let max_downloads = c.get("maxDownloads").and_then(Value::as_f64);
@@ -3406,7 +3524,7 @@ impl Engine {
         std::fs::read(self.home.join("member-links.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default()
     }
 
-    async fn member_link_create(&self, files: Vec<PathBuf>, text: Option<String>, expires_in_ms: f64, password: Option<String>, max_downloads: Option<f64>) -> Result<Value> {
+    async fn member_link_create(&self, files: Vec<crate::links::LinkFile>, text: Option<String>, expires_in_ms: f64, password: Option<String>, max_downloads: Option<f64>) -> Result<Value> {
         if self.mesh().is_none() {
             bail!("Internet links need a mesh with a hub.");
         }
@@ -3430,11 +3548,15 @@ impl Engine {
             }
             let n = m["files"].as_array().map(|a| a.len()).unwrap_or(0);
             for i in 0..n {
-                let data = std::fs::read(local.sealed_path(&id, i).map_err(link_err)?)?;
-                let mut off = 0usize;
-                while off < data.len() {
-                    let end = (off + MEMBER_LINK_SLICE as usize).min(data.len());
-                    let r = self.hub_call("PUT", &format!("/mesh/v1/links/{id}/{i}/{off}"), bytes::Bytes::copy_from_slice(&data[off..end]), Some("application/octet-stream")).await?;
+                // slice by slice: a sealed video does not fit in a phone's memory
+                let sealed = std::fs::File::open(local.sealed_path(&id, i).map_err(link_err)?)?;
+                let size = sealed.metadata()?.len();
+                let mut off = 0u64;
+                while off < size {
+                    let end = (off + MEMBER_LINK_SLICE as u64).min(size);
+                    let mut part = vec![0u8; (end - off) as usize];
+                    std::os::unix::fs::FileExt::read_exact_at(&sealed, &mut part, off)?;
+                    let r = self.hub_call("PUT", &format!("/mesh/v1/links/{id}/{i}/{off}"), bytes::Bytes::from(part), Some("application/octet-stream")).await?;
                     if r.status != 200 {
                         bail!("Upload to the hub failed ({}).", err_of(&r));
                     }
@@ -3730,8 +3852,7 @@ impl Engine {
     pub fn addon_land(&self, part: &str, name: &str) -> Result<String> {
         let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
         let safe = crate::sanitize::safe_rel_path(&base.encode_utf16().collect::<Vec<u16>>()).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "file".into());
-        let dir = crate::uploads::ensure_dir(&self.inbox_dir, &[])?;
-        Ok(crate::uploads::land(Path::new(part), &dir, &safe)?.display().to_string())
+        Ok(self.inbox.land(Path::new(part), &[], &safe, "")?.display().to_string())
     }
 
     // ---- internet reach ----
@@ -3939,6 +4060,11 @@ impl Engine {
 
     fn requester(&self) -> Option<crate::jsbridge::Emit> {
         self.requester.lock().unwrap().clone()
+    }
+
+    /// Opens the app's file references for one send (None without an app to ask).
+    fn ref_opener(&self) -> Option<Arc<dyn sender::RefOpener>> {
+        self.requester().map(|r| Arc::new(crate::appfiles::AppOpener::new(r)) as Arc<dyn sender::RefOpener>)
     }
 
     /// Resolves once the app has every event emitted before this call (they share one queue), so an

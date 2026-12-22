@@ -24,12 +24,18 @@ public final class RustEngineCore implements Closeable {
         Map<String, Object> handle(String peer, Object msg) throws Exception;
     }
 
+    /** Answers the core's requests about files only the app can reach (core-rs appfiles.rs). */
+    interface Files {
+        Object answer(String op, Map<?, ?> request) throws Exception;
+    }
+
     private final long handle;
     private final Map<?, ?> info;
     private final ExecutorService events = Executors.newSingleThreadExecutor(r -> daemon(r, "meshdrop-core-events"));
     private final ExecutorService requests = Executors.newCachedThreadPool(r -> daemon(r, "meshdrop-core-request"));
     private volatile Listener listener;
     private volatile AppHandler appHandler;
+    private volatile Files files;
     private volatile boolean closed;
 
     private static Thread daemon(Runnable r, String name) {
@@ -69,9 +75,11 @@ public final class RustEngineCore implements Closeable {
     public Object call(String method, Map<String, Object> args) throws IOException {
         Object r = RustCore.call("engineSync", RustCore.args("handle", handle, "method", method, "args", args == null ? new LinkedHashMap<>() : args));
         if (!(r instanceof Map)) throw new IOException("rust core: bad answer");
-        Map<?, ?> m = (Map<?, ?>) r;
-        if (!Boolean.TRUE.equals(m.get("ok"))) throw new IOException(String.valueOf(m.get("error")));
-        return m.get("value");
+        return RustCore.value((Map<?, ?>) r);
+    }
+
+    void setFiles(Files f) {
+        files = f;
     }
 
     public void start() throws IOException {
@@ -99,7 +107,9 @@ public final class RustEngineCore implements Closeable {
             return;
         }
         Object q = m.get("request");
-        if (q instanceof Map) requests.execute(() -> answer((Map<?, ?>) q));
+        if (!(q instanceof Map)) return;
+        // a flush is answered behind the events emitted before it, everything else on the pool
+        ("flush".equals(((Map<?, ?>) q).get("op")) ? events : requests).execute(() -> answer((Map<?, ?>) q));
     }
 
     private void answer(Map<?, ?> q) {
@@ -115,6 +125,8 @@ public final class RustEngineCore implements Closeable {
                 notFound.put("status", 404L);
                 notFound.put("body", RustCore.args("error", "not-found"));
                 reply.put("value", h == null ? notFound : h.handle((String) q.get("peer"), q.get("msg")));
+            } else if (files != null && (op.startsWith("inbox") || op.startsWith("src") || op.startsWith("sync"))) {
+                reply.put("value", files.answer(op, q));
             } else throw new IOException("not supported on Android yet: " + op);
         } catch (Exception e) {
             reply.put("error", String.valueOf(e.getMessage()));

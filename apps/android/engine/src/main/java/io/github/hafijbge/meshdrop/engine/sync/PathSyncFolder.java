@@ -120,6 +120,11 @@ public final class PathSyncFolder implements SyncFolder {
     }
 
     @Override
+    public File localFile(String rel) {
+        return at(rel).toFile();
+    }
+
+    @Override
     public void move(String rel, String dest) throws IOException {
         Path d = at(dest);
         parents(d);

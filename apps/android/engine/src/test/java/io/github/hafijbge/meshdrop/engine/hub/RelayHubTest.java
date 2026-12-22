@@ -30,7 +30,7 @@ import org.junit.rules.TemporaryFolder;
 public class RelayHubTest {
     @Rule public TemporaryFolder tmp = new TemporaryFolder();
 
-    static int freePort() throws Exception {
+    public static int freePort() throws Exception {
         try (ServerSocket s = new ServerSocket(0)) {
             return s.getLocalPort();
         }

@@ -61,7 +61,7 @@ public final class Engine {
     public static final class UnknownDevice extends IllegalArgumentException {
         public final String reason;
 
-        UnknownDevice(String query, String reason) {
+        public UnknownDevice(String query, String reason) {
             super(reason.equals("invalid") ? "\"" + query + "\" is not a device id prefix (at least 4 hex characters)"
                     : reason.equals("unknown") ? "no trusted device matches \"" + query + "\"" : "\"" + query + "\" matches several devices");
             this.reason = reason;
@@ -81,6 +81,18 @@ public final class Engine {
         public final String lastError;
         /** Auto-resume sends it when the device is seen again (a pause or a transient failure). */
         public final boolean waiting;
+
+        public OutboxItem(String sessionId, String deviceId, String alias, long createdAt, int files, long bytes, boolean text, String lastError, boolean waiting) {
+            this.sessionId = sessionId;
+            this.deviceId = deviceId;
+            this.alias = alias;
+            this.createdAt = createdAt;
+            this.files = files;
+            this.bytes = bytes;
+            this.text = text;
+            this.lastError = lastError;
+            this.waiting = waiting;
+        }
 
         OutboxItem(Outbox.Entry e, String alias) {
             this.sessionId = e.sessionId;
@@ -1176,7 +1188,7 @@ public final class Engine {
         public final String alias;
         public final String code;
 
-        PairProbe(String deviceId, String alias, String code) {
+        public PairProbe(String deviceId, String alias, String code) {
             this.deviceId = deviceId;
             this.alias = alias;
             this.code = code;

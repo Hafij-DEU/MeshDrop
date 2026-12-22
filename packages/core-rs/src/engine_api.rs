@@ -130,6 +130,11 @@ fn ids_arg(a: &Value) -> Result<Option<Vec<String>>> {
     }
 }
 
+/// `{ref, name, mime}`: a file the app opens (a content URI on Android).
+fn ref_file(v: &Value) -> Result<crate::sender::RefFile> {
+    Ok(crate::sender::RefFile { reference: str_arg(v, "ref")?.into(), name: str_arg(v, "name")?.into(), mime: v.get("mime").and_then(Value::as_str).unwrap_or_default().into() })
+}
+
 fn items_arg(a: &Value) -> Result<Vec<SendItem>> {
     let mut items = Vec::new();
     for it in a.get("items").and_then(Value::as_array).context("missing items")? {
@@ -137,6 +142,13 @@ fn items_arg(a: &Value) -> Result<Vec<SendItem>> {
         items.push(match it.get("kind").and_then(Value::as_str) {
             Some("file") => SendItem::File(path()?),
             Some("dir") => SendItem::Dir(path()?),
+            Some("ref") => SendItem::Ref(ref_file(it)?),
+            Some("tree") => SendItem::Tree {
+                reference: str_arg(it, "ref")?.into(),
+                name: str_arg(it, "name")?.into(),
+                files: it.get("files").and_then(Value::as_array).context("missing files")?.iter().map(ref_file).collect::<Result<_>>()?,
+                empty_dirs: strings(it, "emptyDirs"),
+            },
             Some("text") => SendItem::Text { text: it.get("text").and_then(Value::as_str).unwrap_or_default().into(), clipboard: it.get("clipboard") == Some(&json!(true)) },
             _ => bail!("invalid send item"),
         });
@@ -248,7 +260,7 @@ pub async fn call(req: Value) -> Result<Value> {
             e.end_pair_link();
             Value::Null
         }
-        "pairByLink" => e.pair_by_link(str_arg(a, "uri")?).await?,
+        "pairByLink" => e.pair_by_link(str_arg(a, "uri")?, a.get("alias").and_then(Value::as_str)).await?,
         "devices" => Value::Array(e.devices()),
         "addNearby" => {
             e.add_nearby(str_arg(a, "host")?, a.get("port").and_then(Value::as_u64).unwrap_or(crate::engine::DEFAULT_MESH_PORT as u64) as u16).await?;
@@ -270,6 +282,14 @@ pub async fn call(req: Value) -> Result<Value> {
         "receiving" => json!(e.receiving()),
         "setReceiving" => {
             e.set_receiving(a.get("on") == Some(&json!(true)));
+            Value::Null
+        }
+        "setIdle" => {
+            e.set_idle(a.get("on") == Some(&json!(true)));
+            Value::Null
+        }
+        "networkChanged" => {
+            e.network_changed();
             Value::Null
         }
         "syncConfig" => e.sync_config(),
@@ -340,7 +360,7 @@ pub async fn call(req: Value) -> Result<Value> {
             e.guest_end().await;
             Value::Null
         }
-        "guestShare" => e.guest_share(&strings(a, "paths"))?,
+        "guestShare" => e.guest_share(a.get("paths").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default())?,
         "guestUnshare" => {
             e.guest_unshare(str_arg(a, "id")?);
             Value::Null

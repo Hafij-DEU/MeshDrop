@@ -446,6 +446,33 @@ Each item is done when its vector file passes and a cross-check against the Type
 - `apps/android/rust-core` does **not** link the core yet, although the comment in `RustCore.java` says so. Linking it makes `RustCore.available()` true, which also switches `BtLink` to Rust, so do that only together with the switch.
 - **Next:** a Java engine with the public API of `Engine.java` (75 public methods, 2157 lines) on top of `RustEngineCore`, behind a switch, in groups: devices and pairing, send and outbox, links and guest, sync, streams, Bluetooth. Then link, build the APK and test on the phone.
 
+**Status: Phase 7 Android, session 2 (identity, devices, pairing).**
+- `engine/rust/RustEngine.java` has the `Engine.java` API on the core for lifecycle, events, devices, pairing (not by QR link), receiving on/off, link policy and app messages. It takes the same `EngineConfig` and opens the same home folder. The app does not use it yet.
+- **Identity:** the core takes `identity: {keyPkcs8, certDer}` (base64) in its options. Java opens the Keystore-sealed `key.bin` and hands the key over in memory; the core writes no copy. A test takes over a Java engine's home, checks the sealed key is untouched, and goes back to the Java engine.
+- **Fixed:** the sender refused symlinks with the x86 value of `O_NOFOLLOW`, which means something else on arm64. It now uses `libc::O_NOFOLLOW`.
+- **Refused at creation for now:** an inbox that is not a folder, and Bluetooth.
+- **Not wired yet:** `cfg.resolver`, `cfg.syncFolders`, `cfg.activity` (wake locks) and `cfg.lanAddrs`; pairing by link; subnet scan.
+- **Platform seams the core needs before the switch:**
+  1. Inbox: the core writes into a folder. Android publishes finished files to MediaStore (`MediaStoreSink`), so let the core finish each file in the app's private folder and ask Java to publish it and answer with where it landed.
+  2. Sending: `content://` sources (`UriSource`) have no path. Pass an open file descriptor from Java and read it by position; the outbox must keep the URI and ask Java to open it again on resume.
+  3. Sync: SAF folders (`SafSyncFolder`) have no path either.
+  4. Bluetooth: `btBonded`, `btDial`, `btListen` and `btStop` answered through `AndroidBt`.
+- **Next:** seams 1 and 2 with the send and outbox group.
+
+**Status: Phase 7 Android, session 3 (transfers, links, mesh, folder sync).** `RustEngine.java` now covers everything the app calls except live streams and Bluetooth. The app still runs the Java engine.
+- **Files only the app can reach** (`core-rs/src/appfiles.rs`, answered by `engine/rust/AppFiles.java`): the core asks one small request per step.
+  - *Inbox:* with `inboxSink: true`, partial data stays in `<home>/inbox-core` with the same crash-safe log, and Java publishes each finished file (`InboxSink`, MediaStore on Android). Guest and link uploads land the same way.
+  - *Sources:* a file is sent by reference. Java hands over an open descriptor (`FdSource.detachFd`), and the core reads it by position. The outbox keeps the reference. An outbox entry written by either engine is finished by the other.
+  - *Synced folders:* a picked folder is reached through `SyncFolder`. Unfinished downloads stay in `<home>/sync/partial`. There is no watcher, so a round that found or made changes tells the partner to pull.
+- **Also in `RustEngine`:** clipboard, print and burn sends, `resumePending`, the outbox list, wake-lock activity, guests, internet links, QR pair links, subnet scan, joining, hub status, relay list, network change and idle mode.
+- **New in the core for phones:** `networkChanged`, `setIdle`, `manualReprobeMs` (paired devices that are gone are forgotten; the desktop leaves it off) and `cliPoll: false` (no one-second poll of the home folder).
+- **Fixed in the shared code (the desktop has it too):** an internet link made by a member read each sealed file into memory whole; it now uploads slice by slice. A hub link that was stopped while a message arrived could report "offline" twice.
+- **Tests:** `RustEngineFilesTest`, `RustEngineLinksTest`, `RustEngineMeshTest` and `RustEngineSyncTest`, against the Java engine and a Node hub.
+- **Not tested yet:** the descriptor path (`detachFd`) and MediaStore need a phone; the JVM tests answer with paths.
+- **To decide at the switch:** half-received files of the Java engine (`<home>/inbox-state`) are not taken over. The sender starts those again.
+- **Not offered by the core:** `probeDirectoryAddrs` (a test switch) and `guestPort()`.
+- **Next:** live streams, then Bluetooth.
+
 ---
 
 ## Risks and how each is handled

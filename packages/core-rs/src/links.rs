@@ -128,10 +128,40 @@ fn basename(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// A file for a link: a path, or a reference the app opens.
+#[derive(Clone)]
+pub struct LinkFile {
+    pub path: PathBuf,
+    pub name: String,
+    pub opener: Option<Arc<dyn crate::sender::RefOpener>>,
+}
+
+impl From<PathBuf> for LinkFile {
+    fn from(path: PathBuf) -> LinkFile {
+        LinkFile { name: basename(&path), path, opener: None }
+    }
+}
+
+impl LinkFile {
+    fn open(&self) -> std::io::Result<Arc<(std::fs::File, f64)>> {
+        match &self.opener {
+            Some(o) => o.open(&self.path.to_string_lossy()),
+            None => Ok(Arc::new((std::fs::File::open(&self.path)?, 0.0))),
+        }
+    }
+
+    fn metadata(&self) -> std::io::Result<std::fs::Metadata> {
+        match &self.opener {
+            Some(_) => self.open()?.0.metadata(),
+            None => std::fs::metadata(&self.path),
+        }
+    }
+}
+
 /// What the owner asks for: files sealed into a new link.
 #[derive(Default)]
 pub struct LinkCreate {
-    pub files: Vec<PathBuf>,
+    pub files: Vec<LinkFile>,
     pub text: Option<String>,
     pub expires_in_ms: Option<f64>,
     pub password: Option<String>,
@@ -243,19 +273,22 @@ fn mkdir_700(p: &Path) -> std::io::Result<()> {
 }
 
 /// Seals `src` (`size` bytes) as file `i` of the link into `dest`; a file that changed meanwhile is refused.
-fn seal_file(key: &[u8], id: &str, i: u32, src: &Path, size: u64, dest: &Path) -> Result<(), LinkError> {
+fn seal_file(key: &[u8], id: &str, i: u32, src: &LinkFile, size: u64, dest: &Path) -> Result<(), LinkError> {
     let mut out = std::io::BufWriter::new(open_600(dest).map_err(internal)?);
-    let mut inp = std::fs::File::open(src).map_err(internal)?;
+    let opened = src.open().map_err(internal)?;
+    let inp = &opened.0;
+    // by position: a reference's descriptor is shared and may not start at 0
+    let read = |buf: &mut [u8], at: u64| std::os::unix::fs::FileExt::read_exact_at(inp, buf, at).map_err(|_| LinkError::new(409, "file-changed"));
     let n = link_chunk_count(size);
     let mut buf = vec![0u8; LINK_CHUNK as usize];
     for idx in 0..n - 1 {
-        inp.read_exact(&mut buf).map_err(|_| LinkError::new(409, "file-changed"))?;
+        read(&mut buf, idx * LINK_CHUNK)?;
         out.write_all(&link_seal_chunk(key, id, i, idx, false, &buf).map_err(internal)?).map_err(internal)?;
     }
     let want = size - (n - 1) * LINK_CHUNK;
-    let mut rest = Vec::with_capacity(want as usize);
-    (&mut inp).take(want + 1).read_to_end(&mut rest).map_err(internal)?;
-    if rest.len() as u64 != want {
+    let mut rest = vec![0u8; want as usize];
+    read(&mut rest, size - want)?;
+    if inp.metadata().map_err(internal)?.len() != size {
         return Err(LinkError::new(409, "file-changed"));
     }
     out.write_all(&link_seal_chunk(key, id, i, n - 1, true, &rest).map_err(internal)?).map_err(internal)?;
@@ -344,7 +377,7 @@ impl LinkStore {
         }
         let mut sizes = Vec::new();
         for p in &c.files {
-            let st = std::fs::metadata(p).map_err(|e| LinkError::new(500, &format!("{e}")))?;
+            let st = p.metadata().map_err(|e| LinkError::new(500, &format!("{e}")))?;
             sizes.push((st.is_file(), st.len()));
         }
         if sizes.iter().any(|(f, _)| !f) {
@@ -363,7 +396,7 @@ impl LinkStore {
         let made = (|| -> Result<(), LinkError> {
             let mut manifest = Map::new();
             manifest.insert("v".into(), json!(1));
-            manifest.insert("files".into(), Value::Array(c.files.iter().zip(&sizes).map(|(p, s)| json!({ "name": basename(p), "size": s })).collect()));
+            manifest.insert("files".into(), Value::Array(c.files.iter().zip(&sizes).map(|(p, s)| json!({ "name": p.name, "size": s })).collect()));
             if let Some(t) = &text {
                 manifest.insert("text".into(), json!(t));
             }
@@ -373,7 +406,7 @@ impl LinkStore {
                 seal_file(&key, &id, i as u32, p, sizes[i], &tmp.join(format!("f{i}")))?;
             }
             let label = match c.files.first() {
-                Some(f) => format!("{}{}", basename(f), if c.files.len() > 1 { format!(" +{}", c.files.len() - 1) } else { String::new() }),
+                Some(f) => format!("{}{}", f.name, if c.files.len() > 1 { format!(" +{}", c.files.len() - 1) } else { String::new() }),
                 None => "message".into(),
             };
             let mut m = Map::new();

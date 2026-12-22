@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.webkit.MimeTypeMap;
@@ -196,11 +197,17 @@ final class SafSyncFolder implements SyncFolder {
 
     @Override
     public void commitPartial(String name, String rel, long mtime) throws IOException {
+        commit(partial(name), rel, mtime);
+        deletePartial(name);
+    }
+
+    @Override
+    public void commit(File data, String rel, long mtime) throws IOException {
         String parent = dirId(dirOf(rel));
         if (child(parent, nameOf(rel)) != null) throw new IOException("taken: " + rel);
         Uri made = DocumentsContract.createDocument(cr, doc(parent), mime(nameOf(rel)), nameOf(rel));
         if (made == null) throw new IOException("cannot create " + rel);
-        try (InputStream in = openPartial(name); OutputStream out = cr.openOutputStream(made, "w")) {
+        try (InputStream in = new FileInputStream(data); OutputStream out = cr.openOutputStream(made, "w")) {
             if (out == null) throw new IOException("cannot write " + rel);
             byte[] buf = new byte[64 * 1024];
             for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
@@ -212,7 +219,15 @@ final class SafSyncFolder implements SyncFolder {
             }
             throw e instanceof IOException ? (IOException) e : new IOException(e);
         }
-        deletePartial(name);
+    }
+
+    @Override
+    public int detachFd(String rel) throws IOException {
+        Kid k = find(rel);
+        if (k == null || k.dir) throw new FileNotFoundException(rel);
+        ParcelFileDescriptor pfd = cr.openFileDescriptor(doc(k.id), "r");
+        if (pfd == null) throw new IOException("cannot open " + rel);
+        return pfd.detachFd();
     }
 
     @Override

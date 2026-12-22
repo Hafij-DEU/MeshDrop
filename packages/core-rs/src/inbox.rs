@@ -13,7 +13,7 @@
 
 use crate::canonical::{self, JVal};
 use crate::chunk::{self, CHUNK_SIZE};
-use crate::sanitize::{safe_rel_path, unique_name};
+use crate::sanitize::{safe_rel_path, unique_by, unique_name};
 use ring::digest::{Context as Sha, SHA256};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -102,6 +102,7 @@ pub struct FileInfo {
     pub path: Vec<u16>,
     pub size: u64,
     pub sha256: String,
+    pub mime: String,
 }
 
 /// The parts of a normalized manifest the inbox needs.
@@ -135,7 +136,7 @@ impl ManifestInfo {
                     Some(JVal::Str(s)) => s.clone(),
                     _ => Vec::new(),
                 };
-                files.push(FileInfo { file_id: num("fileId") as u32, path: text("path"), size: num("size") as u64, sha256: String::from_utf16_lossy(&text("sha256")) });
+                files.push(FileInfo { file_id: num("fileId") as u32, path: text("path"), size: num("size") as u64, sha256: String::from_utf16_lossy(&text("sha256")), mime: String::from_utf16_lossy(&text("mime")) });
             }
         }
         let mut dirs = Vec::new();
@@ -257,8 +258,31 @@ impl Rec<'_> {
     }
 }
 
+/// What a sink has at a path (`Other`: a symlink or special file, never followed).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SinkKind {
+    None,
+    Dir,
+    File,
+    Other,
+}
+
+/// Where finished files land when that is not a folder this process may write to (Android's
+/// MediaStore). Paths are relative and already sanitized. The root then only holds partial data.
+pub trait Sink: Send + Sync {
+    fn kind(&self, rel: &str) -> io::Result<SinkKind>;
+    fn mkdirs(&self, rel_dir: &str) -> io::Result<()>;
+    /// Moves `data` to `rel`; the path it landed at, or None when that name is taken.
+    fn publish(&self, rel: &str, data: &Path, mime: &str) -> io::Result<Option<String>>;
+    /// SHA-256 (hex) of a landed file, or None when it is not there.
+    fn sha256(&self, rel: &str) -> io::Result<Option<String>>;
+    /// How the app refers to a landed file.
+    fn locate(&self, rel: &str) -> PathBuf;
+}
+
 pub struct Inbox {
     pub root: PathBuf,
+    sink: Option<Arc<dyn Sink>>,
     sessions: Mutex<HashMap<String, Arc<Mutex<Session>>>>,
 }
 
@@ -315,7 +339,53 @@ fn no_hardlink(e: &io::Error) -> bool {
 
 impl Inbox {
     pub fn new(root: impl Into<PathBuf>) -> Inbox {
-        Inbox { root: root.into(), sessions: Mutex::new(HashMap::new()) }
+        Inbox { root: root.into(), sink: None, sessions: Mutex::new(HashMap::new()) }
+    }
+
+    /// An inbox that keeps partial data under `root` and hands finished files to `sink`.
+    pub fn with_sink(root: impl Into<PathBuf>, sink: Arc<dyn Sink>) -> Inbox {
+        Inbox { sink: Some(sink), ..Inbox::new(root) }
+    }
+
+    /// The first free name for a new top-level folder: an upload is never merged into one already there.
+    pub fn free_top(&self, name: &str) -> anyhow::Result<String> {
+        Ok(match &self.sink {
+            Some(sink) => unique_by(name, |c| Ok(sink.kind(c)? != SinkKind::None))?,
+            None => unique_name(&self.root, name)?,
+        })
+    }
+
+    /// Moves a finished upload that is not a mesh session (a guest's, a link's) into folder `parts` as
+    /// `base` or the next free name; returns where it is.
+    pub fn land(&self, part: &Path, parts: &[&str], base: &str, mime: &str) -> anyhow::Result<PathBuf> {
+        let Some(sink) = &self.sink else {
+            return crate::uploads::land(part, &crate::uploads::ensure_dir(&self.root, parts)?, base);
+        };
+        let dir = parts.join("/");
+        sink.mkdirs(&dir)?;
+        let under = |c: &str| if dir.is_empty() { c.to_string() } else { format!("{dir}/{c}") };
+        loop {
+            let rel = under(&unique_by(base, |c| Ok(sink.kind(&under(c))? != SinkKind::None))?);
+            if let Some(landed) = sink.publish(&rel, part, mime)? {
+                let _ = fs::remove_file(part);
+                return Ok(sink.locate(&landed));
+            }
+        }
+    }
+
+    /// Takes back a file `land` placed. A sink's files stay: the app's store has no delete.
+    pub fn unland(&self, path: &Path) {
+        if self.sink.is_none() {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    /// Where a finished file (`rel`, as `finalize` returns it) is.
+    pub fn locate(&self, rel: &str) -> PathBuf {
+        match &self.sink {
+            Some(s) => s.locate(rel),
+            None => self.root.join(rel),
+        }
     }
 
     fn session_dir(&self, id: &str) -> Result<PathBuf> {
@@ -450,6 +520,12 @@ impl Inbox {
         }
         let mut tops = Vec::new();
         for name in folders {
+            if let Some(sink) = &self.sink {
+                if matches!(sink.kind(&name)?, SinkKind::File | SinkKind::Other) {
+                    tops.push((name.clone(), unique_by(&name, |c| Ok(sink.kind(c)? != SinkKind::None))?));
+                }
+                continue;
+            }
             if lstat_opt(&self.root.join(&name))?.is_some_and(|m| !m.is_dir()) {
                 fs::create_dir_all(&self.root)?;
                 tops.push((name.clone(), unique_name(&self.root, &name)?));
@@ -542,11 +618,6 @@ impl Inbox {
         Ok(self.require(id)?.lock().unwrap().done.contains_key(&fid))
     }
 
-    /// `abs` relative to the root, '/'-separated, as peers see it.
-    pub fn relative(&self, abs: &Path) -> String {
-        abs.strip_prefix(&self.root).map_or_else(|_| abs.display().to_string(), |p| p.to_string_lossy().into_owned())
-    }
-
     pub fn write_chunk(&self, id: &str, fid: u32, index: u32, pt: &[u8]) -> Result<()> {
         let sess = self.require(id)?;
         let file = {
@@ -618,10 +689,19 @@ impl Inbox {
         Ok(())
     }
 
-    fn recover(&self, id: &str, s: &mut Session, file: &FileInfo, rel: &str) -> Result<Option<PathBuf>> {
+    fn recover(&self, id: &str, s: &mut Session, file: &FileInfo, rel: &str) -> Result<Option<String>> {
         let parts = inbox_rel_parts(&rel.encode_utf16().collect::<Vec<_>>())?;
         if parts.join("/") != rel {
             return Ok(None);
+        }
+        if let Some(sink) = &self.sink {
+            // with the part still here it was not moved yet: finalize normally
+            let part = self.session_dir(id)?.join(format!("{}.part", file.file_id));
+            if part.exists() || sink.sha256(rel)?.as_deref() != Some(file.sha256.as_str()) {
+                return Ok(None);
+            }
+            self.append(id, s, Rec::D(file.file_id, rel))?;
+            return Ok(Some(rel.into()));
         }
         self.ensure_dir(&parts[..parts.len() - 1])?;
         let final_path = self.root.join(rel);
@@ -633,22 +713,23 @@ impl Inbox {
             }
             self.append(id, s, Rec::D(file.file_id, rel))?;
             let _ = fs::remove_file(&part);
-            return Ok(Some(final_path));
+            return Ok(Some(rel.into()));
         }
         if fst.len() != file.size || hash_file(&final_path, file.size)? != file.sha256 {
             return Ok(None);
         }
         self.append(id, s, Rec::D(file.file_id, rel))?;
-        Ok(Some(final_path))
+        Ok(Some(rel.into()))
     }
 
-    /// Verifies the file's SHA-256 and links it to its final name; returns the absolute path.
-    pub fn finalize(&self, id: &str, fid: u32) -> Result<PathBuf> {
+    /// Verifies the file's SHA-256 and links it to its final name (or hands it to the sink);
+    /// returns the path relative to the inbox (see `locate`).
+    pub fn finalize(&self, id: &str, fid: u32) -> Result<String> {
         let sess = self.require(id)?;
         let mut s = sess.lock().unwrap();
         let file = s.manifest.file(fid).cloned().ok_or_else(|| InboxError::ChunkRange(format!("unknown fileId {fid}")))?;
         if let Some(rel) = s.done.get(&fid) {
-            return Ok(self.root.join(rel));
+            return Ok(rel.clone());
         }
         if let Some(rel) = s.pending.get(&fid).cloned() {
             if let Some(p) = self.recover(id, &mut s, &file, &rel)? {
@@ -687,6 +768,19 @@ impl Inbox {
         }
         let mut parts = Self::dest_parts(&s, &file.path, false)?;
         let base = parts.pop().unwrap();
+        if let Some(sink) = &self.sink {
+            let dir = parts.join("/");
+            sink.mkdirs(&dir)?;
+            let under = |c: &str| if dir.is_empty() { c.to_string() } else { format!("{dir}/{c}") };
+            loop {
+                let rel = under(&unique_by(&base, |c| Ok(sink.kind(&under(c))? != SinkKind::None))?);
+                self.append(id, &mut s, Rec::P(fid, &rel))?;
+                let Some(landed) = sink.publish(&rel, &part, &file.mime)? else { continue };
+                self.append(id, &mut s, Rec::D(fid, &landed))?;
+                let _ = fs::remove_file(&part);
+                return Ok(landed);
+            }
+        }
         let dest_dir = self.ensure_dir(&parts)?;
         loop {
             let name = unique_name(&dest_dir, &base)?;
@@ -706,7 +800,7 @@ impl Inbox {
             if linked {
                 let _ = fs::remove_file(&part);
             }
-            return Ok(final_path);
+            return Ok(rel);
         }
     }
 
@@ -714,6 +808,10 @@ impl Inbox {
         let sess = self.require(id)?;
         let s = sess.lock().unwrap();
         for d in &s.manifest.dirs {
+            if let Some(sink) = &self.sink {
+                sink.mkdirs(&Self::dest_parts(&s, d, true)?.join("/"))?;
+                continue;
+            }
             self.ensure_dir(&Self::dest_parts(&s, d, true)?)?;
         }
         Ok(())

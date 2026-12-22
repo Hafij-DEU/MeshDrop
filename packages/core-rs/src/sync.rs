@@ -10,7 +10,7 @@
 //! - `sync_round`: one pull round against one partner. Nothing is ever destroyed: a replaced or
 //!   deleted file goes to `Deleted`, and the losing side of a conflict is kept as a conflict copy.
 
-use crate::sanitize::{safe_rel_path, unique_name};
+use crate::sanitize::{safe_rel_path, unique_by, unique_name};
 use crate::sender::{BoxFut, Transport};
 use crate::uploads::ensure_dir;
 use bytes::Bytes;
@@ -299,6 +299,180 @@ pub fn file_state(folder: &Path, rel: &str, cache: &Index) -> Option<FileState> 
     Some(FileState { rel: rel.into(), size: st.len(), mtime, hash: hash_file(&abs).ok()? })
 }
 
+// ---- the synced folder ------------------------------------------------------------------------
+
+/// A synced folder only the app can reach (Android: one picked with the system picker), by relative
+/// paths. A local change is not seen until the next round: there is no watcher.
+pub trait SyncTree: Send + Sync {
+    /// Fails when the app lost access to the folder.
+    fn check(&self) -> std::io::Result<()>;
+    /// Every regular file that is synced: path, size, modification time (ms).
+    fn list(&self) -> std::io::Result<Vec<(String, u64, i64)>>;
+    fn stat(&self, rel: &str) -> std::io::Result<Option<(u64, i64)>>;
+    fn open(&self, rel: &str) -> std::io::Result<std::fs::File>;
+    /// Puts the finished download `data` at `rel`, which must be free; parents are created.
+    fn commit(&self, data: &Path, rel: &str, mtime: i64) -> std::io::Result<()>;
+    fn rename(&self, rel: &str, dest: &str) -> std::io::Result<()>;
+    fn exists(&self, rel: &str) -> std::io::Result<bool>;
+    fn prune_trash(&self, cutoff_ms: i64) -> std::io::Result<()>;
+}
+
+pub type TreeOpener = Box<dyn Fn(&str) -> Option<Arc<dyn SyncTree>> + Send + Sync>;
+
+/// A plain folder, or the app's.
+enum Folder {
+    Dir(PathBuf),
+    App(Arc<dyn SyncTree>, PathBuf),
+}
+
+fn hash_open(f: &std::fs::File) -> std::io::Result<String> {
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut at = 0u64;
+    loop {
+        let n = std::os::unix::fs::FileExt::read_at(f, &mut buf, at)?;
+        if n == 0 {
+            break;
+        }
+        ctx.update(&buf[..n]);
+        at += n as u64;
+    }
+    Ok(crate::identity::hex(ctx.finish().as_ref()))
+}
+
+fn join_rel(dir: &str, name: &str) -> String {
+    if dir.is_empty() {
+        name.into()
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+impl Folder {
+    fn scan(&self, cache: &Index) -> std::io::Result<Index> {
+        let t = match self {
+            Folder::Dir(d) => return scan(d, cache),
+            Folder::App(t, _) => t,
+        };
+        let mut out = Index::new();
+        for (rel, size, mtime) in t.list()? {
+            if ignored(&rel) {
+                continue;
+            }
+            if let Some(c) = cache.get(&rel).filter(|c| c.size == size && c.mtime == mtime) {
+                out.set(rel, c.clone());
+                continue;
+            }
+            let Ok(hash) = t.open(&rel).and_then(|f| hash_open(&f)) else { continue };
+            out.set(rel.clone(), FileState { rel, size, mtime, hash });
+        }
+        Ok(out)
+    }
+
+    fn state(&self, rel: &str, cache: &Index) -> Option<FileState> {
+        let t = match self {
+            Folder::Dir(d) => return file_state(d, rel, cache),
+            Folder::App(t, _) => t,
+        };
+        let (size, mtime) = t.stat(rel).ok()??;
+        if let Some(c) = cache.get(rel).filter(|c| c.size == size && c.mtime == mtime) {
+            return Some(c.clone());
+        }
+        Some(FileState { rel: rel.into(), size, mtime, hash: hash_open(&t.open(rel).ok()?).ok()? })
+    }
+
+    fn read(&self, rel: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        let f = match self {
+            Folder::Dir(d) => std::fs::File::open(d.join(rel))?,
+            Folder::App(t, _) => t.open(rel)?,
+        };
+        let mut buf = vec![0u8; len as usize];
+        let mut got = 0usize;
+        while got < buf.len() {
+            match std::os::unix::fs::FileExt::read_at(&f, &mut buf[got..], offset + got as u64)? {
+                0 => break,
+                n => got += n,
+            }
+        }
+        buf.truncate(got);
+        Ok(buf)
+    }
+
+    /// Where unfinished downloads are kept: inside a plain folder, or in the app's own files.
+    fn partial_dir(&self) -> anyhow::Result<PathBuf> {
+        match self {
+            Folder::Dir(d) => ensure_dir(d, &[PARTIAL_DIR]),
+            Folder::App(_, partials) => ensure_dir(partials, &[]),
+        }
+    }
+
+    /// The losing side of a conflict becomes a copy next to the winner.
+    fn keep_copy(&self, rel: &str, copy: &str) -> anyhow::Result<()> {
+        match self {
+            Folder::Dir(d) => {
+                let abs = d.join(rel);
+                let dir = abs.parent().expect("inside the folder").to_path_buf();
+                std::fs::rename(&abs, dir.join(unique_name(&dir, copy)?))?;
+            }
+            Folder::App(t, _) => {
+                let dir = rel.rsplit_once('/').map_or("", |x| x.0);
+                t.rename(rel, &join_rel(dir, &unique_by(copy, |c| t.exists(&join_rel(dir, c)))?))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Moves `rel` into the Deleted folder, keeping its path (a free name if that is taken).
+    fn to_deleted(&self, rel: &str) -> anyhow::Result<()> {
+        match self {
+            Folder::Dir(d) => to_deleted(d, rel),
+            Folder::App(t, _) => {
+                let to = format!("{DELETED_DIR}/{rel}");
+                let (dir, base) = to.rsplit_once('/').expect("a folder");
+                Ok(t.rename(rel, &join_rel(dir, &unique_by(base, |c| t.exists(&join_rel(dir, c)))?))?)
+            }
+        }
+    }
+
+    /// Creates the parents of `rel`; the app's folder does it when a file arrives.
+    fn ensure_parent(&self, rel: &str) -> anyhow::Result<()> {
+        if let Folder::Dir(d) = self {
+            let mut parts: Vec<&str> = rel.split('/').collect();
+            parts.pop();
+            ensure_dir(d, &parts)?;
+        }
+        Ok(())
+    }
+
+    /// Puts a finished download at `rel` with the partner's modification time (where that can be set).
+    fn commit(&self, part: &Path, rel: &str, mtime: i64, now: u64) -> anyhow::Result<()> {
+        match self {
+            Folder::Dir(d) => {
+                let dest = d.join(rel);
+                std::fs::rename(part, &dest)?;
+                let ft = std::fs::FileTimes::new()
+                    .set_accessed(std::time::UNIX_EPOCH + Duration::from_millis(now))
+                    .set_modified(if mtime >= 0 { std::time::UNIX_EPOCH + Duration::from_millis(mtime as u64) } else { std::time::UNIX_EPOCH - Duration::from_millis(mtime.unsigned_abs()) });
+                std::fs::File::options().write(true).open(&dest)?.set_times(ft)?;
+            }
+            Folder::App(t, _) => {
+                t.commit(part, rel, mtime)?;
+                let _ = std::fs::remove_file(part);
+            }
+        }
+        Ok(())
+    }
+
+    fn prune_trash(&self, now: u64) {
+        match self {
+            Folder::Dir(d) => prune_trash(d, now),
+            Folder::App(t, _) => {
+                let _ = t.prune_trash(now as i64 - (TRASH_DAYS * 86_400_000) as i64);
+            }
+        }
+    }
+}
+
 // ---- the store --------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
@@ -362,11 +536,30 @@ fn key_of(name: &str) -> String {
 
 pub struct SyncStore {
     pub dir: PathBuf,
+    /// Opens a synced folder that is the app's reference and not a path.
+    opener: Option<TreeOpener>,
 }
 
 impl SyncStore {
     pub fn new(home: &Path) -> SyncStore {
-        SyncStore { dir: home.join("sync") }
+        SyncStore { dir: home.join("sync"), opener: None }
+    }
+
+    pub fn with_opener(home: &Path, opener: TreeOpener) -> SyncStore {
+        SyncStore { opener: Some(opener), ..SyncStore::new(home) }
+    }
+
+    /// The app's folder behind a reference (None for a path, or without an app to ask).
+    pub fn tree(&self, folder: &str) -> Option<Arc<dyn SyncTree>> {
+        self.opener.as_ref().filter(|_| crate::sender::is_ref(folder)).and_then(|o| o(folder))
+    }
+
+    fn folder(&self, folder: &str) -> anyhow::Result<Folder> {
+        if !crate::sender::is_ref(folder) {
+            return Ok(Folder::Dir(folder.into()));
+        }
+        let t = self.tree(folder).ok_or_else(|| anyhow::anyhow!("cannot open {folder} here"))?;
+        Ok(Folder::App(t, self.dir.join("partial")))
     }
 
     fn write(&self, name: &str, v: &Value) -> anyhow::Result<()> {
@@ -512,9 +705,9 @@ fn route(store: &SyncStore, on_poke: &(dyn Fn(&str, Option<&str>) + Send + Sync)
     if !cfg.partners.iter().any(|p| p == peer) {
         return json_reply(403, Some(json!({ "error": "not-a-sync-partner" })));
     }
-    let folder = Path::new(&cfg.folder);
+    let Ok(folder) = store.folder(&cfg.folder) else { return json_reply(500, Some(json!({ "error": "internal" }))) };
     if method == "GET" && seg.len() == 1 && seg[0] == "index" {
-        let files = match scan(folder, &store.cache(&cfg.name)) {
+        let files = match folder.scan(&store.cache(&cfg.name)) {
             Ok(f) => f,
             Err(_) => return json_reply(500, Some(json!({ "error": "internal" }))),
         };
@@ -533,19 +726,12 @@ fn route(store: &SyncStore, on_poke: &(dyn Fn(&str, Option<&str>) + Send + Sync)
         if rel.is_empty() || ignored(&rel) || !int(offset) || offset < 0.0 || !int(len) || len < 1.0 || len > SYNC_SLICE as f64 {
             return json_reply(400, Some(json!({ "error": "bad-request" })));
         }
-        let Some(st) = file_state(folder, &rel, &store.cache(&cfg.name)) else { return json_reply(404, Some(json!({ "error": "not-found" }))) };
+        let Some(st) = folder.state(&rel, &store.cache(&cfg.name)) else { return json_reply(404, Some(json!({ "error": "not-found" }))) };
         if Some(&st.hash) != q.get("hash") {
             return json_reply(409, Some(json!({ "error": "changed" })));
         }
         let want = (len as u64).min(st.size.saturating_sub(offset as u64));
-        let read = || -> std::io::Result<Vec<u8>> {
-            let mut h = std::fs::File::open(folder.join(&rel))?;
-            h.seek(SeekFrom::Start(offset as u64))?;
-            let mut buf = Vec::with_capacity(want as usize);
-            h.take(want).read_to_end(&mut buf)?;
-            Ok(buf)
-        };
-        return match read() {
+        return match folder.read(&rel, offset as u64, want) {
             Ok(b) => (200, Some("application/octet-stream"), Bytes::from(b)),
             Err(_) => json_reply(500, Some(json!({ "error": "internal" }))),
         };
@@ -577,6 +763,8 @@ pub struct RoundResult {
     pub conflicts: u64,
     /// Paths that could not be done this round (retried next round).
     pub errors: Vec<(String, String)>,
+    /// The scan found changes since the last one: the partner should pull.
+    pub local_changed: bool,
 }
 
 impl RoundResult {
@@ -633,9 +821,8 @@ fn prune_trash(folder: &Path, now: u64) {
     }
 }
 
-async fn download(o: &RoundOptions, r: &FileState) -> anyhow::Result<PathBuf> {
-    let pdir = ensure_dir(&o.folder, &[PARTIAL_DIR])?;
-    let part = pdir.join(&r.hash);
+async fn download(o: &RoundOptions, folder: &Folder, r: &FileState) -> anyhow::Result<PathBuf> {
+    let part = folder.partial_dir()?.join(&r.hash);
     let mut have = match std::fs::symlink_metadata(&part) {
         Ok(st) if st.is_file() && st.len() <= r.size => st.len(), // resume
         _ => 0,
@@ -671,7 +858,9 @@ fn utf16_order(a: &String, b: &String) -> std::cmp::Ordering {
 pub async fn sync_round(o: &RoundOptions) -> anyhow::Result<RoundResult> {
     let now = o.now.unwrap_or_else(crate::guest::now_ms);
     let cache = o.store.cache(&o.name);
-    let mut local = scan(&o.folder, &cache)?;
+    let folder = o.store.folder(&o.folder.to_string_lossy())?;
+    let mut local = folder.scan(&cache)?;
+    let local_changed = local.len() != cache.len() || local.values().any(|f| cache.get(&f.rel).map(|c| &c.hash) != Some(&f.hash));
     let res = o.transport.request("GET", &format!("/mesh/v1/sync/index?f={}", form(&o.name)), Bytes::new(), None, REQ_TIMEOUT).await?;
     if res.status != 200 {
         let err = res.json().ok().flatten().and_then(|j| j.get("error").and_then(Value::as_str).map(|e| format!(" {e}"))).unwrap_or_default();
@@ -681,7 +870,7 @@ pub async fn sync_round(o: &RoundOptions) -> anyhow::Result<RoundResult> {
     let base_list = o.store.base(&o.name, &o.partner)?;
     let mut base: HashMap<String, String> = base_list.iter().cloned().collect();
     let mut base_order: Vec<String> = base_list.into_iter().map(|(k, _)| k).collect();
-    let mut out = RoundResult::default();
+    let mut out = RoundResult { local_changed, ..Default::default() };
     let rels: BTreeSet<String> = local.keys().chain(remote.keys()).chain(base.keys()).cloned().collect();
     let mut rels: Vec<String> = rels.into_iter().collect();
     rels.sort_by(utf16_order);
@@ -704,36 +893,26 @@ pub async fn sync_round(o: &RoundOptions) -> anyhow::Result<RoundResult> {
                 Decision::Agree(b) => b.clone(),
                 Decision::Take(b) | Decision::ConflictTake(b) => {
                     // act only if the local file is still what the decision saw (else: next round)
-                    let cur = file_state(&o.folder, &rel, &cache);
+                    let cur = folder.state(&rel, &cache);
                     if cur.map(|c| c.hash) != l.as_ref().map(|x| x.hash.clone()) {
                         return Ok(None);
                     }
                     if matches!(d, Decision::ConflictTake(_)) && l.is_some() {
-                        let abs = o.folder.join(&rel);
-                        let dir = abs.parent().expect("inside the folder").to_path_buf();
-                        let copy = unique_name(&dir, &conflict_name(rel.rsplit('/').next().unwrap_or(&rel), &o.partner_alias, now))?;
-                        std::fs::rename(&abs, dir.join(copy))?;
+                        folder.keep_copy(&rel, &conflict_name(rel.rsplit('/').next().unwrap_or(&rel), &o.partner_alias, now))?;
                         local.delete(&rel);
                         out.conflicts += 1;
                     }
                     if let Some(r) = &r {
-                        let part = download(o, r).await?;
-                        let mut parts: Vec<&str> = rel.split('/').collect();
-                        let name = parts.pop().expect("a name");
-                        let dir = ensure_dir(&o.folder, &parts)?;
+                        let part = download(o, &folder, r).await?;
+                        folder.ensure_parent(&rel)?;
                         if matches!(d, Decision::Take(_)) && l.is_some() {
-                            to_deleted(&o.folder, &rel)?; // the replaced version
+                            folder.to_deleted(&rel)?; // the replaced version
                         }
-                        let dest = dir.join(name);
-                        std::fs::rename(&part, &dest)?;
-                        let ft = std::fs::FileTimes::new()
-                            .set_accessed(std::time::UNIX_EPOCH + Duration::from_millis(now))
-                            .set_modified(if r.mtime >= 0 { std::time::UNIX_EPOCH + Duration::from_millis(r.mtime as u64) } else { std::time::UNIX_EPOCH - Duration::from_millis(r.mtime.unsigned_abs()) });
-                        std::fs::File::options().write(true).open(&dest)?.set_times(ft)?;
+                        folder.commit(&part, &rel, r.mtime, now)?;
                         local.set(rel.clone(), r.clone());
                         out.pulled += 1;
                     } else if l.is_some() {
-                        to_deleted(&o.folder, &rel)?;
+                        folder.to_deleted(&rel)?;
                         local.delete(&rel);
                         out.deleted += 1;
                     }
@@ -760,7 +939,7 @@ pub async fn sync_round(o: &RoundOptions) -> anyhow::Result<RoundResult> {
     o.store.set_cache(&o.name, &local)?;
     let base_out: Vec<(String, String)> = base_order.iter().filter_map(|k| Some((k.clone(), base.get(k)?.clone()))).collect();
     o.store.set_base(&o.name, &o.partner, &base_out)?;
-    prune_trash(&o.folder, now);
+    folder.prune_trash(now);
     Ok(out)
 }
 
