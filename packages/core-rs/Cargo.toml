@@ -9,13 +9,18 @@ description = "MeshDrop's engine in Rust (wire protocol v1, docs/protocol.md): a
 name = "meshdrop_core"
 crate-type = ["rlib", "cdylib"]
 
+# The meshdrop command line: the same commands as packages/core/src/cli.ts.
+[[bin]]
+name = "meshdrop"
+path = "src/bin/meshdrop.rs"
+
 [dependencies]
 bytes = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "client", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "macros", "sync"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "macros", "sync", "fs", "process", "signal"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 anyhow = "1"
 base64 = "0.22"
@@ -29,6 +34,19 @@ socket2 = "0.6.7"
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 webpki-roots = "1.0.12"
+url = "2.5"
+notify = { version = "6.1", default-features = false }
+jni = { version = "0.21", default-features = false, optional = true }
+# the meshdrop command line (src/bin/meshdrop.rs)
+qrcode = { version = "0.15", default-features = false }
+libc = "0.2"
+
+[features]
+default = ["node"]
+# The Node-API addon for the desktop app (napi symbols come from the host process).
+node = []
+# The JNI entry for the Android app (io.github.hafijbge.meshdrop.engine.rust.RustCore).
+jni = ["dep:jni"]
 
 [profile.release]
 strip = true

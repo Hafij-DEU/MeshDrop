@@ -93,6 +93,14 @@ public class BtLinkTest {
         assertThrows(IllegalArgumentException.class, () -> BtMux.encode(BtMux.DATA, 1, new byte[BtMux.MAX_PAYLOAD + 1]));
     }
 
+    /** With the Rust core built (and not turned off) links run on it; without it, on the Java engine. */
+    @Test
+    public void runsOnTheRustCoreWhenItIsBuilt() {
+        boolean want = System.getProperty("meshdrop.rustcore") != null && !"off".equals(System.getProperty("meshdrop.rust"));
+        BtLink l = new BtLink(new java.io.ByteArrayInputStream(new byte[0]), new ByteArrayOutputStream(), () -> {}, true, A, () -> 1, 15_000, QUIET);
+        assertEquals(want, l.rust());
+    }
+
     /** A TCP server standing in for a mesh port. */
     int meshStub(Consumer<Socket> handler) throws IOException {
         ServerSocket s = new ServerSocket(0, 16, LOOPBACK);

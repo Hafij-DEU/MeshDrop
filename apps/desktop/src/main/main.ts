@@ -880,10 +880,16 @@ function wireIpc(): void {
     if (typeof p !== 'object' || p === null || Array.isArray(p)) throw new ArgError('invalid config');
     return gd().saveConfig(p as Record<string, never>, mode === 'summary' ? mode : undefined);
   });
-  handle('gdriveAuthStart', async () => {
-    const authUrl = gd().startAuthUrl();
-    await shell.openExternal(authUrl);
-  });
+  // Resolves with the new Drive state once the browser sign-in has finished.
+  handle('gdriveAuthStart', () => gd().signIn(async (url) => {
+    // Some browsers (a snap Brave already running in the background) take the link but show no
+    // window: the link is also on the clipboard to paste into any browser.
+    clipboard.writeText(url);
+    if (Notification.isSupported()) {
+      new Notification({ title: 'Google Drive sign-in', body: 'Opening Google sign-in in your browser. No page? Paste the copied link into any browser.' }).show();
+    }
+    await shell.openExternal(url);
+  }));
   handle('gdriveLogout', () => gd().logout());
   handle('gdriveRefreshAbout', () => gd().refreshAbout());
   handle('gdriveList', (_e, parentId, search, foldersOnly) =>

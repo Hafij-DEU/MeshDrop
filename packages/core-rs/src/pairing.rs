@@ -27,6 +27,8 @@ pub const MAX_JOIN_BODY: usize = 64 * 1024;
 const PENDING_FILE: &str = "mesh-pending.json";
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(5000);
 const JOIN_TIMEOUT: Duration = Duration::from_millis(15_000);
+/// How long the hub may take to sign a newcomer in (`requestJoin`).
+const REQUEST_JOIN_TIMEOUT: Duration = Duration::from_millis(10_000);
 
 fn now_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as f64
@@ -43,6 +45,7 @@ fn bad_request() -> (u16, Value) {
 }
 
 /// A device asking to pair or join: checked request fields and the key from its certificate.
+#[derive(Clone)]
 pub struct Newcomer {
     pub device_id: String,
     pub alias: String,
@@ -144,6 +147,21 @@ pub async fn pair_by_link(id: &Identity, uri: &str, alias: &str) -> Result<(Stri
 // ---- join: the inviter ---------------------------------------------------------------------------
 
 /// Signs a new member in (the hub's `addMember`): returns the new signed list.
+/// The manually paired devices a provisional join is trusted in.
+pub trait ManualTrust: Send + Sync {
+    fn add(&self, d: &Value) -> Result<()>;
+    fn remove(&self, device_id: &str) -> Result<()>;
+}
+
+impl ManualTrust for Mutex<TrustStore> {
+    fn add(&self, d: &Value) -> Result<()> {
+        self.lock().unwrap().add(d)
+    }
+    fn remove(&self, device_id: &str) -> Result<()> {
+        self.lock().unwrap().remove(device_id)
+    }
+}
+
 pub type HubSigner = Box<dyn Fn(&Newcomer) -> Result<JVal> + Send + Sync>;
 
 /// The inviter side of `POST /mesh/v1/join`.
@@ -154,13 +172,19 @@ pub struct JoinHandler {
     /// Set on the hub device.
     pub hub: Option<HubSigner>,
     /// Where a provisionally admitted device is trusted until the hub signs it in.
-    pub manual_trust: Arc<Mutex<TrustStore>>,
-    /// Joins waiting for the next hub link (Phase 4 flushes them).
+    pub manual_trust: Arc<dyn ManualTrust>,
+    /// Joins waiting for the next hub link (`flush` sends them when it comes online).
     pub queued: Mutex<HashMap<String, Newcomer>>,
+    /// This device's hub link, if any: an online link signs a newcomer in right away.
+    pub hub_client: Option<Box<dyn Fn() -> Option<crate::hub_client::HubClient> + Send + Sync>>,
+}
+
+fn new_member(n: &Newcomer) -> Value {
+    json!({ "deviceId": n.device_id, "alias": n.alias, "publicKeyPem": n.public_key_pem, "cert": n.cert_b64 })
 }
 
 impl JoinHandler {
-    pub fn handle(&self, peer: &str, body: &Value) -> (u16, Value) {
+    pub async fn handle(&self, peer: &str, body: &Value) -> (u16, Value) {
         let n = match check_newcomer(peer, body) {
             Ok(n) => n,
             Err(e) => return e,
@@ -182,13 +206,32 @@ impl JoinHandler {
                 Err(_) => (403, json!({ "error": "refused" })),
             };
         }
-        let added = self.manual_trust.lock().unwrap().add(&json!({ "deviceId": n.device_id, "alias": n.alias, "publicKeyPem": n.public_key_pem, "addedAt": now_ms() }));
+        if let Some(hc) = self.hub_client.as_ref().and_then(|f| f()).filter(|hc| hc.state() == "online") {
+            match hc.request_join(new_member(&n), REQUEST_JOIN_TIMEOUT).await {
+                Ok(membership) => return (200, json!({ "status": "member", "anchorPem": anchor_pem, "membership": membership })),
+                Err(e) if e.to_string() == "revoked" || e.to_string() == "refused" => return (403, json!({ "error": e.to_string() })),
+                Err(_) => {} // hub unreachable after all: fall back to provisional
+            }
+        }
+        let added = self.manual_trust.add(&json!({ "deviceId": n.device_id, "alias": n.alias, "publicKeyPem": n.public_key_pem, "addedAt": now_ms() }));
         if added.is_err() {
             return (500, json!({ "error": "internal" }));
         }
         self.queued.lock().unwrap().insert(n.device_id.clone(), n);
         let own = pem_encode("PUBLIC KEY", &x509::spki_der(crate::canonical::public_point(&self.id.key)));
         (200, json!({ "status": "provisional", "anchorPem": anchor_pem, "inviterKeyPem": own }))
+    }
+
+    /// Signs queued (provisional) joins in through the hub link; call when it comes online. A join
+    /// that fails stays queued for the next link.
+    pub async fn flush(&self, hc: &crate::hub_client::HubClient) {
+        let queued: Vec<Newcomer> = self.queued.lock().unwrap().values().cloned().collect();
+        for n in queued {
+            if hc.request_join(new_member(&n), REQUEST_JOIN_TIMEOUT).await.is_ok() {
+                self.queued.lock().unwrap().remove(&n.device_id);
+                let _ = self.manual_trust.remove(&n.device_id); // the mesh list covers it now
+            }
+        }
     }
 }
 

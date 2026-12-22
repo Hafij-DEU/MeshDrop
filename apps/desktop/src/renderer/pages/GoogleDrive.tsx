@@ -559,7 +559,64 @@ function BatchQueueView({
   );
 }
 
+type SignOutTarget = { email?: string; all?: boolean };
+
+/**
+ * Asks twice before signing out: first what it means, then a final confirmation whose button
+ * unlocks after a short wait, so a stray click cannot sign anyone out.
+ */
+function SignOutDialog({ target, onCancel, onConfirm }: { target: SignOutTarget; onCancel: () => void; onConfirm: () => void }) {
+  const [step, setStep] = useState<1 | 2>(1);
+  const [wait, setWait] = useState(3);
+  useEffect(() => {
+    if (step !== 2 || wait <= 0) return;
+    const id = setTimeout(() => setWait((w) => w - 1), 1000);
+    return () => clearTimeout(id);
+  }, [step, wait]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCancel();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onCancel]);
+  const who = target.all ? (target.email ? target.email : 'all Google accounts') : target.email;
+  return (
+    <div className="modal-backdrop" onClick={onCancel}>
+      <div role="alertdialog" aria-modal="true" aria-labelledby="gd-signout-title" className="modal gd-signout" onClick={(e) => e.stopPropagation()}>
+        {step === 1 ? (
+          <>
+            <h2 id="gd-signout-title">Sign out of {who}?</h2>
+            <p>
+              MeshDrop will forget this sign-in and ask Google to cancel it. Uploads, downloads and Live Sync for
+              {target.all ? ' these accounts' : ' this account'} stop until you sign in again. Files already on Drive or on this PC are not touched.
+            </p>
+            <div className="row gd-signout-actions">
+              <button type="button" className="primary" autoFocus onClick={onCancel}>Keep me signed in</button>
+              <button type="button" className="danger" onClick={() => setStep(2)}>Continue</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <h2 id="gd-signout-title">Are you sure?</h2>
+            <p>
+              This is the last step. To use {target.all ? 'these accounts' : 'this account'} again you will have to sign in with Google again.
+            </p>
+            <div className="row gd-signout-actions">
+              <button type="button" className="primary" autoFocus onClick={onCancel}>Cancel</button>
+              <button type="button" className="danger" disabled={wait > 0} onClick={onConfirm}>
+                {wait > 0 ? `Yes, sign out (${wait})` : 'Yes, sign out'}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab: DriveSubTab; seq: number } }) {
+  const [signOut, setSignOut] = useState<SignOutTarget | null>(null);
   const desktopApi = window.meshdrop.gdriveState ? window.meshdrop : null;
   const [subTab, setSubTab] = useState<SubTab>(initialTab?.tab ?? 'browse');
   useEffect(() => {
@@ -1166,8 +1223,8 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                     className="primary"
                     onClick={() =>
                       void run(async () => {
-                        await desktopApi.gdriveAuthStart!();
-                        return 'Browser opened — sign in with Google, then click Refresh';
+                        setGd(await desktopApi.gdriveAuthStart!());
+                        return 'Signed in with Google';
                       })
                     }
                   >
@@ -2482,20 +2539,65 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                   className="primary"
                   onClick={() =>
                     void run(async () => {
-                      await desktopApi.gdriveAuthStart!();
-                      return 'Sign in via browser, then click Refresh';
+                      setGd(await desktopApi.gdriveAuthStart!());
+                      return 'Signed in with Google';
                     })
                   }
                 >
                   Connect Google Drive
                 </button>
                 <button onClick={() => void run(() => refreshState(), 'Refreshed')}>Refresh</button>
-                {gd?.authenticated && (
-                  <button className="danger" onClick={() => void run(async () => setGd(await desktopApi.gdriveLogout!()), 'Signed out')}>
-                    Sign Out
-                  </button>
-                )}
               </div>
+
+              {gd?.authenticated && (gd.accounts?.length ?? 0) > 0 && (
+                <div className="gd-accounts">
+                  <div className="gd-accounts-head">
+                    <strong>Signed-in accounts</strong>
+                    {(gd.accounts?.length ?? 0) > 1 && desktopApi.gdriveLogout && (
+                      <button type="button" className="danger" onClick={() => setSignOut({ all: true })}>
+                        Sign out of all
+                      </button>
+                    )}
+                  </div>
+                  {(gd.accounts ?? []).map((acc) => (
+                    <div key={acc.email} className="gd-account-row">
+                      <span className="gd-account-email">
+                        {acc.email}
+                        {acc.active && <span className="gd-account-badge">Active</span>}
+                      </span>
+                      <span className="muted gd-account-quota">
+                        {fmtBytes(acc.quotaUsageBytes)} of {fmtBytes(acc.quotaLimitBytes)}
+                      </span>
+                      <button
+                        type="button"
+                        className="danger"
+                        onClick={() => setSignOut((gd.accounts?.length ?? 0) > 1 ? { email: acc.email } : { all: true, email: acc.email })}
+                      >
+                        Sign out
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {signOut && (
+                <SignOutDialog
+                  target={signOut}
+                  onCancel={() => setSignOut(null)}
+                  onConfirm={() => {
+                    const t = signOut;
+                    setSignOut(null);
+                    void run(async () => {
+                      if (!t.all && t.email && desktopApi.gdriveRemoveAccount) {
+                        setGd(await desktopApi.gdriveRemoveAccount(t.email));
+                        setCrumbs([{ id: 'root', name: 'My Drive' }]);
+                        return `Signed out of ${t.email}`;
+                      }
+                      setGd(await desktopApi.gdriveLogout!());
+                      return 'Signed out of Google Drive';
+                    });
+                  }}
+                />
+              )}
 
               <div className="row" style={{ marginBottom: 10, gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
                 {([

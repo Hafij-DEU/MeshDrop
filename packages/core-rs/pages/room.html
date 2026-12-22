@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MeshDrop room</title>
+<link rel="stylesheet" href="/r/app.css">
+</head>
+<body data-token="{{TOKEN}}">
+<header><h1 id="title">Room</h1><p id="left" class="muted"></p></header>
+<main>
+  <section class="post">
+    <input id="by" placeholder="Your name" maxlength="40">
+    <label class="pick">Add photos or files<input id="files" type="file" multiple hidden></label>
+    <p id="status" class="muted" role="status"></p>
+  </section>
+  <ul id="posts"></ul>
+  <p id="empty" class="muted">Nothing here yet. Add the first photo!</p>
+</main>
+<script src="/r/app.js"></script>
+</body>
+</html>

@@ -76,7 +76,7 @@ if apparmor_status --enabled > /dev/null 2>&1; then
   fi
 fi
 
-# The meshdrop command line (the core CLI, run by the bundled Electron in Node mode).
+# The meshdrop command line (resources/meshdrop runs the Rust binary resources/core/meshdrop).
 ln -sf '/opt/${sanitizedProductName}/resources/meshdrop' '/usr/bin/meshdrop'
 chmod 0755 '/opt/${sanitizedProductName}/resources/meshdrop' || true
 

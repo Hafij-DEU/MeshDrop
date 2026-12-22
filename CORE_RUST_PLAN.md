@@ -155,10 +155,21 @@ Each item is done when its vector file passes and a cross-check against the Type
   - `join_via_hub`.
 - The receiver now takes a boxed request body, so relayed envelopes go through the same routes as LAN requests.
 - Tests: `packages/core/test/rust-hub.test.ts` (6) has a Rust device behind a TypeScript hub. It links, takes a pushed list, receives a relayed 3 MB file from a TypeScript device, sends one back, sends a held file that arrives when the target comes online, joins through the hub ingress, and stops when revoked. The combined run of 190 tests passed 3 times.
-- Left for session 2:
-  - `hub/server.ts` and `hub/held.ts` in Rust (the hub itself, `addMember`, `revoke`, the ingress).
-  - An inviter that forwards a join to its online hub link (`requestJoin` exists; the join handler does not use it yet).
-  - Relay hubs: `relays.ts`, moving to a relay while the main hub is away, failback, and draining held files from relay hubs.
+- Left for session 2: done in session 2, below.
+
+**Status after session 2 (the hub server):**
+- Done:
+  - `held.rs`: the held-file store (`hub/held.ts`), with the same files and layout as TypeScript, so either engine can take over a hub's held directory.
+  - `hub_server.rs`: the hub (`hub/server.ts`). It serves the WebSocket on the device's HTTPS port (hyper upgrade) and on the 127.0.0.1 ingress. It covers the handshake, the caps on links waiting to authenticate (also counting raw bytes before auth), the directory, relaying with timeouts, held sessions and their replay with delivery notices, `addMember`, `revoke`, `setUrls`, joins over the hub, member joins (`requestJoin`), invite registration, signed control messages, and merging a newer list a device brings. Without the root key it works as a relay hub.
+  - `tls::serve_ip`: connections can now be upgraded, and handlers get the peer's IP address.
+  - A Rust inviter that is not the hub forwards LAN joins to its online hub link. Without a link it admits provisionally and signs the newcomer in on the next link. The receiver's join and pair hooks are now async.
+- Tests: `packages/core/test/rust-hub-server.test.ts` (10):
+  - TypeScript devices link to the Rust hub, take pushed lists, relay a file, and send a held file that is delivered on link with a notice.
+  - A Rust device behind the Rust hub exchanges files with a TypeScript device.
+  - Revocation, a non-member turned away, `requestJoin`, a join over the ingress with a used invite refused, and join forwarding with a Rust hub and with a late TypeScript hub.
+  - The combined run of 214 tests passed 3 times; `cargo test` passes.
+- Left:
+  - `relays.ts` and relay-hub failover in the client: moving to a relay hub while the main hub is away, failback, and draining held files from relay hubs. These move to Phase 6, with the engine glue that runs relay hubs.
   - The Android half of the gate (no phone was attached).
 
 ### Phase 5: the other services (3 sessions)
@@ -169,9 +180,81 @@ Each item is done when its vector file passes and a cross-check against the Type
 - `reach/*`: ACME, NAT, the tunnel and DuckDNS.
 - `addons.ts`: add-on transports become a small Rust trait plus a JavaScript bridge, so existing add-ons keep loading.
 
-### Phase 6: the engine and the switch (2 sessions)
+**Status after session 1 (LocalSend):**
+- Done:
+  - `packages/core-rs/src/localsend.rs`: LocalSend v2 (`localsend/*.ts`).
+    - The receiver serves TLS 1.2 and 1.3 with this device's certificate. It waits for the owner's answer and streams uploads to the partial folder. A sender that gives up while waiting frees the session.
+    - The sender checks the peer's certificate fingerprint before any byte goes out, refuses plain HTTP, and streams files.
+    - Discovery and `parse_announce` are ported.
+  - `packages/core-rs/src/uploads.rs`: `ensure_dir` and `land` from `guest/uploads.ts`, for the guest tier next.
+  - rustls now builds with TLS 1.2 support; only the LocalSend configs use it, and the mesh stays TLS 1.3 only.
+- Tests: `packages/core/test/rust-localsend.test.ts` (11):
+  - The Rust receiver passes the TypeScript receiver's protocol checks and takes files and a note from the TypeScript sender.
+  - The Rust sender delivers to the TypeScript receiver, refuses a wrong certificate and plain HTTP before any request, and registers.
+  - Both engines parse announces alike and find each other by multicast.
+  - The combined run of 234 tests passed 3 times.
+- Left for Phase 5:
+  - Session 2: `bt/*` (Bluetooth links and the mux), `guest/*`, `links/*`, `watch/*`.
+  - Session 3: `sync/*`, `reach/*`, `addons.ts`.
+  - Testing against the LocalSend app itself (on a phone).
+
+**Status after session 2 (so far):**
+- Done:
+  - `bt.rs`: btmux links (`bt/mux.ts`) and the link manager (`bt/links.ts`) behind a `BtPlatform` trait; framing is shared with `lanes.rs`.
+    - It also has the Android-only behaviour of the Java engine: fill frames while sound arrives (`LinkOptions::fill`), and `backlog` by the port a local client dialled from.
+  - `guest.rs`: guest book, uploads, room mode and the plain-HTTP guest server.
+  - `pages.rs` and `pages/`: the guest, room, link and watch pages, written from the TypeScript modules by `scripts/export-pages.mjs` and embedded with `include_str!`.
+  - Features: `node` (the desktop addon, default) and `jni` (`RustCore.call` for Android).
+- Tests:
+  - `rust-bt.test.ts` (12): Rust and TypeScript links and link managers both ways.
+  - `rust-guest.test.ts` (4): the same browser conversation against both guest servers gives equal transcripts, and the embedded pages equal the TypeScript ones.
+  - Android's Java engine tests on the Rust link (host JNI build): `BtLinkTest` 9/9, `BtLinksTest` 7/7, `BtStreamInteropTest` 1/1.
+- Also done:
+  - `links.rs`: the internet link store (sealing, password with scrypt and a try limit, download cap, sessions, member uploads of links they sealed, prune) and the `/l/` routes (downloads, the key check, sealed offers and slices decrypted on the hub into the guest uploads).
+  - `watch.rs`: watch-party rooms (playback state, members, chat, host lock, event streams, room videos) and the `/w/` routes, including Range for room videos and the Google Drive relay (HTTPS with webpki roots).
+  - `GuestUploads::write_bytes` for slices that are already decrypted; the guest server passes the client address to the watch routes (wrong-code limit per address).
+- Tests:
+  - `rust-ingress.test.ts` (2): the same conversation against the TypeScript and Rust ingress. The links transcript has 72 steps and compares the decrypted link data, uploads that land and member imports. The watch transcript has 67 steps and compares both members' event streams, Range answers and the wrong-code limit.
+  - Two timing-only test fixes found under load: `rust-bt` waits until the mesh stub holds both connections before a reset, and `rust-localsend` waits for the `rejected` event (TypeScript also removes the partial folder before emitting it).
+- Session 2 of Phase 5 is complete. Next: session 3 (`sync/*`, `reach/*`, `addons.ts`).
+
+**Status after session 3 (sync, reach, add-ons):**
+- Done:
+  - `sync.rs`: folder sync (`sync/*.ts`). It has the ignore rules, the three-way decision, conflict-copy names in local time, the scan with its hash cache, and the store (including the 0.3.0 single-folder files). It also has the `sync/{index,file,poke}` routes and one pull round (resume into `.meshdrop-partial`, replaced and deleted files to `Deleted`).
+    - The receiver gained `Options::on_sync`, like the TypeScript `sync` option: trusted peers only, 404 without it.
+    - Android's Java sync matches the TypeScript one. Its only extra is the `SyncFolder` abstraction for picked folders (SAF URIs), which stays on the Android side.
+  - `reach.rs`: internet reach (`reach/*.ts`), desktop only (Android has none):
+    - one HTTP or HTTPS request (`fetch`);
+    - UPnP IGD (SSDP and SOAP) and NAT-PMP;
+    - detection (CGNAT or not) and DuckDNS;
+    - an ACME DNS-01 client with ES256 JWS;
+    - the Tailscale Funnel and Cloudflare tunnel drivers, which run the installed programs without a shell;
+    - `ReachManager` with the public TLS listener for port-forward mode. Its certificate can be swapped on renewal; it serves a handler that the engine provides.
+  - `x509.rs` gained `build_csr` and `cert_expiry_and_names`. `addons.rs` holds the add-on contract (`ADDON_API_VERSION`, peers, offers, events, the `AddonTransport` trait). The add-ons themselves stay JavaScript modules loaded by the desktop app.
+- Tests:
+  - `rust-sync.test.ts` (2):
+    - The Rust sync routes answer 26 requests like the TypeScript ones: slices, ranges, stale hashes, ignored paths, traversal, bad numbers, pokes and partners.
+    - Real rounds run both ways between a TypeScript device and a Rust device: adds, a file over two slices, edits, deletes to `Deleted`, conflict copies named after each side, and agreeing base files.
+  - `rust-reach.test.ts` (5): the same fakes answer both engines, and every answer, error, program call and status must match. The fakes are a UPnP gateway, NAT-PMP, DuckDNS, an ACME CA (openssl) and fake `tailscale` and `cloudflared` programs on PATH.
+    - Tunnel modes: missing, logged out, Funnel not allowed or refused, on, and Cloudflare running then stopped with SIGTERM.
+    - Port-forward mode: no token or a wrong token, a certificate over DNS-01, a manual rule and a UPnP rule, the public TLS listener, and the rule removed on off.
+  - Cargo: 13 lib tests and 13 vectors. The wide TypeScript run (671 tests) fails only the CLI tests that start `src/cli.ts` with a Node that cannot load TypeScript. Android `BtLinkTest` 9/9 and `BtLinksTest` 7/7 run on Rust.
+- Phase 5 is complete. Next: Phase 6 (the engine), which also takes the relay-hub failover, multisend and the engine glue left from earlier phases.
+
+**Android (decided 2026-12-20):** each module matches the Java engine's behaviour now; Android switches to Rust in one step in Phase 7, through one engine-level JNI API.
+- The Java `BtLink` already delegates to Rust when the library is present (`engine/rust/RustCore`); Android's `meshdrop_native` does not link the core yet, so phones still run Java.
+- JVM tests: build with `cargo build --release --no-default-features --features jni --target-dir target/jni` (engine/build.gradle finds it; `-Dmeshdrop.rust=off` forces Java). The interop tests need a `node` that runs TypeScript, and the hub tests fail while the installed desktop app holds port 53319.
+
+### Phase 6: the engine and the switch (5 sessions)
 - `engine.ts` (2,931 lines): the orchestrator in Rust, built on Phases 1 to 5.
 - The Node-API `Engine` class: the same methods and events as today, behind `MESHDROP_ENGINE=rust`.
+- The work is split into three sessions, because the engine is bigger than first planned:
+  1. **Session 1:** the async Node-API bridge and the LAN engine. That covers start/stop, peers, pairing, send/outbox/resume, the device view, auto-resume, photo backups and folder sync.
+  2. **Session 2:** the hub and mesh in the engine. That covers hub init/join/invites/revoke, routing through the hub, relays with relay-hub failover and failback, held files, and multisend through the hub.
+  3. **Session 3** was too big for one session, so it is split in three:
+     - **3a:** the bridge for requests from Rust answered by JS, app messages and live streams, LAN guests, rooms, watch parties and internet links.
+     - **3b:** LocalSend, reach, add-ons, and Bluetooth (the JS radio's sockets reach the core through the bridge).
+     - **3c:** the switch gate below.
 - Then the files that were waiting on it:
   - `fsdav` calls the mesh directly;
   - `kvm.ts` stepping and routing move into `kvm-capture`;
@@ -179,11 +262,164 @@ Each item is done when its vector file passes and a cross-check against the Type
   - `controller.ts` keeps only the Electron-facing glue.
 - **Gate:** the full interop matrix, then Rust becomes the default engine in a nightly.
 
+**Status after Phase 6 session 1 (LAN engine):**
+- **`core-rs/src/engine.rs`** holds the engine.
+  - Lifecycle: create (identity, alias truncated to 64 UTF-16 units, `deviceType` checked), start, and stop. Stop closes open connections and waits for in-flight sends, which end 'cancelled' and stay resumable.
+  - `LiveTrust` re-reads trust.json when another process changes it. Trust puts mesh members first and never trusts a revoked device.
+  - `manual-peers.json` holds manual addresses, which are re-probed on start.
+  - Peers, `resolveDeviceId` (`UnknownDeviceError` with the same messages), and `devices()` with the paired/member/nearby roles.
+  - Send: items are prepared once, then sent per target. A trusted device that is away fails 'offline' and waits in the outbox. Also `resumePending`, and `listOutbox`/`removeOutbox` (`UnknownOutboxEntryError`).
+  - Pairing: `pairProbe`, `pairingCode`, `pairManual` (checked twice), pair links (`createPairLink`, `POST pair`, `pairByLink`), `addNearby`, `unpair`, `forgetPeer` and `scanSubnet`.
+  - Auto-resume: a 30 s throttle per device, re-run when the device is seen during a run.
+  - Receiving can be paused. Photo backups land in `<backupDir>/<sender>/`.
+  - Folder sync: `syncPut` validation with the same messages, `syncRemove`, `syncStatus`, `syncNow`, one round at a time per folder and partner, a 60 s tick, and pokes. A `notify` watcher pokes partners 2 s after the last local change.
+- **`sender.rs`** gained `prepare_items`, `send_prepared`, `resume_entry`, `is_session_active`, `post_cancel_via`, and `fail_with` (fail after the outbox entry exists).
+- **`engine_api.rs`:** `engineCreate` (sync) and `engineCall` (async), one handle per engine. Errors keep their name and data.
+- **Node-API:** `callAsync(json, cb)` and `onEvent(cb)` on threadsafe functions.
+  - Answers travel on the event queue, so a call's events always reach JS before its answer.
+  - The per-call function only keeps the process alive. The event function is unref'd.
+  - `engineSync` answers quick methods at once.
+- **`core/src/rust-engine.ts`:** `RustEngine` has the same methods, getters (`port`, `backupDir`, `receiving`, `trust`) and `'event'` events as `Engine`.
+  - `vitest.config.ts` swaps it in for the tests' `src/engine.ts` imports when `MESHDROP_ENGINE=rust` (`test/engine-rust-shim.ts`).
+- **Results with `MESHDROP_ENGINE=rust`:**
+  - `engine.test.ts`: 16/16 non-CLI cases.
+  - `engine-sync.test.ts`: 9/9.
+  - `engine-views.test.ts`: 12/18. The 6 others need the hub (session 2) or the app/stream handlers (session 3).
+  - Flaky case: "never auto-resumes a send whose source changed" failed in 1 of 4 full-file runs and passes alone. The Rust sender can finish 64 MiB before the test rewrites the file.
+- **Regression:** the TS runs are unchanged, tsc reports 0 errors, the cargo tests pass, and the JNI build is clean.
+- **Next:** Phase 6 session 2 (hub and mesh in the engine).
+
+**Status after Phase 6 session 2 (hub and mesh):**
+- **`core-rs/src/engine.rs`** now runs the mesh.
+  - The mesh state can change while the engine runs: joins, revocation and recovery replace it. `EngineTrust` reads the same state.
+  - Start creates the main hub (root key and mesh) or a relay hub (named in the relay list) on the mesh port. The mesh server routes `/mesh/v1/hub` upgrades to it. The ingress port is `hub.ingressPort` (default 53319). A taken ingress port stops a main hub from starting but not a relay hub.
+  - The hub client links to the hub (loopback on the hub itself, else the discovered or last-known `hub-addr.json` address). Its events become `{source:'mesh'}` events: online, offline, membership, relays, directory (auto-resume), revoked (leave the mesh), invite-used, held-delivered and held-failed.
+  - Jobs: invite.json sync, mesh pick-up, `hub/requests` (revoke, relays) every 1 s, and `mesh-pending.json` every 10 s. LAN membership pulls run while the hub is away, at most once a minute per peer.
+  - Routes: the LAN (also through directory addresses), else relay when the target is online on the hub, else held, else unreachable. Held sends reserve `estimateHoldBytes`. A transient LAN failure, or a relay 'http-503 offline', is sent once more through the hub. Resumes use relay instead of held. `devices()` shows reach 'hub' and the directory's `lastSeen`.
+  - Calls: `hubInit`, `setHubUrls`, `hubIngressPort`, `hubDirectory`, `createInvite` (group: 20 uses), `join` (LAN, then the hub), `members`, `revoke`, `relays`, `relaysSet`, `resolveRelays`, `hubStatus`, `exportRecovery` and `importRecovery`. Error messages match the TS engine.
+- **`relays.rs`** (new) ports `mesh/relays.ts`: validate, sign and verify (domain `meshdrop-relays-v1`), and `RelayStore` (`relays.json`).
+- **`hub_client.rs`:** relay targets are tried after the main hub, and the relay's hello must name it. On a relay hub the client tries the main hub every `failback` and switches quietly. On the main hub it opens a drain link to each relay every `drain`; the link answers replayed frames and closes after 15 s idle or 120 s.
+- **`pairing.rs`:** `JoinHandler.manual_trust` is a `ManualTrust` trait object, so the engine writes through `LiveTrust`.
+- **Results with `MESHDROP_ENGINE=rust`:**
+  - `engine-hub.test.ts`: 4/4, CLI steps included.
+  - `engine-relay.test.ts`: the failover case passes. The link case needs session 3.
+  - `engine-views.test.ts`: 15/18. The 3 others need the app and stream handlers (session 3).
+  - `engine.test.ts` and `engine-sync.test.ts`: 34/34.
+- **CLI tests:** they pass when child processes get the TS loader: `NODE_OPTIONS="--import <register.mjs>"`.
+- **Regression:** the full TS suite passes (663 cases; 6 cases hit the 5 s timeout under full load and pass alone). tsc reports 0 errors, the cargo tests pass (with a new relays test), and the JNI build is clean.
+- **Next:** Phase 6 session 3 (guests, links, watch, LocalSend, reach, Bluetooth, app messages and streams).
+
+**Status after Phase 6 session 3a (bridge, app/streams, guests, rooms, watch, links):**
+- **`core-rs/src/jsbridge.rs`** (new) carries requests from the core to the app.
+  - `ask` sends a request on the engine's event stream (`{handle, request}`). The app answers with the `engineReply` op. A request is never awaited on a path a synchronous engine call could block.
+  - Live bytes move over loopback pipes: a token line, then the byte stream. The core opens one for each incoming stream; the app opens one with `enginePipe` for each body it sends.
+  - `flush` waits until the app has every earlier event. The guest claim uses it before answering, so `opened` reaches the app first.
+- **Receiver:** new `POST app` (256 KiB, `bad-json`) and `links/...` (2 MiB) hooks.
+- **Engine:**
+  - The mesh server sends `/mesh/v1/stream/...` to the app's stream handler. The answer is a JSON head line, then the body, streamed both ways.
+  - New calls: `appSend`, `streamPost`, `lanHost`, and `setLanAddrs` (RustEngine re-reads its `lanAddrs` function on start and before it hands out an address).
+  - Guests: the guest server (default port 53320; a taken port means no guests), `guestStart`/`End`/`Share`/`Unshare`/`Accept`/`Reject`/`State`, and the timer that ends a session for real.
+  - Rooms: `roomStart`/`End`/`State`/`Post`/`Save`.
+  - Watch parties: `watchCreate`/`List`/`End`/`PlayLocal`, served on the guest server and on the hub's ingress. LAN links come first. `WatchError` keeps its status and code.
+  - Internet links on the hub (`linkCreate`, `linkList`, `linkRevoke`, owner-url, auto-accept drop boxes). On a member, the link is sealed locally and only ciphertext is uploaded through the hub relay (`member-links.json`). The hub side is in `links/...`.
+- **`hub_server.rs`:** an `ingress_http` route on the plain-HTTP ingress (watch, then links).
+- **RustEngine** draws the QR codes (`qrcode`) for guests, rooms and links.
+- **Results with `MESHDROP_ENGINE=rust`** (all 14 engine test files):
+  - 80 of 91 cases pass.
+  - 8 failures are 3b work: `btlinks` (5), `engine-localsend` (1) and `engine-reach` (2).
+  - The other 3 are timing. Two CLI cases sit near the 5 s limit on both engines because CLI children start through the TS loader. The third is the known auto-resume race.
+  - engine-views 18/18, pairlink 6/6, engine-guest 4/4, engine-link 3/3, room 1/1, watch 7/7, engine-relay 2/2 and engine-hub 4/4.
+- **Regression:** the TS suite passes 665 cases. 4 cases hit the 5 s timeout under full load and pass alone. tsc reports 0 errors, the cargo tests pass, and the JNI build is clean.
+- **Next:** Phase 6 session 3b (LocalSend, reach, add-ons, Bluetooth).
+
+**Status after Phase 6 session 3b (LocalSend, reach, add-ons, Bluetooth):**
+- **LocalSend:** the engine runs `localsend.rs`.
+  - The HTTPS receiver uses the device certificate (default port 53317; a taken port means no interop this run). The multicast discovery starts only when discovery is on or an interface is given.
+  - Registering peers join the peer list. Offers, received files and rejections become guest events with `via: 'localsend'`. Offers are accepted or rejected through `guestAccept`/`guestReject`, and `guestState` lists them.
+  - LocalSend apps show in `devices()` as role `localsend`.
+  - New calls: `localsendPeers` and `localsendSend` (progress comes back as internal `progress` events that RustEngine does not pass on), plus `lsPort` and `lsSelf`.
+- **Reach:** the hub starts a `ReachManager`.
+  - `hub_server.rs` has a new `public_handler`: the hub link, then the ingress routes (watch, links), on the public TLS listener.
+  - Publishing a URL updates the hub's URL list directly.
+  - New calls: `reachStatus`, `reachConfig`, `reachDetect` and `reachSet`. The `reach.runner` test seam runs in JS through the bridge (`reachRun`); without it the CLIs run from PATH.
+- **Bluetooth:** `BtLinks` runs in the core and drives the app's radio (`opts.bt.platform`) through the bridge.
+  - `btBonded`, `btDial` and `btListen` are requests to the app. Each RFCOMM connection is joined to a loopback pipe. Incoming connections get their pipe from `btIncoming`. `btConnected` and `btQuiet` (polled every 0.5 s) report radio state.
+  - Routes have a new `Bt(normal, priority)` kind. The link mode picks LAN, Bluetooth or the hub, as in engine.ts. An on-demand dial waits up to `dialTimeoutMs` (8 s). Live sound takes the priority lane. `lanHost` never answers for Bluetooth. Sends to `all` include linked devices, and a device in Bluetooth mode never falls back to the hub.
+  - `devices()` reports `reach: 'bt'`. A link coming up emits `bt up` and auto-resumes.
+  - Live streams carry the mesh connection's `remotePort`, so `btBacklog` works for the stream handler.
+  - New calls: `setLinkPolicy`, `linkPolicy`, `linkMode`, `viaBluetooth`, `btBacklog`, `btDevice`, `btAddress`, `btLinked` and `btAvailable`.
+- **Add-ons** are JavaScript modules, so they stay in RustEngine. The engine shows their peers, lists and routes their offers, and sends through them. Their files land through the core (`addonLand`: a safe name in the inbox). New test: `test/engine-addons.test.ts`, which passes on both engines.
+- **Results with `MESHDROP_ENGINE=rust`** (15 engine test files): 89 of 92 cases pass.
+  - btlinks 5/5, engine-localsend 1/1, engine-reach 2/2 and engine-addons 1/1.
+  - The 3 failures are the CLI cases that time out under load on both engines. They pass alone.
+- **Regression:** the TS suite passes 665 cases. 5 cases hit timeouts under full load and pass alone. tsc reports 0 errors, the cargo tests pass, and the JNI build is clean.
+- **Next:** Phase 6 session 3c, the switch gate. Run the full interop matrix, then ask before Rust becomes the default engine in a nightly. The fsdav/kvm/remote/controller moves follow.
+
+**Status after Phase 6 session 3c (the switch gate):**
+- **Engine choice:** `core/src/engine-select.ts` (new) has `createEngine(opts, kind)` and `engineKind()`.
+  - `MESHDROP_ENGINE=rust` runs the Rust engine. Anything else runs TypeScript, which is still the default.
+  - The CLI and the desktop controller create their engines through it.
+  - A compile-time check fails the build if RustEngine lacks a public member of `Engine`.
+  - The controller looks up a room with `watchList()` instead of the TS-only `watch` table. RustEngine gained `watchLinks`.
+- **TS↔Rust matrix:** `test/engine-interop.test.ts` (new) runs each case in both directions. The cases are:
+  - pair by address and by link;
+  - send files, text and clipboard;
+  - resume on the same engine, and resume after the app switches engines on the same home;
+  - join a hub of the other engine, relay both ways, and a held file fetched after the receiver comes back;
+  - LocalSend both ways.
+  - Result: 12/12, three runs in a row.
+- **Rust↔Java matrix:** the Android `:engine:test` suite drives `cli.ts`, which now runs on Rust when `MESHDROP_ENGINE=rust`.
+  - The first run found three Rust-only bugs. All three are fixed:
+    - A serving RustEngine did not keep Node alive, so `listen` exited at once. A ref'd timer now holds the process while a serving engine runs.
+    - Android writes PKCS#8 keys without the optional public key, and ring refused them. `identity::full_pkcs8` now re-encodes such keys with the public key (`p256`). This also covers root keys. There is a new unit test.
+    - Stop did not interrupt hashing, so Ctrl-C during `send` of a large file took the whole hash. `prepare_items` now checks the cancel flag on every read.
+  - Result: 190 of 210 on both engines, case for case.
+  - The installed desktop app holds ports 53317, 53319 and 53320. The hub tests were therefore rerun in a private network namespace (`unshare --user --map-root-user --net`, then a nested `--map-user=1000` for Gradle, with a dummy LAN interface). Hub, relay, revoke, WSS, relay-hub, member-link and join tests then pass on both engines.
+  - The only failure left is `LiveTrimTest.onWiFiKeepsAtMost120msQueued`. It is a Java-only test, unrelated to the engine, and fails the same way with either CLI.
+- **Guest upload** is a browser protocol, not engine to engine. `engine-guest.test.ts` passes on both engines.
+- **Regression:**
+  - The Rust engine suite (16 files, CLI children on Rust) passes 105 of 107. The 2 failures are CLI cases that time out under full load and pass alone. `engine.test.ts` alone passes 25/25.
+  - The TS suite passes 677 cases. The 5 failures are the same load timeouts, and they pass alone.
+  - tsc reports 0 errors in core. The desktop tsc errors (adpcm, main.ts, ReleaseNotes, the controller's live-sound stream) were there before this session.
+  - The cargo tests pass (16 + 13), and the addon and JNI builds are clean.
+- **Before Rust becomes the default (waiting for the owner's go-ahead):**
+  - Pack `build/core/meshdrop_core.node` into the .deb and AppImage (electron-builder `extraResources`).
+  - Point `coreAddonPath()` at `process.resourcesPath` in the packaged app.
+  - Make `engineKind()` default to `rust`, with `MESHDROP_ENGINE=ts` as the way back. Also consider a hidden setting.
+  - Bump the nightly version, add its CHANGELOG / What's new entry first, then build.
+- **Next:** with the go-ahead, flip the default in a nightly. After that come the fsdav/kvm/remote/controller moves, then Phase 7.
+
+**Status after the switch (nightly 0.13.3-nightly.20261220.1): Rust is the default engine.**
+- **Choice:** `engineKind()` picks Rust when its core loads. `MESHDROP_ENGINE=ts` goes back to TypeScript. A build without the addon (Windows for now) falls back to TypeScript on its own (`rustCoreAvailable()`).
+- **Packaging:** `build-deb.sh` and `build-linux.sh` run `build-core.sh`. electron-builder puts the addon at `resources/core/meshdrop_core.node` (Linux only).
+  - `coreAddonPath()` looks in `process.resourcesPath/core/`, then next to the `meshdrop` command's `cli.cjs`, then the dev build.
+  - The .deb grew by about 4.6 MB.
+- **Bugs the desktop tests found, all fixed:**
+  - Live-stream request bodies now go to the app in frames (a u32 length, then the bytes; an empty frame ends the body). Before, the core half-closed the pipe to end the body, so Node stopped reading it and never saw the core close it. The pipe now stays open both ways until the answer ends.
+  - `peer_close.rs` (new) wraps the mesh connection's IO. hyper reads nothing while it streams a response, so the stream probes for the caller's EOF itself. Bytes read ahead wait, in order, for hyper. Without this, a quiet stream (UDP ADPCM sound, whose TCP stream carries nothing) went on after the phone hung up.
+  - The stream's `req` sets `complete` like IncomingMessage. The controller lets an Opus upload's tail decode only when it is set.
+  - The guest server waits for a new `flush` hook before it answers an offer or an upload, so the app has the offer event (and its notification) first.
+- **Results with Rust as the default:**
+  - Android `:engine:test` against the Rust CLI, in a private network namespace: 206 of 210 pass. The 3 skips are normal; the one failure is the Java-only `LiveTrimTest`.
+  - Desktop tests: 172 of 190 pass. The failures match the TypeScript engine's case for case (i18n, NetMan, hotspot, gdrive queue, the browser-extension version, cliphelper timing).
+  - Core: engine.test + rust-pairing + engine-interop pass 43/43. The default suite passes 677. The Rust engine suite passes 104 of 107; its failures are CLI load timeouts.
+  - Cargo tests pass (17 + 13), and the JNI build is clean.
+- **Packaged check:** `meshdrop_0.13.3-nightly.20261220.1_amd64.deb` holds `resources/core/meshdrop_core.node`. Its `meshdrop` command runs the Rust core under Electron with `MESHDROP_ENGINE=rust`, the default and `ts`. The packaged GUI has not been started yet.
+- **Next:** the fsdav/kvm/remote/controller moves, then Phase 7.
+
+**Status after the Rust CLI (nightly 0.13.3-nightly.20261220.2): the `meshdrop` command is a Rust binary.**
+- **Binary:** `packages/core-rs/src/bin/meshdrop.rs`, built by the same `cargo build --release`. It drives the engine through the same `engine_api` JSON calls the Node addon uses, so app and command line behave the same. Events go to one sink thread; the core's `flush` request is answered there.
+- **Parity:** every command, option, message and exit code of `cli.ts`, including the `printable()` escaping, `hub/requests` hand-off to a running listener, the `listen.pid` check (TLS handshake, device id compare), passphrase prompt without echo, terminal QR codes (`qrcode` crate), and two-step Ctrl-C (130/143). A diff of 25 one-shot commands on fresh homes prints the same as `cli.ts`.
+- **Packaging:** `build-core.sh` also installs `build/core/meshdrop`; electron-builder puts it at `resources/core/meshdrop`. `build/meshdrop` (the `/usr/bin/meshdrop` symlink target) runs it, or `cli.cjs` under Electron with `MESHDROP_ENGINE=ts` or when the binary is missing. `check-deb.sh` checks both.
+- **Tests:** `MESHDROP_CLI_BIN=<binary>` makes `engine.test.ts`, `engine-hub.test.ts` and Android's `testutil/Node.java` run the binary instead of `node cli.ts`.
+  - Core: engine.test + engine-hub 29/29 on the binary.
+  - Android `:engine:test` in the network namespace, on the binary: 206 of 210; the one failure is the Java-only `LiveTrimTest`, as before.
+
 ### Phase 7: optional, after the switch (2 to 3 sessions)
-- **CLI:** `meshdrop` (`cli.ts`, 854 lines) as a Rust binary from the same crate.
+- **CLI:** done in nightly 0.13.3-nightly.20261220.2 (`src/bin/meshdrop.rs`).
 - **Android on the same engine:** replace the Java engine through JNI, which `apps/android/rust-core` already uses. Then one engine runs on every platform and the two can no longer drift apart.
 
-**Total:** about 15 sessions for Phases 0 to 6, and 2 to 3 more for Phase 7.
+**Total:** about 18 sessions for Phases 0 to 6, and 2 to 3 more for Phase 7.
 
 ---
 
@@ -200,4 +436,4 @@ Each item is done when its vector file passes and a cross-check against the Type
 3. Phase 2 TLS and the receive side.
 
 To start, say:
-> **"Test Rust↔Android (Phases 2 to 4), then do Phase 4 session 2 (the hub server) of `CORE_RUST_PLAN.md`"**
+> **"Do the fsdav/kvm/remote/controller moves of Phase 6 in `CORE_RUST_PLAN.md`"**

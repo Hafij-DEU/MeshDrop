@@ -809,19 +809,68 @@ export async function phoneQuickSetting(serial: string, action: string): Promise
   const level = /^bright:(\d{1,5})$/.exec(action);
   const cmd = level ? ['settings', 'put', 'system', 'screen_brightness_mode', '0', ';', 'settings', 'put', 'system', 'screen_brightness', String(Math.min(16383, Number(level[1])))] : map[action];
   if (!cmd) throw new Error(`Unknown quick setting: ${action}`);
-  await execAsync('adb', ['-s', serial, 'shell', ...cmd], { timeout: 6000 });
+  const ringer = /^ringer-(normal|vibrate|silent)$/.exec(action)?.[1] as 'normal' | 'vibrate' | 'silent' | undefined;
+  const { stdout, stderr } = await execAsync('adb', ['-s', serial, 'shell', ...cmd], { timeout: 6000 });
+  const out = `${stdout}${stderr}`;
+  if (ringer && /No shell command implementation|Unknown command/i.test(out)) {
+    // Android 12 and older have no `cmd audio`: ask AudioService over binder instead.
+    await setRingerOverBinder(serial, ringer);
+    return;
+  }
+  // adb shell exits 0 even when the command on the phone failed: show its error.
+  const failed = /No shell command implementation|Unknown command|Exception|Permission denial|not found/i.exec(out);
+  if (failed) throw new Error(`The phone refused "${action}": ${out.trim().split('\n')[0]}`);
+}
+
+/**
+ * IAudioService transaction codes (get/setRingerModeExternal, getRingerModeInternal) by Android SDK level,
+ * read from the phone's framework.jar. Only levels whose `cmd audio` lacks set-ringer-mode are listed.
+ */
+const AUDIO_RINGER_CODES: Record<number, { get: number; getInternal: number; set: number }> = {
+  31: { get: 36, getInternal: 37, set: 34 },
+  32: { get: 36, getInternal: 37, set: 34 },
+};
+const RINGER_MODE = { silent: 0, vibrate: 1, normal: 2 } as const;
+
+async function setRingerOverBinder(serial: string, mode: keyof typeof RINGER_MODE): Promise<void> {
+  const sh = async (line: string) => (await execAsync('adb', ['-s', serial, 'shell', line], { timeout: 6000 })).stdout.trim();
+  const sdk = Number(await sh('getprop ro.build.version.sdk'));
+  const codes = AUDIO_RINGER_CODES[sdk];
+  if (!codes) throw new Error(`Setting the ringer mode over ADB is not supported on this phone's Android version (SDK ${sdk}).`);
+  const parcelInt = (out: string) => {
+    const m = /Parcel\(\s*00000000\s+([0-9a-f]{8})/i.exec(out);
+    return m?.[1] ? parseInt(m[1], 16) : undefined;
+  };
+  // Make sure the codes match this build before calling the setter: both getters answer a ringer mode
+  // (0..2). (Settings' mode_ringer is written later, so it cannot be compared here.)
+  const isMode = (v: number | undefined) => v !== undefined && v >= 0 && v <= 2;
+  if (!isMode(parcelInt(await sh(`service call audio ${codes.get}`))) || !isMode(parcelInt(await sh(`service call audio ${codes.getInternal}`)))) {
+    throw new Error('This phone\'s Android build does not match the known AudioService layout; the ringer mode was not changed.');
+  }
+  await sh(`service call audio ${codes.set} i32 ${RINGER_MODE[mode]} s16 com.android.shell`);
+  if (parcelInt(await sh(`service call audio ${codes.get}`)) !== RINGER_MODE[mode]) {
+    throw new Error('The phone did not change its ringer mode (Do Not Disturb may be blocking it).');
+  }
 }
 
 /** The phone's quick settings now (Wi-Fi, Bluetooth, Do Not Disturb, ringer, brightness), for the switches. */
 export async function phoneQuickState(serial: string): Promise<PhoneQuickState> {
   const { stdout } = await execAsync(
     'adb',
-    ['-s', serial, 'shell', 'settings get global wifi_on; settings get global bluetooth_on; settings get global zen_mode; settings get global mode_ringer; settings get system screen_brightness; settings get system screen_brightness_mode; getprop gsm.sim.state'],
+    ['-s', serial, 'shell', 'settings get global wifi_on; settings get global bluetooth_on; settings get global zen_mode; settings get global mode_ringer; settings get system screen_brightness; settings get system screen_brightness_mode; getprop gsm.sim.state; getprop ro.build.version.sdk'],
     { timeout: 6000 },
   );
-  const [wifi, bt, zen, ringer, bright, auto, simState] = stdout.split('\n').map((l) => l.trim());
+  const [wifi, bt, zen, ringer, bright, auto, simState, sdk] = stdout.split('\n').map((l) => l.trim());
   const n = (x: string | undefined): number | undefined => (x && /^\d+$/.test(x) ? Number(x) : undefined);
-  const ring = n(ringer);
+  let ring = n(ringer);
+  const codes = AUDIO_RINGER_CODES[n(sdk) ?? 0];
+  if (codes) {
+    // The mode the person picked (silent turns on Do Not Disturb and keeps "vibrate" in Settings).
+    const { stdout: ext } = await execAsync('adb', ['-s', serial, 'shell', `service call audio ${codes.get}`], { timeout: 6000 }).catch(() => ({ stdout: '' }));
+    const m = /Parcel\(\s*00000000\s+([0-9a-f]{8})/i.exec(ext);
+    const mode = m?.[1] ? parseInt(m[1], 16) : NaN;
+    if (mode >= 0 && mode <= 2) ring = mode;
+  }
   return {
     wifi: n(wifi) !== undefined ? n(wifi)! > 0 : undefined,
     bluetooth: n(bt) !== undefined ? n(bt)! > 0 : undefined,

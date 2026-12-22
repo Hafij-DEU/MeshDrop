@@ -194,6 +194,7 @@ describe('Bluetooth links between engines (M14)', () => {
     engines.push(S);
     const radio = (A.e as unknown as { opts: EngineOptions }).opts.bt!.platform as FakeRadio;
     const [x, y] = duplexPair();
+    y.on('close', () => x.destroy()); // Node 22's duplexPair does not pass a destroy to the other end; RFCOMM does
     const { BtLink } = await import('../src/bt/mux.ts');
     const l = new BtLink(x, { dialer: true, selfId: S.identity.deviceId, meshPort: () => 1 });
     radio.onConn!(y, 'CC:CC:CC:CC:CC:CC');

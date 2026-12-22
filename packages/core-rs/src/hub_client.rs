@@ -7,8 +7,9 @@
 //! cert, nonce, sig, lan, mv, membership?}`; hub `{t:'welcome', sig, membership?, directory?,
 //! relays?}`. Close 4403: revoked or not a member.
 //!
-//! Not here yet (Phase 4, session 2): moving to a relay hub while the main hub is away, failback,
-//! and draining held files from relay hubs.
+//! Relay hubs (M9): while the main hub is unreachable the link goes to the first relay hub that
+//! answers, and tries the main hub again every `failback`; linked to the main hub, it opens a short
+//! "drain" link to each relay every `drain` so the relay hands over what it held for this device.
 
 use crate::books::{system_clock, ReplayGuard};
 use crate::canonical::{self, JVal};
@@ -43,6 +44,11 @@ const DEFAULT_PING: Duration = Duration::from_millis(240_000);
 const STABLE_LINK: Duration = Duration::from_millis(60_000);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(15_000);
 const ANSWER_CACHE_MAX: usize = 1024;
+const DEFAULT_FAILBACK: Duration = Duration::from_millis(300_000);
+const DEFAULT_DRAIN: Duration = Duration::from_millis(600_000);
+/// A drain link closes after this long without traffic, or after DRAIN_MAX.
+const DRAIN_IDLE: Duration = Duration::from_millis(15_000);
+const DRAIN_MAX: Duration = Duration::from_millis(120_000);
 
 /// The link is not online.
 #[derive(Debug)]
@@ -188,6 +194,12 @@ pub struct HubOptions {
     pub backoff_ms: Vec<u64>,
     pub ping: Duration,
     pub answer_cache: usize,
+    /// Relay hubs from the verified relay list: (device id, URLs).
+    pub relays: Option<Box<dyn Fn() -> Vec<(String, Vec<String>)> + Send + Sync>>,
+    /// On a relay hub, how often to try the main hub again.
+    pub failback: Duration,
+    /// On the main hub, how often to fetch what relay hubs held for this device.
+    pub drain: Duration,
     /// Link events as JSON: online, offline, membership, revoked, refused, directory, relays,
     /// invite-used, held-delivered, held-failed, control.
     pub on_event: Box<dyn Fn(Value) + Send + Sync>,
@@ -195,7 +207,7 @@ pub struct HubOptions {
 
 impl HubOptions {
     pub fn new(id: Arc<Identity>, members: Arc<MembershipStore>, handler: Handler, on_event: Box<dyn Fn(Value) + Send + Sync>) -> HubOptions {
-        HubOptions { id, members, handler, lan_addrs: Box::new(Vec::new), hub_lan: None, backoff_ms: DEFAULT_BACKOFF_MS.to_vec(), ping: DEFAULT_PING, answer_cache: ANSWER_CACHE_MAX, on_event }
+        HubOptions { id, members, handler, lan_addrs: Box::new(Vec::new), hub_lan: None, backoff_ms: DEFAULT_BACKOFF_MS.to_vec(), ping: DEFAULT_PING, answer_cache: ANSWER_CACHE_MAX, relays: None, failback: DEFAULT_FAILBACK, drain: DEFAULT_DRAIN, on_event }
     }
 }
 
@@ -222,6 +234,16 @@ pub struct HubClient(Arc<Inner>);
 
 enum LinkEnd {
     Closed(Option<u16>),
+    /// The link moved to another hub (failback to the main hub): run that one now.
+    Switch(Ws, String),
+}
+
+/// Where to link: `relay` names a relay hub (its hello must name it).
+#[derive(Clone)]
+struct Target {
+    url: String,
+    pinned: bool,
+    relay: Option<String>,
 }
 
 impl HubClient {
@@ -302,15 +324,31 @@ impl HubClient {
         !self.0.stopped.load(Ordering::SeqCst) && self.0.run.load(Ordering::SeqCst) == run
     }
 
-    fn targets(&self) -> Vec<(String, bool)> {
+    fn targets(&self) -> Vec<Target> {
         let mut out = Vec::new();
         if let Some(lan) = self.0.o.hub_lan.as_ref().and_then(|f| f()) {
             let host = if lan.host.contains(':') { format!("[{}]", lan.host) } else { lan.host.clone() };
-            out.push((format!("wss://{host}:{}{HUB_PATH}", lan.port), true));
+            out.push(Target { url: format!("wss://{host}:{}{HUB_PATH}", lan.port), pinned: true, relay: None });
         }
         for u in self.0.o.members.hub().1 {
             if parse_url(&u).is_some() {
-                out.push((u, false));
+                out.push(Target { url: u, pinned: false, relay: None });
+            }
+        }
+        out
+    }
+
+    fn relay_targets(&self) -> Vec<Target> {
+        let me = &self.0.o.id.device_id;
+        let mut out = Vec::new();
+        for (id, urls) in self.0.o.relays.as_ref().map(|f| f()).unwrap_or_default() {
+            if id == *me || !crate::trust::TrustSource::is_trusted(self.0.o.members.as_ref(), &id) {
+                continue;
+            }
+            for u in urls {
+                if parse_url(&u).is_some() {
+                    out.push(Target { url: u, pinned: false, relay: Some(id.clone()) });
+                }
             }
         }
         out
@@ -323,16 +361,25 @@ impl HubClient {
                 return;
             }
             self.set_state("connecting");
-            for (url, pinned) in self.targets() {
+            // the main hub first; only when none of its addresses answers, a relay hub
+            let all: Vec<Target> = self.targets().into_iter().chain(self.relay_targets()).collect();
+            for t in all {
                 if !self.live(run) {
                     return;
                 }
-                let Ok(Ok((ws, hub))) = tokio::time::timeout(HANDSHAKE_TIMEOUT, self.handshake(&url, pinned)).await else { continue };
+                let Ok(Ok((ws, hub))) = tokio::time::timeout(HANDSHAKE_TIMEOUT, self.handshake(&t, false)).await else { continue };
                 if !self.live(run) {
                     return;
                 }
                 let since = Instant::now();
-                let LinkEnd::Closed(code) = self.run_link(ws, hub, run).await;
+                let mut link = Some((ws, hub));
+                let mut code = None;
+                while let Some((ws, hub)) = link.take() {
+                    match self.run_link(ws, hub, run).await {
+                        LinkEnd::Closed(c) => code = c,
+                        LinkEnd::Switch(ws, hub) => link = Some((ws, hub)),
+                    }
+                }
                 if since.elapsed() >= STABLE_LINK {
                     attempt = 0;
                 }
@@ -352,8 +399,10 @@ impl HubClient {
     }
 
     /// Connects and authenticates; returns the link and the hub's device id.
-    async fn handshake(&self, url: &str, pinned: bool) -> Result<(Ws, String)> {
+    /// `drain`: a short link to a relay that only takes held deliveries.
+    async fn handshake(&self, t: &Target, drain: bool) -> Result<(Ws, String)> {
         let (id, members) = (&self.0.o.id, &self.0.o.members);
+        let (url, pinned) = (t.url.as_str(), t.pinned);
         let hub_id = members.hub().0;
         let u = parse_url(url).ok_or_else(|| anyhow!("bad hub url"))?;
         let (mut ws, seen) = open_ws(id, &u, pinned).await?;
@@ -365,6 +414,9 @@ impl HubClient {
         }
         let (Some(hub), Some(nonce)) = (hello.get("hub").and_then(Value::as_str).filter(|h| is_hex64(h)), hello.get("nonce").and_then(Value::as_str)) else { bail!("bad hello") };
         if hello.get("t").and_then(Value::as_str) != Some("hello") || (pinned && seen.as_deref() != Some(hub)) {
+            bail!("bad hello");
+        }
+        if t.relay.as_deref().is_some_and(|r| r != hub) {
             bail!("bad hello");
         }
         let hello_hub = hub.to_string();
@@ -385,7 +437,7 @@ impl HubClient {
             Some("welcome") => {}
             _ => bail!("no welcome"),
         }
-        if hello_hub != hub_id {
+        if hello_hub != hub_id && t.relay.is_none() {
             // only after a recovery: a newer root-signed list must name the new hub
             let s = m.get("membership").ok_or_else(|| anyhow!("no list from a new hub"))?;
             members.accept(&jv(s))?;
@@ -405,7 +457,7 @@ impl HubClient {
         if let Some(r) = m.get("relays") {
             self.emit(json!({ "type": "relays", "s": r }));
         }
-        if let Some(d) = m.get("directory").filter(|d| d.is_array()) {
+        if let Some(d) = m.get("directory").filter(|d| d.is_array() && !drain) {
             *self.0.directory.lock().unwrap() = d.clone();
         }
         Ok((ws, hello_hub))
@@ -426,6 +478,39 @@ impl HubClient {
             }
             let _ = sink.close().await;
         });
+        // on a relay: try the main hub again now and then; on the main hub: drain the relays
+        let main = self.hub_device_id();
+        let (sw_tx, mut sw_rx) = mpsc::channel::<(Ws, String)>(1);
+        let side = {
+            let me = self.clone();
+            let on_main = *self.0.linked_to.lock().unwrap() == Some(main.clone());
+            let has_relays = !self.relay_targets().is_empty();
+            tokio::spawn(async move {
+                if !on_main {
+                    loop {
+                        tokio::time::sleep(me.0.o.failback).await;
+                        if !me.live(run) {
+                            return;
+                        }
+                        for t in me.targets() {
+                            if let Ok(Ok(l)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, me.handshake(&t, false)).await {
+                                let _ = sw_tx.send(l).await;
+                                return;
+                            }
+                        }
+                    }
+                } else if has_relays {
+                    tokio::time::sleep(Duration::from_millis(2000)).await;
+                    loop {
+                        if !me.live(run) {
+                            return;
+                        }
+                        me.drain_relays().await;
+                        tokio::time::sleep(me.0.o.drain).await;
+                    }
+                }
+            })
+        };
         let ping = self.0.o.ping;
         let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + ping, ping);
         let mut last_rx = Instant::now();
@@ -437,26 +522,38 @@ impl HubClient {
                         Some(Ok(Message::Text(t))) => self.on_text(t.as_str()),
                         Some(Ok(Message::Binary(b))) => {
                             let me = self.clone();
-                            tokio::spawn(async move { me.on_frame(b.to_vec()).await });
+                            tokio::spawn(async move { me.on_frame(b.to_vec(), None).await });
                         }
-                        Some(Ok(Message::Close(f))) => break f.map(|f| u16::from(f.code)),
+                        Some(Ok(Message::Close(f))) => break Err(f.map(|f| u16::from(f.code))),
                         Some(Ok(_)) => {}
-                        Some(Err(_)) | None => break None,
+                        Some(Err(_)) | None => break Err(None),
                     }
                     if matches!(self.state(), "revoked" | "refused") || !self.live(run) {
-                        break None;
+                        break Err(None);
                     }
                 }
+                Some(l) = sw_rx.recv() => break Ok(l),
                 _ = tick.tick() => {
                     // nothing (not even a pong) for two periods: half-open, drop it and relink
                     if last_rx.elapsed() > 2 * ping {
-                        break None;
+                        break Err(None);
                     }
                     let _ = tx.send(Message::text(r#"{"t":"ping"}"#));
                 }
             }
         };
+        side.abort();
         writer.abort();
+        let code = match code {
+            Ok((ws, hub)) => {
+                // moving to the main hub: the old link goes quietly; what was in flight on it fails
+                // now and is retried by its senders
+                *self.0.tx.lock().unwrap() = None;
+                self.fail_pending();
+                return LinkEnd::Switch(ws, hub);
+            }
+            Err(c) => c,
+        };
         *self.0.tx.lock().unwrap() = None;
         self.fail_pending();
         if !matches!(self.state(), "revoked" | "refused") {
@@ -464,6 +561,55 @@ impl HubClient {
             self.emit(json!({ "type": "offline" }));
         }
         LinkEnd::Closed(code)
+    }
+
+    /// Linked to the main hub: a short link to each relay so it hands over what it held for us.
+    async fn drain_relays(&self) {
+        let mut done = HashSet::new();
+        for t in self.relay_targets() {
+            let relay = t.relay.clone().unwrap_or_default();
+            if done.contains(&relay) {
+                continue;
+            }
+            if let Ok(Ok((ws, _))) = tokio::time::timeout(HANDSHAKE_TIMEOUT, self.handshake(&t, true)).await {
+                done.insert(relay);
+                let me = self.clone();
+                tokio::spawn(async move { me.drain_link(ws).await });
+            }
+        }
+    }
+
+    /// Answers what a relay replays on a drain link, then closes once quiet (or after DRAIN_MAX).
+    async fn drain_link(&self, ws: Ws) {
+        let (mut sink, mut stream) = ws.split();
+        let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
+        let writer = tokio::spawn(async move {
+            while let Some(m) = rx.recv().await {
+                if sink.send(m).await.is_err() {
+                    break;
+                }
+            }
+            let _ = sink.close().await;
+        });
+        let end = tokio::time::Instant::now() + DRAIN_MAX;
+        loop {
+            let idle = (tokio::time::Instant::now() + DRAIN_IDLE).min(end);
+            match tokio::time::timeout_at(idle, stream.next()).await {
+                Ok(Some(Ok(Message::Binary(b)))) => {
+                    let (me, tx) = (self.clone(), tx.clone());
+                    tokio::spawn(async move { me.on_frame(b.to_vec(), Some(tx)).await });
+                }
+                Ok(Some(Ok(Message::Text(t)))) => self.on_text(t.as_str()),
+                Ok(Some(Ok(Message::Close(_)) | Err(_))) | Ok(None) | Err(_) => break,
+                Ok(Some(Ok(_))) => {}
+            }
+            if self.0.stopped.load(Ordering::SeqCst) {
+                break;
+            }
+        }
+        let _ = tx.send(Message::Close(None));
+        drop(tx);
+        let _ = tokio::time::timeout(Duration::from_secs(1), writer).await;
     }
 
     fn fail_pending(&self) {
@@ -618,7 +764,12 @@ impl HubClient {
         }
     }
 
-    async fn on_frame(&self, buf: Vec<u8>) {
+    /// A relayed frame; answers go back on `reply` (a drain link) or on the main link.
+    async fn on_frame(&self, buf: Vec<u8>, reply: Option<mpsc::UnboundedSender<Message>>) {
+        let out = |m: Message| match &reply {
+            Some(tx) => tx.send(m).is_ok(),
+            None => self.send(m),
+        };
         let Ok((header, body)) = mesh::decode_frame(&buf) else { return };
         let h = sv(&header);
         let body = body.to_vec();
@@ -639,7 +790,7 @@ impl HubClient {
                 let body = br#"{"error":"untrusted"}"#;
                 if let Ok(sealed) = mesh::seal_envelope(&jv(&res), body, &self.0.o.id.key) {
                     if let Ok(f) = mesh::encode_frame(&sealed, body) {
-                        self.send(Message::binary(f));
+                        out(Message::binary(f));
                     }
                 }
             }
@@ -657,7 +808,7 @@ impl HubClient {
             }
             let cached = self.0.answers.lock().unwrap().0.get(&key).cloned();
             if let Some(f) = cached {
-                self.send(Message::binary(f));
+                out(Message::binary(f));
                 return;
             }
         }
@@ -683,7 +834,7 @@ impl HubClient {
                 cache.0.remove(&old);
             }
         }
-        self.send(Message::binary(frame));
+        out(Message::binary(frame));
     }
 }
 

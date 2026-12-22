@@ -5,6 +5,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   createReadStream,
   createWriteStream,
+  appendFileSync,
   existsSync,
   mkdirSync,
   lstatSync,
@@ -417,6 +418,10 @@ export class GDriveManager {
   private server: Server | null = null;
   private stopMountPaste?: () => void;
   private pendingPkce: { verifier: string; state: string; redirectUri: string } | null = null;
+  /** The sign-in the app is waiting for: settled by the OAuth callback, a newer sign-in or the timeout. */
+  private signInWait: { resolve: (s: GDrivePublicState) => void; reject: (e: Error) => void } | null = null;
+  /** The sign-in in progress: another click reopens its page instead of starting over. */
+  private signInPending: { url: string; done: Promise<GDrivePublicState> } | null = null;
   private pausedIds = new Set<string>();
   private yieldedIds = new Set<string>();
   private runningIds = new Set<string>();
@@ -805,14 +810,72 @@ export class GDriveManager {
     u.searchParams.set('response_type', 'code');
     u.searchParams.set('scope', 'https://www.googleapis.com/auth/drive');
     u.searchParams.set('access_type', 'offline');
-    u.searchParams.set('prompt', 'consent');
+    // select_account: lets the person pick (or add) another Google account instead of reusing the signed-in one
+    u.searchParams.set('prompt', 'consent select_account');
     u.searchParams.set('state', state);
     u.searchParams.set('code_challenge', challenge);
     u.searchParams.set('code_challenge_method', 'S256');
     return u.toString();
   }
 
+  /**
+   * Opens Google's sign-in in the browser (`open`) and resolves with the new state once the browser
+   * comes back to the local callback and the code is exchanged. Rejects when the person cancels, the
+   * exchange fails, a newer sign-in starts, or after `timeoutMs`.
+   */
+  public async signIn(open: (url: string) => Promise<void>, timeoutMs = 5 * 60_000): Promise<GDrivePublicState> {
+    const pending = this.signInPending;
+    if (pending && this.pendingPkce) {
+      // Clicked again while the browser page is still open: show the same page again, so either tab finishes it.
+      this.signInLog('sign-in clicked again: reopening the same Google page');
+      await open(pending.url);
+      return pending.done;
+    }
+    const url = this.startAuthUrl();
+    this.signInLog(`sign-in started; callback http://127.0.0.1:${this.state.config.webdavPort}/oauth/callback`);
+    const done = new Promise<GDrivePublicState>((resolve, reject) => {
+      this.signInWait = { resolve, reject };
+    });
+    done.catch(() => {}); // settled before it is awaited: not an unhandled rejection
+    const mine = { url, done };
+    this.signInPending = mine;
+    const timer = setTimeout(() => this.finishSignIn(new Error('Google sign-in timed out. Try again.')), timeoutMs);
+    void done.then(() => {}, () => {}).finally(() => {
+      clearTimeout(timer);
+      if (this.signInPending === mine) this.signInPending = null;
+    });
+    try {
+      await open(url);
+      this.signInLog('browser opened');
+    } catch (e) {
+      this.finishSignIn(new Error(`Could not open the browser: ${e instanceof Error ? e.message : String(e)}`));
+    }
+    return done;
+  }
+
+  /** One line per sign-in step in gdrive-signin.log (no tokens, codes or secrets), to see where a sign-in stops. */
+  private signInLog(step: string): void {
+    try {
+      appendFileSync(join(dirname(this.statePath), 'gdrive-signin.log'), `${new Date().toISOString()} ${step}\n`, { mode: 0o600 });
+    } catch {
+      /* logging must never break sign-in */
+    }
+  }
+
+  private finishSignIn(result: GDrivePublicState | Error): void {
+    this.signInLog(result instanceof Error ? `sign-in failed: ${result.message}` : `signed in as ${result.accountEmail ?? '?'}`);
+    const w = this.signInWait;
+    this.signInWait = null;
+    if (!w) return;
+    if (result instanceof Error) w.reject(result);
+    else w.resolve(result);
+  }
+
+  /** Signs out of every account. */
   public logout(): GDrivePublicState {
+    this.syncActiveAccountToList();
+    for (const a of this.state.config.accounts ?? []) this.revokeToken(a.refreshToken ?? a.accessToken);
+    this.state.config.accounts = [];
     this.state.config.accessToken = undefined;
     this.state.config.refreshToken = undefined;
     this.state.config.expiresAt = undefined;
@@ -828,6 +891,9 @@ export class GDriveManager {
     const pkce = this.pendingPkce;
     this.pendingPkce = null;
     const c = this.state.config;
+    // Keep the account that was active: a new sign-in replaces it as the active one, not in the list.
+    this.syncActiveAccountToList();
+    const previous = { email: c.accountEmail, refreshToken: c.refreshToken };
     const body = new URLSearchParams({
       client_id: c.clientId.trim(),
       code,
@@ -852,10 +918,18 @@ export class GDriveManager {
       throw new Error(tok.error_description || `Token exchange failed (${resp.status})`);
     }
     c.accessToken = tok.access_token;
-    if (tok.refresh_token) c.refreshToken = tok.refresh_token;
+    // Never let another account's refresh token stand in for this one.
+    c.refreshToken = tok.refresh_token;
     c.expiresAt = Date.now() + ((tok.expires_in ?? 3500) - 60) * 1000;
+    c.accountEmail = undefined;
     this.save();
     await this.refreshAbout();
+    if (!c.refreshToken && previous.refreshToken && c.accountEmail === previous.email) {
+      // the same account again, and Google sent no new refresh token: the old one still works
+      c.refreshToken = previous.refreshToken;
+      this.syncActiveAccountToList();
+      this.save();
+    }
     for (const rule of this.state.liveRules) {
       if (rule.enabled) {
         void this.attachWatcher(rule);
@@ -940,9 +1014,21 @@ export class GDriveManager {
     return this.getPublicState();
   }
 
+  /** Tells Google to drop a token (best effort: the account is signed out here either way). */
+  private revokeToken(token: string | undefined): void {
+    if (!token) return;
+    void fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    }).catch(() => {});
+  }
+
+  /** Signs out of one account: forgets its tokens (revoked at Google) and switches to the next one, if any. */
   public removeAccount(email: string): GDrivePublicState {
     const c = this.state.config;
     this.syncActiveAccountToList();
+    const gone = (c.accounts ?? []).find((a) => a.email === email);
+    this.revokeToken(gone?.refreshToken ?? gone?.accessToken);
     c.accounts = (c.accounts ?? []).filter((a) => a.email !== email);
     if (c.accountEmail === email) {
       const next = c.accounts[0];
@@ -3120,12 +3206,26 @@ export class GDriveManager {
       const err = url.searchParams.get('error');
       const code = url.searchParams.get('code');
       const state = url.searchParams.get('state');
+      this.signInLog(`browser came back: ${err ? `error=${err}` : code ? 'code received' : 'no code'}, ${state && this.pendingPkce?.state === state ? 'current sign-in' : this.pendingPkce ? 'from an older sign-in page' : 'no sign-in waiting (the app restarted?)'}`);
       if (err || !code || !state) {
+        if (state && this.pendingPkce?.state === state) {
+          this.pendingPkce = null;
+          this.finishSignIn(new Error(err === 'access_denied' ? 'Google sign-in was cancelled.' : `Google sign-in failed: ${err ?? 'no code'}`));
+        }
         res.writeHead(400, { 'Content-Type': 'text/html' });
         res.end(`<h2>Sign-in cancelled</h2><p>${xmlEscape(err ?? 'Missing OAuth parameters')}</p>`);
         return;
       }
-      const email = await this.exchangeCode(code, state);
+      const ours = this.pendingPkce?.state === state; // a stale tab must not end the current sign-in
+      let email: string;
+      try {
+        email = await this.exchangeCode(code, state);
+      } catch (e) {
+        if (ours) this.finishSignIn(e instanceof Error ? e : new Error(String(e)));
+        else this.signInLog(`ignored: ${e instanceof Error ? e.message : String(e)}`);
+        throw e;
+      }
+      this.finishSignIn(this.getPublicState());
       res.writeHead(200, { 'Content-Type': 'text/html' });
       res.end(
         `<html><body style="font-family:sans-serif;background:#0b0f19;color:#f1f5f9;padding:40px"><h2>Google Drive Connected!</h2><p>Signed in as <b>${xmlEscape(email)}</b>. You can close this tab and return to MeshDrop.</p></body></html>`,

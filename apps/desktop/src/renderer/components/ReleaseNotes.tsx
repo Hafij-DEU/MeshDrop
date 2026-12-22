@@ -23,6 +23,36 @@ function atOrBefore(a: string, b: string): boolean {
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.3-nightly.20261220.6',
+    changes: [],
+  },
+  {
+    version: '0.13.3-nightly.20261220.5',
+    changes: [
+      { page: 'Google Drive', kind: 'modified', text: 'Setup lists your signed-in accounts, each with its own Sign out. Signing out asks twice.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261220.4',
+    changes: [
+      { page: 'Google Drive', kind: 'new', text: 'A sign-out button (×) next to each Google account. Sign Out with several accounts signs out of all of them.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261220.3',
+    changes: [
+      { page: 'Google Drive', kind: 'modified', text: 'Signing in updates the page by itself when the browser is done, and lets you pick which Google account to use.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261220.2',
+    changes: [],
+  },
+  {
+    version: '0.13.3-nightly.20261220.1',
+    changes: [],
+  },
+  {
     version: '0.13.3-nightly.20261219.4',
     changes: [],
   },
@@ -469,6 +499,49 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.3-nightly.20261220.6',
+    items: [
+      ['Fixed', 'Google Drive sign-in also copies the sign-in link and tells you so: when your browser opens no page, paste it into any browser.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261220.5',
+    items: [
+      ['Improved', 'Google Drive setup lists your signed-in accounts, each with its own Sign out button, plus Sign out of all.'],
+      ['Improved', 'Signing out of Google Drive asks twice, and the final button unlocks after 3 seconds, so you cannot sign out by accident.'],
+      ['Removed', 'The × next to each Google account at the top of the Google Drive page. Sign out from Setup instead.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261220.4',
+    items: [
+      ['New', 'Sign out of one Google Drive account with the × next to it. Sign Out with several accounts now signs out of all of them.'],
+      ['Fixed', 'Clicking Google Drive sign-in again while the browser page is open no longer cancels it: finish in any of the open sign-in tabs.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261220.3',
+    items: [
+      ['Fixed', 'Ring, Vibrate and Silent in a phone\'s controls now work on Android 12 phones, and the switch shows the mode the phone is really in.'],
+      ['Fixed', 'Adding a second Google Drive account no longer breaks the Google Drive page, and keeps the first account signed in.'],
+      ['Improved', 'Google Drive sign-in lets you choose the Google account, and the page updates by itself when you finish signing in the browser.'],
+      ['Improved', 'Phone quick settings now show an error when the phone refuses a change, instead of doing nothing.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261220.2',
+    items: [
+      ['Improved', 'The meshdrop command now runs natively in Rust: it starts faster and uses less memory. Its commands and output are the same; set MESHDROP_ENGINE=ts to use the old one.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261220.1',
+    items: [
+      ['Improved', 'Sending, receiving, pairing, the hub, guests, links, LocalSend and Bluetooth now run on MeshDrop\'s new engine, written in Rust, for faster transfers with less memory and CPU. Your devices, pairings and unfinished sends carry over.'],
+      ['Fixed', 'Pressing Ctrl-C while the meshdrop command is still checking a big file now stops it at once.'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261219.4',
     items: [

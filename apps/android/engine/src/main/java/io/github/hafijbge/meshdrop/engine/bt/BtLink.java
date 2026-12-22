@@ -77,6 +77,8 @@ public final class BtLink implements Closeable {
     private volatile long lastActive = System.currentTimeMillis();
     private volatile long lastDataIn;
     private ServerSocket normal, priority;
+    /** The Rust core runs this link when it is here (RustCore); the Java code below is the fallback. */
+    private final RustBtLink rust;
 
     private final class Pipe {
         final long id;
@@ -104,9 +106,19 @@ public final class BtLink implements Closeable {
         this.pingMs = pingMs;
         this.listener = listener;
         this.nextId = dialer ? 1 : 2;
+        this.rust = io.github.hafijbge.meshdrop.engine.rust.RustCore.available() ? new RustBtLink(in, out, conn, dialer, selfId, meshPort, pingMs, this, listener) : null;
+    }
+
+    /** Whether the Rust core runs this link. */
+    public boolean rust() {
+        return rust != null;
     }
 
     public void start() {
+        if (rust != null) {
+            rust.start();
+            return;
+        }
         Map<String, Object> hello = new LinkedHashMap<>();
         hello.put("v", 1L);
         hello.put("id", selfId);
@@ -116,26 +128,32 @@ public final class BtLink implements Closeable {
     }
 
     public String peerId() {
+        if (rust != null) return rust.peerId();
         return peerId;
     }
 
     public boolean awaitReady(long ms) throws InterruptedException {
+        if (rust != null) return rust.awaitReady(ms);
         return ready.await(ms, TimeUnit.MILLISECONDS) && !closed();
     }
 
     public int normalPort() {
+        if (rust != null) return rust.normalPort();
         return normal == null ? 0 : normal.getLocalPort();
     }
 
     public int priorityPort() {
+        if (rust != null) return rust.priorityPort();
         return priority == null ? 0 : priority.getLocalPort();
     }
 
     public long lastActive() {
+        if (rust != null) return rust.lastActive(createdAt);
         return lastActive;
     }
 
     public int streams() {
+        if (rust != null) return rust.streams();
         synchronized (lock) {
             return pipes.size();
         }
@@ -147,6 +165,7 @@ public final class BtLink implements Closeable {
      * such stream. Live sound reads this to drop frames instead of falling behind.
      */
     public long backlog(int port) {
+        if (rust != null) return rust.backlog(port);
         Pipe found = null;
         synchronized (lock) {
             for (Pipe p : pipes.values()) {
@@ -164,6 +183,7 @@ public final class BtLink implements Closeable {
     }
 
     public boolean closed() {
+        if (rust != null) return rust.closed();
         synchronized (lock) {
             return closed;
         }
@@ -171,6 +191,10 @@ public final class BtLink implements Closeable {
 
     @Override
     public void close() {
+        if (rust != null) {
+            rust.close();
+            return;
+        }
         closeWith(null);
     }
 
@@ -560,7 +584,7 @@ public final class BtLink implements Closeable {
         }
     }
 
-    private static void thread(Runnable r, String name) {
+    static void thread(Runnable r, String name) {
         Thread t = new Thread(r, name);
         t.setDaemon(true);
         t.start();

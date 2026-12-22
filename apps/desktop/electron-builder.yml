@@ -32,6 +32,12 @@ linux:
   # the .tar.gz (unpack and run meshdrop-desktop)
   artifactName: meshdrop-${version}-linux-x64.${ext}
   extraResources:
+    # the Rust engine (Node-API addon, scripts/build-core.sh); loaded from resources/core/
+    - from: build/core/meshdrop_core.node
+      to: core/meshdrop_core.node
+    # the meshdrop command line in Rust (same crate); build/meshdrop runs it
+    - from: build/core/meshdrop
+      to: core/meshdrop
     - from: build/meshdrop
       to: meshdrop
     - from: build/meshdrop-input.py

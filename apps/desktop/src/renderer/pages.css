@@ -728,6 +728,15 @@ button.ext-key-card:hover { transform: translateY(-1px); border-color: color-mix
   border: 1px solid var(--border); background: color-mix(in srgb, var(--panel) 92%, transparent);
   color: var(--text); box-shadow: none; cursor: pointer; }
 .gd-meta-pill.active { border-color: color-mix(in srgb, var(--accent, #6366f1) 45%, var(--border)); }
+.gd-accounts { display: flex; flex-direction: column; gap: 6px; margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); }
+.gd-accounts-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 2px; }
+.gd-account-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 6px 0; border-top: 1px solid var(--border); }
+.gd-account-email { flex: 1 1 220px; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.gd-account-badge { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; color: var(--accent, #6366f1); border: 1px solid color-mix(in srgb, var(--accent, #6366f1) 40%, var(--border)); }
+.gd-account-quota { font-size: 12.5px; }
+.modal.gd-signout { width: min(440px, calc(100vw - 32px)); color: var(--text); border: 1px solid var(--border); }
+.modal.gd-signout h2 { margin-top: 0; font-size: 18px; }
+.gd-signout-actions { justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .gd-meta-pill.add { color: var(--accent, #6366f1); border-color: color-mix(in srgb, var(--accent, #6366f1) 35%, var(--border)); }
 .gd-quota-pill { display: flex; flex-direction: column; gap: 4px; padding: 5px 14px; border-radius: 999px;
   border: 1px solid var(--border); background: color-mix(in srgb, var(--panel) 92%, transparent); min-width: 170px; }

@@ -58,10 +58,24 @@ pub fn pem_decode(label: &str, pem: &str) -> Result<Vec<u8>> {
     Ok(base64::engine::general_purpose::STANDARD.decode(body)?)
 }
 
-/// A key pair from PKCS#8 DER (P-256; the document must carry the public key, as Node and ring write it).
+/// A key pair from PKCS#8 DER (P-256). Keys without the optional public key (the Android engine
+/// writes them that way) are accepted: see [`full_pkcs8`].
 pub fn key_from_pkcs8(pkcs8: &[u8]) -> Result<EcdsaKeyPair> {
-    EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8, &SystemRandom::new())
+    let der = full_pkcs8(pkcs8)?;
+    EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &der, &SystemRandom::new())
         .map_err(|e| anyhow!("key.pem is not a P-256 PKCS#8 key: {e}"))
+}
+
+/// PKCS#8 DER that ring and rustls take: as given when it already carries the public key (Node
+/// and ring write it), else re-encoded with the public key derived from the private scalar.
+pub fn full_pkcs8(pkcs8: &[u8]) -> Result<Vec<u8>> {
+    if EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8, &SystemRandom::new()).is_ok() {
+        return Ok(pkcs8.to_vec());
+    }
+    use p256::pkcs8::{DecodePrivateKey, EncodePrivateKey};
+    let sk = p256::SecretKey::from_pkcs8_der(pkcs8).map_err(|e| anyhow!("key.pem is not a P-256 PKCS#8 key: {e}"))?;
+    let der = sk.to_pkcs8_der().map_err(|e| anyhow!("cannot re-encode the P-256 key: {e}"))?;
+    Ok(der.as_bytes().to_vec())
 }
 
 fn read_if_exists(p: &Path) -> Result<Option<Vec<u8>>> {
@@ -79,6 +93,8 @@ fn write_mode(p: &Path, data: &[u8], mode: u32) -> Result<()> {
 }
 
 fn from_parts(pkcs8: Vec<u8>, cert_der: Vec<u8>) -> Result<Identity> {
+    // TLS and HPKE reuse the DER: keep the form that carries the public key
+    let pkcs8 = full_pkcs8(&pkcs8)?;
     let key = key_from_pkcs8(&pkcs8)?;
     Ok(Identity { device_id: device_id_of(&cert_der), key, pkcs8, cert_der })
 }
@@ -161,4 +177,30 @@ fn create(dir: &Path, id_dir: &Path) -> Result<Identity> {
     res?;
     // another process may have won the race: whatever is on disk now is the identity
     load_or_create(dir)
+}
+
+#[cfg(test)]
+mod pkcs8_tests {
+    use super::*;
+
+    /// The Android engine's PKCS#8: version, algorithm, and an ECPrivateKey with no public key.
+    fn without_public_key(scalar: &[u8; 32]) -> Vec<u8> {
+        let mut d = vec![0x30, 0x41, 0x02, 0x01, 0x00, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x04, 0x27, 0x30, 0x25, 0x02, 0x01, 0x01, 0x04, 0x20];
+        d.extend_from_slice(scalar);
+        d
+    }
+
+    #[test]
+    fn a_key_without_its_public_key_loads_and_matches() {
+        let full = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &SystemRandom::new()).unwrap();
+        use p256::pkcs8::DecodePrivateKey;
+        let sk = p256::SecretKey::from_pkcs8_der(full.as_ref()).unwrap();
+        let bare = without_public_key(&sk.to_bytes().into());
+        assert!(EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &bare, &SystemRandom::new()).is_err());
+        let a = key_from_pkcs8(&bare).unwrap();
+        let b = key_from_pkcs8(full.as_ref()).unwrap();
+        use ring::signature::KeyPair;
+        assert_eq!(a.public_key().as_ref(), b.public_key().as_ref());
+        assert_eq!(full_pkcs8(full.as_ref()).unwrap(), full.as_ref());
+    }
 }

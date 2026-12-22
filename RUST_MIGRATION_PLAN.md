@@ -71,4 +71,4 @@
 
 ## How to continue
 In a new session, say:
-> **"Test Rust↔Android (Phases 2 to 4), then do Phase 4 session 2 (the hub server) of `CORE_RUST_PLAN.md`"**
+> **"Do the fsdav/kvm/remote/controller moves of Phase 6 in `CORE_RUST_PLAN.md`"**

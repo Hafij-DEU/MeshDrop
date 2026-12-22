@@ -383,7 +383,7 @@ async fn fetch_info(host: &str, port: u16) -> Result<(String, Vec<u8>)> {
     Ok((device_id, out))
 }
 
-fn recv_socket(port: u16, group: Ipv4Addr, addrs: &[Ipv4Addr], fail: impl Fn(String)) -> Result<UdpSocket> {
+pub(crate) fn recv_socket(port: u16, group: Ipv4Addr, addrs: &[Ipv4Addr], fail: impl Fn(String)) -> Result<UdpSocket> {
     use socket2::{Domain, Protocol, Socket, Type};
     let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     s.set_reuse_address(true)?; // as Node's reuseAddr
@@ -397,7 +397,7 @@ fn recv_socket(port: u16, group: Ipv4Addr, addrs: &[Ipv4Addr], fail: impl Fn(Str
     Ok(UdpSocket::from_std(s.into())?)
 }
 
-fn send_socket(addr: Ipv4Addr) -> Result<UdpSocket> {
+pub(crate) fn send_socket(addr: Ipv4Addr) -> Result<UdpSocket> {
     use socket2::{Domain, Protocol, Socket, Type};
     let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     s.set_reuse_address(true)?;

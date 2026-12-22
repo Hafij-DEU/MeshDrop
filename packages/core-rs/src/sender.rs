@@ -241,7 +241,8 @@ struct Source {
     chunks: Vec<String>,
 }
 
-struct Prepared {
+/// Items walked and hashed once (`prepareItems`); `send_prepared` sends them to one target.
+pub struct Prepared {
     items_key: String,
     files: Vec<(String, u64, String, String)>, // rel path, size, mime, sha256
     dirs: Vec<String>,
@@ -291,7 +292,7 @@ fn mtime_ms(m: &fs::Metadata) -> f64 {
 }
 
 /// Whole-file SHA-256 plus one per chunk, failing if the file changes while read.
-fn hash_source(path: &Path, follow: bool) -> R<(String, Vec<String>, u64, f64)> {
+fn hash_source(path: &Path, follow: bool, cancel: Option<&AtomicBool>) -> R<(String, Vec<String>, u64, f64)> {
     let f = fs::OpenOptions::new().read(true).custom_flags(if follow { 0 } else { 0o400000 /* O_NOFOLLOW */ }).open(path)?;
     let st = f.metadata()?;
     if !st.is_file() {
@@ -304,6 +305,10 @@ fn hash_source(path: &Path, follow: bool) -> R<(String, Vec<String>, u64, f64)> 
     let mut buf = vec![0u8; HASH_BUF];
     let mut pos = 0u64;
     while pos < size {
+        // a stop() while a big file is still being hashed ends the send at once
+        if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+            return Err(SendError::Aborted);
+        }
         let want = (HASH_BUF as u64).min(size - pos).min(CHUNK_SIZE as u64 - pos % CHUNK_SIZE as u64) as usize;
         let n = f.read_at(&mut buf[..want], pos)?;
         if n == 0 {
@@ -343,19 +348,24 @@ fn name_str(p: &Path) -> R<String> {
     p.to_str().map(String::from).ok_or_else(|| SendError::LocalPath(format!("cannot send {}: name is not UTF-8", p.display())))
 }
 
-fn prepare(items: &[SendItem]) -> R<Prepared> {
+/// Walks and hashes `items` (blocking file IO). Hashing stops with `Aborted` once `cancel` is set.
+pub fn prepare_items(items: &[SendItem], cancel: Option<&AtomicBool>) -> std::result::Result<Prepared, SendError> {
+    prepare(items, cancel)
+}
+
+fn prepare(items: &[SendItem], cancel: Option<&AtomicBool>) -> R<Prepared> {
     if items.is_empty() {
         return Err(SendError::Other("nothing to send".into()));
     }
     let mut p = Prepared { items_key: String::new(), files: Vec::new(), dirs: Vec::new(), text: None, clipboard: false, sources: Vec::new() };
-    fn add(p: &mut Prepared, abs: &Path, rel: String, follow: bool) -> R<()> {
-        let (sha, chunks, size, mtime) = hash_source(abs, follow)?;
+    fn add(p: &mut Prepared, abs: &Path, rel: String, follow: bool, cancel: Option<&AtomicBool>) -> R<()> {
+        let (sha, chunks, size, mtime) = hash_source(abs, follow, cancel)?;
         let id = p.files.len() as u32;
         p.files.push((rel.clone(), size, mime_of(&rel).into(), sha));
         p.sources.push(Source { file_id: id, path: name_str(abs)?, size, mtime_ms: mtime, chunks });
         Ok(())
     }
-    fn walk(p: &mut Prepared, abs: &Path, rel: &str) -> R<()> {
+    fn walk(p: &mut Prepared, abs: &Path, rel: &str, cancel: Option<&AtomicBool>) -> R<()> {
         let mut ents: Vec<(String, fs::FileType)> = Vec::new();
         for e in fs::read_dir(abs)? {
             let e = e?;
@@ -370,10 +380,10 @@ fn prepare(items: &[SendItem]) -> R<Prepared> {
             }
             let (ca, cr) = (abs.join(&name), format!("{rel}/{name}"));
             if ft.is_dir() {
-                walk(p, &ca, &cr)?;
+                walk(p, &ca, &cr, cancel)?;
                 emitted += 1;
             } else if ft.is_file() {
-                add(p, &ca, cr, false)?;
+                add(p, &ca, cr, false, cancel)?;
                 emitted += 1;
             }
         }
@@ -403,12 +413,12 @@ fn prepare(items: &[SendItem]) -> R<Prepared> {
                     if !st.is_file() {
                         return Err(SendError::Other(format!("not a regular file: {}", abs.display())));
                     }
-                    add(&mut p, &abs, name, true)?;
+                    add(&mut p, &abs, name, true, cancel)?;
                 } else {
                     if !st.is_dir() {
                         return Err(SendError::Other(format!("not a directory: {}", abs.display())));
                     }
-                    walk(&mut p, &abs, &name)?;
+                    walk(&mut p, &abs, &name, cancel)?;
                 }
             }
         }
@@ -507,7 +517,7 @@ impl Outbox {
         out
     }
 
-    fn find_match(&self, device_id: &str, items_key: &str) -> Option<Value> {
+    pub fn find_match(&self, device_id: &str, items_key: &str) -> Option<Value> {
         self.list().into_iter().filter(|e| e["target"]["deviceId"] == device_id && e["itemsKey"] == items_key).last()
     }
 }
@@ -579,6 +589,9 @@ pub struct SendOptions {
     pub clipboard_files: bool,
     pub burn: bool,
     pub print: bool,
+    /// Fail the session at once with this error after its outbox entry exists (the target is
+    /// away: the entry waits to be resumed).
+    pub fail_with: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -616,11 +629,17 @@ fn active() -> &'static Mutex<HashSet<String>> {
 /// Sends `items` to one device; never fails (the result says how it ended). With an outbox, the
 /// same items sent again after 'cancelled' or 'failed' resume the same session.
 pub async fn send_to(id: Arc<Identity>, t: &Target, items: &[SendItem], o: &SendOptions) -> SendResult {
-    let fail = |sid: &str, e: SendError| SendResult { device_id: t.device_id.clone(), status: "failed", session_id: sid.into(), error: Some(e.code()) };
-    let p = match tokio::task::block_in_place(|| prepare(items)) {
+    let p = match tokio::task::block_in_place(|| prepare(items, o.cancel.as_deref())) {
         Ok(p) => p,
-        Err(e) => return fail("", e),
+        Err(SendError::Aborted) => return SendResult { device_id: t.device_id.clone(), status: "cancelled", session_id: String::new(), error: None },
+        Err(e) => return SendResult { device_id: t.device_id.clone(), status: "failed", session_id: String::new(), error: Some(e.code()) },
     };
+    send_prepared(id, t, &p, o).await
+}
+
+/// `sendPrepared`: sends prepared items to one target, resuming a matching outbox entry.
+pub async fn send_prepared(id: Arc<Identity>, t: &Target, p: &Prepared, o: &SendOptions) -> SendResult {
+    let fail = |sid: &str, e: SendError| SendResult { device_id: t.device_id.clone(), status: "failed", session_id: sid.into(), error: Some(e.code()) };
     let lan: Arc<dyn Transport> = match &o.transport {
         Some(tr) => tr.clone(),
         None => match Lan::new(&id, &t.host, t.port, &t.device_id, o.connect_timeout.unwrap_or(tls::DEFAULT_CONNECT_TIMEOUT)) {
@@ -633,7 +652,7 @@ pub async fn send_to(id: Arc<Identity>, t: &Target, items: &[SendItem], o: &Send
         if let Some(m) = ob.find_match(&t.device_id, &p.items_key) {
             let sid = m["sessionId"].as_str().unwrap_or_default().to_string();
             if !active().lock().unwrap().contains(&sid) {
-                if same_content(&m, &p) {
+                if same_content(&m, p) {
                     entry = Some(m);
                 } else {
                     let _ = ob.remove(&sid);
@@ -646,7 +665,7 @@ pub async fn send_to(id: Arc<Identity>, t: &Target, items: &[SendItem], o: &Send
         Some(e) => e,
         None => {
             let sid = new_session_id();
-            let manifest = manifest_json(&p, &id.device_id, &t.device_id, &sid, o);
+            let manifest = manifest_json(p, &id.device_id, &t.device_id, &sid, o);
             let made = (|| -> R<Value> {
                 let sk = hpke::secret_from_pkcs8(&id.pkcs8)?;
                 let peer = hpke::public_from_point(&t.point)?;
@@ -677,6 +696,56 @@ pub async fn send_to(id: Arc<Identity>, t: &Target, items: &[SendItem], o: &Send
     run_session(t, &lan, entry, o).await
 }
 
+/// Whether a session is being sent by this process right now.
+pub fn is_session_active(sid: &str) -> bool {
+    active().lock().unwrap().contains(sid)
+}
+
+/// `postCancel` through a transport: true if the receiver acknowledged (2xx). Never fails.
+pub async fn post_cancel_via(lan: &Arc<dyn Transport>, sid: &str) -> bool {
+    session_id_ok(sid) && post_cancel(lan, sid).await
+}
+
+/// `Outbox.resumeEntry`: resumes one entry ('failed: unknown-entry' if it is gone).
+pub async fn resume_entry(id: Arc<Identity>, outbox: &Arc<Outbox>, sid: &str, t: &Target, o: &SendOptions) -> SendResult {
+    let entry = match outbox.load(sid) {
+        Ok(Some(e)) => e,
+        _ => return SendResult { device_id: t.device_id.clone(), status: "failed", session_id: sid.into(), error: Some("unknown-entry".into()) },
+    };
+    let lan: Arc<dyn Transport> = match &o.transport {
+        Some(tr) => tr.clone(),
+        None => match Lan::new(&id, &t.host, t.port, &t.device_id, o.connect_timeout.unwrap_or(tls::DEFAULT_CONNECT_TIMEOUT)) {
+            Ok(l) => Arc::new(l),
+            Err(e) => return SendResult { device_id: t.device_id.clone(), status: "failed", session_id: sid.into(), error: Some(SendError::from(e).code()) },
+        },
+    };
+    let mut o2 = SendOptions { outbox: Some(outbox.clone()), ..o.shallow() };
+    o2.transport = Some(lan.clone());
+    run_session(t, &lan, entry, &o2).await
+}
+
+impl SendOptions {
+    /// A copy sharing the same callbacks, cancel flag and transport.
+    pub fn shallow(&self) -> SendOptions {
+        SendOptions {
+            outbox: self.outbox.clone(),
+            concurrency: self.concurrency,
+            retry_delays_ms: self.retry_delays_ms.clone(),
+            timeout: self.timeout,
+            finalize_timeout: self.finalize_timeout,
+            connect_timeout: self.connect_timeout,
+            cancel: self.cancel.clone(),
+            on_progress: self.on_progress.clone(),
+            transport: self.transport.clone(),
+            backup: self.backup,
+            clipboard_files: self.clipboard_files,
+            burn: self.burn,
+            print: self.print,
+            fail_with: self.fail_with.clone(),
+        }
+    }
+}
+
 async fn post_cancel(lan: &Arc<dyn Transport>, sid: &str) -> bool {
     matches!(lan.request("POST", &format!("{PREFIX}cancel/{sid}"), Bytes::new(), None, CANCEL_TIMEOUT).await, Ok(r) if (200..300).contains(&r.status))
 }
@@ -693,6 +762,9 @@ async fn run_session(t: &Target, lan: &Arc<dyn Transport>, mut entry: Value, o: 
             return Err(SendError::Other("target-mismatch".into()));
         }
         let ctx = chunk::import_ctx(entry["ctxExport"].as_str().unwrap_or_default())?;
+        if let Some(e) = &o.fail_with {
+            return Err(SendError::Other(e.clone()));
+        }
         let sources = sources_of(&entry);
         tokio::task::block_in_place(|| check_sources(&sources))?;
         transfer(lan.clone(), &entry, ctx, sources, o).await

@@ -936,7 +936,8 @@ export interface DesktopApi {
     mountPath?: string;
     rcloneRemote?: string;
   }, mode?: 'summary'): Promise<GDriveStateView>;
-  gdriveAuthStart?(): Promise<void>;
+  /** Opens Google sign-in in the browser; resolves with the new state once it has finished. */
+  gdriveAuthStart?(): Promise<GDriveStateView>;
   gdriveLogout?(): Promise<GDriveStateView>;
   gdriveRefreshAbout?(): Promise<GDriveStateView>;
   gdriveList?(parentId: string, search?: string, foldersOnly?: boolean): Promise<GDriveFileView[]>;

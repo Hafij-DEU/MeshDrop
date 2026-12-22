@@ -1,0 +1,16 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; --accent: #7c3aed; }
+body { margin: 0; background: Canvas; color: CanvasText; }
+header { padding: 16px; background: linear-gradient(135deg, #6366f1, #a855f7 45%, #ec4899); color: #fff; }
+header h1 { margin: 0; font-size: 20px; }
+header .muted { color: #fffc; margin: 4px 0 0; }
+main { padding: 12px 16px; max-width: 720px; margin: auto; }
+.muted { opacity: 0.7; }
+.post { display: grid; gap: 8px; margin-bottom: 12px; }
+.post input { padding: 10px; border-radius: 10px; border: 1px solid #8884; font: inherit; }
+.pick { display: block; text-align: center; padding: 14px; border-radius: 12px; background: var(--accent); color: #fff; font-weight: 600; cursor: pointer; }
+#posts { list-style: none; padding: 0; display: grid; gap: 12px; }
+#posts li { border: 1px solid #8884; border-radius: 12px; overflow: hidden; }
+#posts img { display: block; width: 100%; max-height: 420px; object-fit: contain; background: #0001; }
+.row { display: flex; justify-content: space-between; gap: 8px; padding: 8px 10px; align-items: center; }
+.row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row a { color: var(--accent); font-weight: 600; text-decoration: none; }

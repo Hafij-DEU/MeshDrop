@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Watch party · MeshDrop</title>
+<link rel="stylesheet" href="/w/app.css">
+</head>
+<body>
+<header>
+  <span class="brand">Watch party</span>
+  <span id="roomname"></span>
+  <span class="grow"></span>
+  <input id="me" aria-label="Your name" maxlength="40" placeholder="Your name">
+  <button id="invite" hidden>Invite · <b id="code"></b></button>
+</header>
+<main>
+  <section id="join" hidden>
+    <h1>Join a watch party</h1>
+    <p class="muted">Enter the 6-character code the host shared.</p>
+    <form id="joinform">
+      <input id="joincode" aria-label="Room code" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123">
+      <button class="primary">Join</button>
+    </form>
+    <p id="joinerr" class="err" role="alert"></p>
+  </section>
+  <section id="room" hidden>
+    <div class="layout">
+      <div class="watch">
+        <div id="stage">
+          <div id="yt"></div>
+          <video id="vid" playsinline controls preload="auto"></video>
+          <div id="empty"><p>Nothing playing yet.</p><p class="muted">Paste a YouTube, Google Drive or Dropbox link below, or a link to a video file.</p></div>
+          <button id="tap" hidden>▶ Tap to watch together</button>
+        </div>
+        <form id="linkform" class="bar">
+          <input id="link" aria-label="Video link" placeholder="YouTube, Google Drive, Dropbox or video link">
+          <button class="primary">Play</button>
+          <label id="uploadbtn" class="btn" hidden>Your video…<input id="file" type="file" accept="video/*,audio/*" hidden></label>
+        </form>
+        <p id="status" class="muted" role="status"></p>
+      </div>
+      <aside>
+        <h2>People</h2>
+        <ul id="members"></ul>
+        <label id="lockrow" class="row" hidden><input type="checkbox" id="lock"> Only I control playback</label>
+        <h2>Chat</h2>
+        <ul id="chat"></ul>
+        <form id="chatform" class="bar"><input id="msg" aria-label="Message" placeholder="Say something" maxlength="500"><button>Send</button></form>
+      </aside>
+    </div>
+  </section>
+  <section id="ended" hidden><h1>The watch party has ended.</h1><p><a href="/w/">Join another</a></p></section>
+</main>
+<script src="/w/app.js"></script>
+</body>
+</html>

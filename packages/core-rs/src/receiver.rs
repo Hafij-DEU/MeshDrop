@@ -57,10 +57,25 @@ pub struct Options {
     pub on_join: Option<Hook>,
     /// `POST pair` (a phone redeems this device's pair link). None: 404.
     pub on_pair: Option<Hook>,
+    /// Folder sync routes (`sync/...`, trusted peers; LAN only, never the relay). None: 404.
+    pub on_sync: Option<crate::sync::SyncHook>,
+    /// `POST app` (M10): an app message from a trusted device, answered by the app. None: 404.
+    pub on_app: Option<Hook>,
+    /// `links/...` (M9b): internet links a member makes through this hub. None: 404.
+    pub on_links: Option<LinksHook>,
 }
 
+/// The links routes: (peer, method, path segments after `links`, body) -> (status, JSON reply).
+pub type LinksHook = Box<dyn Fn(String, String, Vec<String>, Bytes) -> crate::sender::BoxFut<'static, (u16, Value)> + Send + Sync>;
+
+/// Largest app message body.
+pub const MAX_APP_BODY: usize = 256 * 1024;
+/// Largest links request body (one sealed slice plus slack, or the link's JSON).
+pub const MAX_LINKS_BODY: usize = 2 * 1024 * 1024;
+
 /// A join or pair handler: (peer, JSON body) to (status, JSON reply).
-pub type Hook = Box<dyn Fn(&str, &Value) -> (u16, Value) + Send + Sync>;
+/// The join and pair routes: (peer, body) -> (status, reply body).
+pub type Hook = Box<dyn Fn(String, Value) -> crate::sender::BoxFut<'static, (u16, Value)> + Send + Sync>;
 
 struct Live {
     manifest: ManifestInfo,
@@ -342,13 +357,37 @@ impl Receiver {
             let peer = peer.ok_or(Fail::Http(403, "untrusted"))?;
             let raw = read_body(req, crate::pairing::MAX_JOIN_BODY).await?;
             let body: Value = serde_json::from_slice(&raw).map_err(|_| Fail::Http(400, "bad-json"))?;
-            let (status, reply_body) = hook(peer, &body);
+            let (status, reply_body) = hook(peer.to_string(), body).await;
             return Ok(reply(status, Some(reply_body)));
         }
         let peer = peer.filter(|p| self.o.trust.is_trusted(p)).ok_or(Fail::Http(403, "untrusted"))?;
         who.0 = Some(peer.into());
         if seg.len() > 1 && session_id_ok(seg[1]) {
             who.1 = Some(seg[1].into());
+        }
+        if seg[0] == "sync" {
+            let hook = self.o.on_sync.as_ref().ok_or(Fail::Http(404, "not-found"))?;
+            let rest: Vec<String> = seg[1..].iter().map(|s| s.to_string()).collect();
+            let (status, ctype, body) = hook(peer.to_string(), method.clone(), rest, req.uri().query().map(str::to_string)).await;
+            let mut b = hyper::Response::builder().status(status);
+            if let Some(t) = ctype {
+                b = b.header("content-type", t);
+            }
+            return Ok(b.body(Full::new(body)).unwrap());
+        }
+        if method == "POST" && one("app") {
+            let hook = self.o.on_app.as_ref().ok_or(Fail::Http(404, "not-found"))?;
+            let raw = read_body(req, MAX_APP_BODY).await?;
+            let msg: Value = serde_json::from_slice(&raw).map_err(|_| Fail::Http(400, "bad-json"))?;
+            let (status, body) = hook(peer.to_string(), msg).await;
+            return Ok(reply(status, Some(body)));
+        }
+        if seg[0] == "links" {
+            let hook = self.o.on_links.as_ref().ok_or(Fail::Http(404, "not-found"))?;
+            let rest: Vec<String> = seg[1..].iter().map(|s| s.to_string()).collect();
+            let body = if method == "GET" { Bytes::new() } else { read_body(req, MAX_LINKS_BODY).await? };
+            let (status, v) = hook(peer.to_string(), method.clone(), rest, body).await;
+            return Ok(reply(status, Some(v)));
         }
         match (method.as_str(), seg.len(), seg[0]) {
             ("GET", 1, "membership") => match self.o.membership.as_ref().and_then(|m| m()) {
@@ -409,6 +448,11 @@ pub async fn serve(listener: tokio::net::TcpListener, rx: Arc<Receiver>) -> anyh
 
 fn box_err(e: hyper::Error) -> BodyError {
     BodyError(e.to_string())
+}
+
+/// A hyper request as the receiver takes it.
+pub fn boxed_request(req: tls::Request) -> Request {
+    boxed(req)
 }
 
 fn boxed(req: tls::Request) -> Request {

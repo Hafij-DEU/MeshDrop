@@ -212,3 +212,94 @@ pub fn verify_cert(der: &[u8], point: &[u8]) -> bool {
     let Ok((tbs, _, sig)) = parse_cert(der) else { return false };
     UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_ASN1, point).verify(tbs, sig).is_ok()
 }
+
+const OID_EXTENSION_REQUEST: &str = "1.2.840.113549.1.9.14";
+const OID_SUBJECT_ALT_NAME: &str = "2.5.29.17";
+
+/// A PKCS#10 request for `domain` (CN and one DNS name), as `buildCsr` in x509.ts. `key` must sign
+/// ECDSA-P256-SHA256 in ASN.1 (DER) form; `spki` is its public key's SubjectPublicKeyInfo.
+pub fn build_csr(domain: &str, spki: &[u8], key: &EcdsaKeyPair) -> Result<Vec<u8>> {
+    let name = seq(&[&set(&[&seq(&[&oid(OID_COMMON_NAME), &utf8(domain)])])]);
+    let san = seq(&[&oid(OID_SUBJECT_ALT_NAME), &octets(&seq(&[&tlv(0x82, domain.as_bytes())]))]);
+    let attrs = explicit(0, &seq(&[&oid(OID_EXTENSION_REQUEST), &set(&[&seq(&[&san])])]));
+    let info = seq(&[&integer(&[0]), &name, spki, &attrs]);
+    let sig = key.sign(&SystemRandom::new(), &info).map_err(|_| anyhow!("signing failed"))?;
+    Ok(seq(&[&info, &seq(&[&oid(OID_ECDSA_SHA256)]), &bit_string(sig.as_ref())]))
+}
+
+/// Seconds since the epoch of a UTCTime (0x17) or GeneralizedTime (0x18) value.
+fn der_time(tag: u8, v: &[u8]) -> Result<i64> {
+    let s = std::str::from_utf8(v)?;
+    let s = s.strip_suffix('Z').ok_or_else(|| anyhow!("DER: time not in UTC"))?;
+    let (y, rest) = match tag {
+        0x17 => {
+            let yy: i64 = s.get(..2).ok_or_else(|| anyhow!("DER: short time"))?.parse()?;
+            (if yy >= 50 { 1900 + yy } else { 2000 + yy }, &s[2..])
+        }
+        0x18 => (s.get(..4).ok_or_else(|| anyhow!("DER: short time"))?.parse()?, &s[4..]),
+        _ => bail!("DER: not a time"),
+    };
+    let num = |i: usize| -> Result<i64> { Ok(rest.get(i..i + 2).ok_or_else(|| anyhow!("DER: short time"))?.parse()?) };
+    let (mo, d, h, mi) = (num(0)?, num(2)?, num(4)?, num(6)?);
+    let sec = if rest.len() >= 10 { num(8)? } else { 0 };
+    // days from civil (Howard Hinnant)
+    let yy = if mo <= 2 { y - 1 } else { y };
+    let era = yy.div_euclid(400);
+    let yoe = yy - era * 400;
+    let doy = (153 * (if mo > 2 { mo - 3 } else { mo + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Ok(days * 86_400 + h * 3600 + mi * 60 + sec)
+}
+
+/// (notAfter in ms, DNS names of the subjectAltName) of a certificate.
+pub fn cert_expiry_and_names(der: &[u8]) -> Result<(i64, Vec<String>)> {
+    let mut outer = Reader::new(der);
+    let cert = outer.expect(0x30)?;
+    let mut c = Reader::new(cert);
+    let tbs = c.expect(0x30)?;
+    let mut t = Reader::new(tbs);
+    let (mut tag, _, _) = t.next()?;
+    if tag == 0xa0 {
+        tag = t.next()?.0;
+    }
+    if tag != 0x02 {
+        bail!("certificate without a serial");
+    }
+    t.next()?; // sigAlg
+    t.next()?; // issuer
+    let mut validity = Reader::new(t.expect(0x30)?);
+    validity.next()?;
+    let (vt, vc, _) = validity.next()?;
+    let not_after = der_time(vt, vc)? * 1000;
+    t.next()?; // subject
+    t.next()?; // spki
+    let mut names = vec![];
+    while let Ok((tag, content, _)) = t.next() {
+        if tag != 0xa3 {
+            continue;
+        }
+        let mut exts = Reader::new(Reader::new(content).expect(0x30)?);
+        while let Ok(ext) = exts.expect(0x30) {
+            let mut e = Reader::new(ext);
+            let id = e.expect(0x06)?;
+            if id != &oid(OID_SUBJECT_ALT_NAME)[2..] {
+                continue;
+            }
+            let (mut et, mut ec, _) = e.next()?;
+            if et == 0x01 {
+                (et, ec, _) = e.next()?; // critical
+            }
+            if et != 0x04 {
+                continue;
+            }
+            let mut gn = Reader::new(Reader::new(ec).expect(0x30)?);
+            while let Ok((nt, nc, _)) = gn.next() {
+                if nt == 0x82 {
+                    names.push(String::from_utf8_lossy(nc).into_owned());
+                }
+            }
+        }
+    }
+    Ok((not_after, names))
+}

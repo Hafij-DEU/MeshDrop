@@ -1,3 +1,61 @@
+# MeshDrop v0.13.3-nightly.20261220.6 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261220.6` · Base: `nightly-0.13.3-nightly.20261220.5`
+
+## Fixed (Ubuntu desktop): Google Drive sign-in when the browser shows nothing
+
+- Fixed: Google Drive sign-in also copies the sign-in link and tells you so: when your browser opens no page (a snap Brave already running in the background takes the link but shows no window), paste it into any browser.
+
+# MeshDrop v0.13.3-nightly.20261220.5 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261220.5` · Base: `nightly-0.13.3-nightly.20261220.4`
+
+## Google Drive sign-out (Ubuntu desktop)
+
+- Improved: Google Drive setup lists your signed-in accounts, each with its own Sign out button, plus Sign out of all.
+- Improved: Signing out of Google Drive asks twice, and the final button unlocks after 3 seconds, so you cannot sign out by accident.
+- Removed: The × next to each Google account at the top of the Google Drive page. Sign out from Setup instead.
+- Sign-in now writes each step to `~/.config/meshdrop/gdrive-signin.log` (no tokens), to show where a sign-in stops.
+
+# MeshDrop v0.13.3-nightly.20261220.4 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261220.4` · Base: `nightly-0.13.3-nightly.20261220.3`
+
+## Google Drive accounts (Ubuntu desktop)
+
+- New: Sign out of one Google Drive account with the × next to it; its tokens are revoked at Google. Sign Out with several accounts now signs out of all of them.
+- Fixed: Clicking Google Drive sign-in again while the browser page is open no longer cancels it ("A newer Google sign-in was started."): finish in any of the open sign-in tabs.
+
+# MeshDrop v0.13.3-nightly.20261220.3 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261220.3` · Base: `nightly-0.13.3-nightly.20261220.2`
+
+## Fixed (Ubuntu desktop): phone ringer mode and Google Drive sign-in
+
+- Fixed: Ring, Vibrate and Silent in a phone's controls now work on Android 12 phones (they have no `cmd audio`; MeshDrop now asks AudioService directly), and the switch shows the mode the phone is really in.
+- Fixed: Adding a second Google Drive account no longer breaks the Google Drive page, and keeps the first account signed in.
+- Improved: Google Drive sign-in lets you choose the Google account, and the page updates by itself when you finish signing in the browser.
+- Improved: Phone quick settings now show an error when the phone refuses a change, instead of doing nothing.
+
+# MeshDrop v0.13.3-nightly.20261220.2 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261220.2` · Base: `nightly-0.13.3-nightly.20261220.1`
+
+## Improved (Ubuntu desktop): the `meshdrop` command in Rust
+
+- Improved: The `meshdrop` command now runs natively in Rust: it starts faster and uses less memory. Its commands, options, output and exit codes are the same.
+- The TypeScript command stays as a fallback: `MESHDROP_ENGINE=ts meshdrop ...` runs it.
+
+# MeshDrop v0.13.3-nightly.20261220.1 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261220.1` · Base: `nightly-0.13.3-nightly.20261219.4`
+
+## Improved (Ubuntu desktop): the Rust engine is now the default
+
+- Improved: Sending, receiving, pairing, the hub and mesh, guests, internet links, watch parties, LocalSend and Bluetooth now run on MeshDrop's new engine, written in Rust, for faster transfers with less memory and CPU. Your devices, pairings and unfinished sends carry over.
+- Fixed: Pressing Ctrl-C while the `meshdrop` command is still checking a big file now stops it at once.
+- The TypeScript engine stays as a fallback: set `MESHDROP_ENGINE=ts` to use it. Builds without the Rust engine (Windows for now) use it automatically.
+
 # MeshDrop v0.13.3-nightly.20261219.4 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261219.4` · Base: `nightly-0.13.3-nightly.20261219.3`

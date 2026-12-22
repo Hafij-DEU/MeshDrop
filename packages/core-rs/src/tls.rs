@@ -28,7 +28,7 @@ pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 // ring, as everywhere else in the crate: no aws-lc build. Its provider has no post-quantum key
 // exchange (deprecated for that reason); X25519 and P-256 match what Node and Android offer today.
 #[allow(deprecated)]
-fn provider() -> Arc<CryptoProvider> {
+pub(crate) fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
@@ -131,10 +131,36 @@ pub fn ca_client_config(id: &Identity) -> Result<Arc<ClientConfig>> {
     Ok(Arc::new(c))
 }
 
+/// A client for public web servers (the watch party's Google Drive relay): CA validation, TLS 1.2 or 1.3.
+pub fn web_client_config() -> Result<Arc<ClientConfig>> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let c = ClientConfig::builder_with_provider(provider()).with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])?.with_root_certificates(roots).with_no_client_auth();
+    Ok(Arc::new(c))
+}
+
 /// A client that presents no certificate (a scan must not tell every host who we are).
 pub fn anonymous_client_config() -> Result<Arc<ClientConfig>> {
     let c = ClientConfig::builder_with_provider(provider())
         .with_protocol_versions(&[&rustls::version::TLS13])?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(AnyCert(algs())))
+        .with_no_client_auth();
+    Ok(Arc::new(c))
+}
+
+/// The LocalSend server: TLS 1.2 or 1.3 (LocalSend apps may speak only 1.2), no client certificate.
+pub fn localsend_server_config(id: &Identity) -> Result<Arc<ServerConfig>> {
+    let (certs, key) = chain(id);
+    let mut c = ServerConfig::builder_with_provider(provider()).with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])?.with_no_client_auth().with_single_cert(certs, key)?;
+    c.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(Arc::new(c))
+}
+
+/// A LocalSend client: TLS 1.2 or 1.3, any certificate (the caller pins its SHA-256), no client certificate.
+pub fn localsend_client_config() -> Result<Arc<ClientConfig>> {
+    let c = ClientConfig::builder_with_provider(provider())
+        .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(AnyCert(algs())))
         .with_no_client_auth();
@@ -224,20 +250,31 @@ where
     H: Fn(Option<Arc<str>>, Request) -> F + Clone + Send + Sync + 'static,
     F: std::future::Future<Output = Response> + Send + 'static,
 {
+    serve_ip(listener, cfg, move |peer, _ip, req| handle(peer, req)).await
+}
+
+/// `serve`, also giving the handler the peer's IP address. Connections may be upgraded (the hub's
+/// WebSocket shares the device's HTTPS port).
+pub async fn serve_ip<H, F>(listener: tokio::net::TcpListener, cfg: Arc<ServerConfig>, handle: H) -> Result<()>
+where
+    H: Fn(Option<Arc<str>>, Arc<str>, Request) -> F + Clone + Send + Sync + 'static,
+    F: std::future::Future<Output = Response> + Send + 'static,
+{
     let acceptor = TlsAcceptor::from(cfg);
     loop {
-        let (tcp, _) = listener.accept().await?;
+        let (tcp, addr) = listener.accept().await?;
         let acceptor = acceptor.clone();
         let handle = handle.clone();
         tokio::spawn(async move {
             let _ = tcp.set_nodelay(true);
             let Ok(Ok(tls)) = tokio::time::timeout(DEFAULT_CONNECT_TIMEOUT, acceptor.accept(tcp)).await else { return };
             let peer: Option<Arc<str>> = peer_device_id(&tls).map(Arc::from);
+            let ip: Arc<str> = Arc::from(addr.ip().to_string());
             let svc = hyper::service::service_fn(move |req| {
-                let fut = handle(peer.clone(), req);
+                let fut = handle(peer.clone(), ip.clone(), req);
                 async move { Ok::<_, std::convert::Infallible>(fut.await) }
             });
-            let _ = hyper::server::conn::http1::Builder::new().keep_alive(true).serve_connection(TokioIo::new(tls), svc).await;
+            let _ = hyper::server::conn::http1::Builder::new().keep_alive(true).serve_connection(TokioIo::new(tls), svc).with_upgrades().await;
         });
     }
 }

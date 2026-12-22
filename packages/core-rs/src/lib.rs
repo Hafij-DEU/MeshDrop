@@ -7,31 +7,46 @@
 //! `{"ok": false, "error": "..."}` out.
 
 pub mod books;
+pub mod bt;
 pub mod canonical;
 pub mod discovery;
+pub mod guest;
 pub mod chunk;
 pub mod hpke;
+pub mod held;
 pub mod hub_client;
+pub mod hub_server;
 pub mod identity;
+pub mod localsend;
 pub mod inbox;
 pub mod lanes;
+pub mod links;
 pub mod members;
 pub mod mesh;
+pub mod pages;
 pub mod pairing;
+pub mod peer_close;
 pub mod receiver;
 pub mod recovery;
 pub mod rootkey;
 pub mod sanitize;
+pub mod sync;
+pub mod engine;
+pub mod engine_api;
+pub mod jsbridge;
+pub mod reach;
+pub mod relays;
+pub mod addons;
 pub mod sender;
 pub mod tls;
 pub mod trust;
+pub mod uploads;
+pub mod watch;
 pub mod x509;
 
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
-use std::ffi::{c_char, c_void};
 use std::path::PathBuf;
-use std::ptr;
 use std::sync::{Arc, Mutex};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -87,6 +102,185 @@ impl trust::TrustSource for TrustOf<'_> {
 
 type HubEntry = (hub_client::HubClient, EventQueue);
 
+/// Serves a relayed request through a receiver (a device behind a hub).
+pub(crate) async fn relay_to_receiver(rx: Arc<receiver::Receiver>, peer: String, method: String, path: String, ctype: Option<String>, body: bytes::Bytes) -> hub_client::Answer {
+    use http_body_util::BodyExt;
+    let mut b = hyper::Request::builder().method(method.as_str()).uri(path.as_str()).header("content-length", body.len());
+    if let Some(ct) = &ctype {
+        b = b.header("content-type", ct.as_str());
+    }
+    let req = b.body(receiver::body_of(body)).expect("request");
+    let res = rx.handle(Some(Arc::from(peer.as_str())), req).await;
+    let status = res.status().as_u16();
+    let content_type = res.headers().get("content-type").and_then(|v| v.to_str().ok()).map(String::from);
+    let body = res.into_body().collect().await.map(|c| c.to_bytes()).unwrap_or_default();
+    hub_client::Answer { status, content_type, body, no_reply: false }
+}
+type HubServerEntry = (Arc<hub_server::HubServer>, EventQueue);
+type LsEntry = (Arc<localsend::LocalSendReceiver>, EventQueue);
+
+struct GuestEntry {
+    book: Arc<guest::GuestBook>,
+    uploads: Mutex<Option<Arc<guest::GuestUploads>>>,
+    room: Mutex<Option<Arc<guest::Room>>>,
+    partial: PathBuf,
+    inbox: PathBuf,
+    rooms: PathBuf,
+    events: EventQueue,
+}
+
+fn test_guests() -> &'static Mutex<Vec<Arc<GuestEntry>>> {
+    static H: std::sync::OnceLock<Mutex<Vec<Arc<GuestEntry>>>> = std::sync::OnceLock::new();
+    H.get_or_init(Default::default)
+}
+
+struct IngressEntry {
+    store: Arc<links::LinkStore>,
+    uploads: Arc<guest::GuestUploads>,
+    rooms: Arc<watch::WatchRooms>,
+    events: EventQueue,
+}
+
+/// Internet ingress servers (link store, link uploads, watch rooms) by handle (tests).
+fn test_ingress() -> &'static Mutex<Vec<Arc<IngressEntry>>> {
+    static H: std::sync::OnceLock<Mutex<Vec<Arc<IngressEntry>>>> = std::sync::OnceLock::new();
+    H.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+type ReachEntry = (Arc<reach::ReachManager>, EventQueue);
+
+/// Internet reach managers by handle, and finished background jobs (tests).
+fn test_reach() -> &'static Mutex<Vec<ReachEntry>> {
+    static H: std::sync::OnceLock<Mutex<Vec<ReachEntry>>> = std::sync::OnceLock::new();
+    H.get_or_init(Default::default)
+}
+
+fn test_jobs() -> &'static Mutex<Vec<Option<Value>>> {
+    static H: std::sync::OnceLock<Mutex<Vec<Option<Value>>>> = std::sync::OnceLock::new();
+    H.get_or_init(Default::default)
+}
+
+/// Runs `f` on the runtime; its result is read later with `job` (the caller keeps serving meanwhile).
+fn spawn_job<F: std::future::Future<Output = Result<Value>> + Send + 'static>(f: F) -> Value {
+    let id = {
+        let mut j = test_jobs().lock().unwrap();
+        j.push(None);
+        j.len() - 1
+    };
+    runtime().spawn(async move {
+        let r = match f.await {
+            Ok(v) => json!({ "ok": true, "value": v }),
+            Err(e) => json!({ "ok": false, "error": e.to_string() }),
+        };
+        test_jobs().lock().unwrap()[id] = Some(r);
+    });
+    json!(id)
+}
+
+pub(crate) fn detect_options(v: Option<&Value>) -> reach::DetectOptions {
+    let v = v.cloned().unwrap_or(json!({}));
+    reach::DetectOptions {
+        public_ip_urls: v.get("publicIpUrls").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()),
+        ssdp: reach::SsdpOptions {
+            address: v.pointer("/ssdp/address").and_then(Value::as_str).map(str::to_string),
+            port: v.pointer("/ssdp/port").and_then(Value::as_u64).map(|p| p as u16),
+            timeout_ms: v.pointer("/ssdp/timeoutMs").and_then(Value::as_u64),
+        },
+        gateway: match v.get("gateway") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(g) => Some(g.as_str().map(str::to_string)),
+        },
+        natpmp_port: v.get("natpmpPort").and_then(Value::as_u64).map(|p| p as u16),
+    }
+}
+
+type BtLinkEntry = (Arc<Mutex<Option<Arc<bt::BtLink>>>>, Arc<std::sync::atomic::AtomicU16>);
+
+/// Bluetooth links by handle (the desktop tests and Android's RustBtLink).
+fn test_bt_links() -> &'static Mutex<Vec<BtLinkEntry>> {
+    static H: std::sync::OnceLock<Mutex<Vec<BtLinkEntry>>> = std::sync::OnceLock::new();
+    H.get_or_init(Default::default)
+}
+
+#[derive(Clone)]
+struct BtManager {
+    links: Arc<bt::BtLinks>,
+    radio: Arc<TcpRadio>,
+    #[allow(dead_code)]
+    trusted: Arc<Mutex<Vec<String>>>,
+    on_lan: Arc<Mutex<Vec<String>>>,
+    events: EventQueue,
+}
+
+fn test_bt_managers() -> &'static Mutex<Vec<BtManager>> {
+    static H: std::sync::OnceLock<Mutex<Vec<BtManager>>> = std::sync::OnceLock::new();
+    H.get_or_init(Default::default)
+}
+
+/// A radio for tests: Bluetooth addresses map to TCP ports on 127.0.0.1; every incoming connection
+/// is from `inbound` (the one other device in range).
+struct TcpRadio {
+    peers: Mutex<std::collections::HashMap<String, u16>>,
+    inbound: String,
+    away: std::sync::atomic::AtomicBool,
+    dialled: std::sync::atomic::AtomicU64,
+    listener: Mutex<Option<tokio::net::TcpListener>>,
+    task: Mutex<Option<tokio::task::AbortHandle>>,
+}
+
+impl bt::BtPlatform for TcpRadio {
+    fn bonded(&self) -> sender::BoxFut<'static, Result<Vec<bt::BtBonded>>> {
+        let b = self.peers.lock().unwrap().keys().map(|a| bt::BtBonded { address: a.clone(), name: a.clone() }).collect();
+        Box::pin(async move { Ok(b) })
+    }
+    fn dial(&self, address: &str) -> sender::BoxFut<'static, Result<bt::BoxIo>> {
+        self.dialled.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let port = self.peers.lock().unwrap().get(address).copied().filter(|_| !self.away.load(std::sync::atomic::Ordering::SeqCst));
+        Box::pin(async move {
+            let port = port.context("host is down")?;
+            let t = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
+            t.set_nodelay(true)?;
+            Ok(Box::new(t) as bt::BoxIo)
+        })
+    }
+    fn listen(&self, on_conn: bt::OnConn) -> sender::BoxFut<'static, Result<()>> {
+        let l = self.listener.lock().unwrap().take();
+        let inbound = self.inbound.clone();
+        if let Some(l) = l {
+            let h = tokio::spawn(async move {
+                while let Ok((t, _)) = l.accept().await {
+                    let _ = t.set_nodelay(true);
+                    on_conn(Box::new(t), inbound.clone());
+                }
+            });
+            *self.task.lock().unwrap() = Some(h.abort_handle());
+        }
+        Box::pin(async { Ok(()) })
+    }
+    fn stop(&self) {
+        if let Some(t) = self.task.lock().unwrap().take() {
+            t.abort();
+        }
+    }
+}
+type LsDiscEntry = (Arc<localsend::LocalSendDiscovery>, EventQueue);
+
+fn test_ls() -> &'static Mutex<Vec<LsEntry>> {
+    static H: std::sync::OnceLock<Mutex<Vec<LsEntry>>> = std::sync::OnceLock::new();
+    H.get_or_init(Default::default)
+}
+
+fn test_ls_disc() -> &'static Mutex<Vec<LsDiscEntry>> {
+    static H: std::sync::OnceLock<Mutex<Vec<LsDiscEntry>>> = std::sync::OnceLock::new();
+    H.get_or_init(Default::default)
+}
+
+fn test_hub_servers() -> &'static Mutex<Vec<HubServerEntry>> {
+    static H: std::sync::OnceLock<Mutex<Vec<HubServerEntry>>> = std::sync::OnceLock::new();
+    H.get_or_init(Default::default)
+}
+
 fn test_hubs() -> &'static Mutex<Vec<HubEntry>> {
     static H: std::sync::OnceLock<Mutex<Vec<HubEntry>>> = std::sync::OnceLock::new();
     H.get_or_init(Default::default)
@@ -116,6 +310,17 @@ fn s<'a>(req: &'a Value, k: &str) -> Result<&'a str> {
 pub fn dispatch(req: &Value) -> Result<Value> {
     Ok(match s(req, "op")? {
         "version" => json!(VERSION),
+        "engineCreate" => engine_api::create(req)?,
+        // a quick engine method, answered at once: `{ ok, value | error, name?, data? }`
+        "engineReply" => {
+            jsbridge::reply(req);
+            Value::Null
+        }
+        "enginePipe" => {
+            let (token, port) = jsbridge::open_pipe();
+            json!({ "token": token, "port": port })
+        }
+        "engineSync" => serde_json::from_str(&engine_api::answer(runtime().block_on(engine_api::call(req.clone()))))?,
         "canonical" => json!(canonical::canonical_text(s(req, "json")?)?),
         "deviceId" => json!(identity::device_id_of(&unhex(s(req, "certDerHex")?)?)),
         "identity" => {
@@ -230,6 +435,7 @@ pub fn dispatch(req: &Value) -> Result<Value> {
             let inbox = Arc::new(inbox::Inbox::new(s(req, "inbox")?));
             let events = Arc::new(Mutex::new(Vec::<Value>::new()));
             let sink = events.clone();
+            let poke_sink = events.clone();
             let rx = receiver::Receiver::new(receiver::Options {
                 id,
                 trust,
@@ -241,12 +447,172 @@ pub fn dispatch(req: &Value) -> Result<Value> {
                 accepting: None,
                 on_join: None,
                 on_pair: None,
+                on_sync: req.get("syncHome").and_then(Value::as_str).map(|home| {
+                    let pokes = poke_sink.clone();
+                    sync::routes(Arc::new(sync::SyncStore::new(std::path::Path::new(home))), Arc::new(move |peer: &str, folder: Option<&str>| pokes.lock().unwrap().push(json!({ "type": "sync-poke", "peer": peer, "folder": folder }))))
+                }),
+                on_app: None,
+                on_links: None,
             });
             let listener = runtime().block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))?;
             let port = listener.local_addr()?.port();
             test_events().lock().unwrap().insert(port, events);
             runtime().spawn(receiver::serve(listener, rx));
             json!(port)
+        }
+        "job" => {
+            let j = test_jobs().lock().unwrap();
+            j.get(req.get("job").and_then(Value::as_u64).context("missing job")? as usize).cloned().flatten().unwrap_or(Value::Null)
+        }
+        // a program run as the reach drivers run them (PATH may be replaced)
+        "reachRun" => {
+            let r = reach::ExecRunner { path: req.get("path").and_then(Value::as_str).map(Into::into) };
+            let args: Vec<String> = req.get("args").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+            let out = runtime().block_on(reach::Runner::run(&r, s(req, "cmd")?, &args, req.get("timeoutMs").and_then(Value::as_u64).map(std::time::Duration::from_millis)));
+            json!({ "code": out.code, "stdout": out.stdout, "stderr": out.stderr })
+        }
+        // the reach building blocks, one call each (blocking: run it from a child process when the
+        // other end lives in the calling one)
+        "reachCall" => {
+            let igd = || -> Result<reach::Igd> { Ok(reach::Igd { control: s(req, "control")?.into(), service: s(req, "service")?.into() }) };
+            let port = |k: &str| req.get(k).and_then(Value::as_u64).map(|p| p as u16);
+            match s(req, "fn")? {
+                "isShared" => json!(reach::is_shared(s(req, "ip")?)),
+                "defaultGateway" => json!(reach::default_gateway(Some(std::path::Path::new(s(req, "file")?)))),
+                "ssdpDiscover" => json!(runtime().block_on(reach::ssdp_discover(&detect_options(req.get("options")).ssdp))?),
+                "igdFromLocation" => runtime().block_on(reach::igd_from_location(s(req, "location")?))?.to_json(),
+                "upnpExternalIp" => json!(runtime().block_on(reach::upnp_external_ip(&igd()?))?),
+                "upnpMap" => {
+                    let m = reach::Mapping { external_port: port("externalPort").unwrap_or(0), internal_port: port("internalPort").unwrap_or(0), internal_client: s(req, "internalClient")?, description: s(req, "description")?, lease_sec: 0 };
+                    runtime().block_on(reach::upnp_map(&igd()?, &m))?;
+                    Value::Null
+                }
+                "upnpUnmap" => {
+                    runtime().block_on(reach::upnp_unmap(&igd()?, port("externalPort").unwrap_or(0)))?;
+                    Value::Null
+                }
+                "pmpExternalIp" => json!(runtime().block_on(reach::pmp_external_ip(s(req, "gateway")?, port("port"), req.get("timeoutMs").and_then(Value::as_u64)))?),
+                "pmpMap" => json!(runtime().block_on(reach::pmp_map(s(req, "gateway")?, port("internalPort").unwrap_or(0), port("externalPort").unwrap_or(0), req.get("lifetime").and_then(Value::as_u64).unwrap_or(0) as u32, port("port"), req.get("timeoutMs").and_then(Value::as_u64)))?),
+                "detect" => runtime().block_on(reach::detect(&detect_options(req.get("options")))).to_json(),
+                "duckdns" => {
+                    let u = reach::DuckUpdate {
+                        domain: s(req, "domain")?.into(),
+                        token: s(req, "token")?.into(),
+                        ip: req.get("ip").and_then(Value::as_str).map(str::to_string),
+                        txt: req.get("txt").and_then(Value::as_str).map(str::to_string),
+                        clear_txt: req.get("clearTxt").and_then(Value::as_bool).unwrap_or(false),
+                        base_url: req.get("baseUrl").and_then(Value::as_str).map(str::to_string),
+                    };
+                    runtime().block_on(reach::duckdns_update(&u))?;
+                    Value::Null
+                }
+                // a certificate for `domain`, the TXT record published through a DuckDNS-like `duckUrl`
+                "acme" => {
+                    let (duck, token, name) = (s(req, "duckUrl")?.to_string(), s(req, "token")?.to_string(), s(req, "duckName")?.to_string());
+                    let (d2, t2, n2) = (duck.clone(), token.clone(), name.clone());
+                    let o = reach::ObtainOptions {
+                        directory_url: s(req, "directoryUrl")?.into(),
+                        account_key: reach::AccountKey::generate()?,
+                        domain: s(req, "domain")?.into(),
+                        email: req.get("email").and_then(Value::as_str).map(str::to_string),
+                        set_txt: Box::new(move |txt| {
+                            let u = reach::DuckUpdate { domain: name.clone(), token: token.clone(), txt: Some(txt), base_url: Some(duck.clone()), ..Default::default() };
+                            Box::pin(async move { reach::duckdns_update(&u).await })
+                        }),
+                        clear_txt: Some(Box::new(move || {
+                            let u = reach::DuckUpdate { domain: n2.clone(), token: t2.clone(), txt: Some(String::new()), clear_txt: true, base_url: Some(d2.clone()), ..Default::default() };
+                            Box::pin(async move { reach::duckdns_update(&u).await })
+                        })),
+                        propagation_ms: Some(0),
+                        poll_ms: Some(10),
+                    };
+                    let (cert, key) = runtime().block_on(reach::obtain_certificate(&o))?;
+                    json!({ "certPem": cert, "keyPem": key })
+                }
+                other => anyhow::bail!("unknown reach fn {other}"),
+            }
+        }
+        // a reach manager; publishes go to its events, its public listener answers "public <method> <path>"
+        "reachNew" => {
+            let events: EventQueue = Arc::new(Mutex::new(Vec::new()));
+            let ev = events.clone();
+            let ingress = req.get("ingressPort").and_then(Value::as_u64).unwrap_or(53319) as u16;
+            let env = reach::ReachEnv {
+                home: PathBuf::from(s(req, "home")?),
+                ingress_port: Arc::new(move || ingress),
+                attach_public: Arc::new(|r: guest::Req| {
+                    let t = format!("public {} {}", r.method(), r.uri());
+                    Box::pin(async move { reach::text_response(200, t) })
+                }),
+                publish: Arc::new(move |url: Option<String>, previous: Option<String>| {
+                    ev.lock().unwrap().push(json!({ "type": "publish", "url": url, "previous": previous }));
+                    Box::pin(async { anyhow::Ok(()) })
+                }),
+                runner: Arc::new(reach::ExecRunner { path: req.get("path").and_then(Value::as_str).map(Into::into) }),
+                acme_directory: req.get("acmeDirectory").and_then(Value::as_str).map(str::to_string),
+                duckdns_url: req.get("duckdnsUrl").and_then(Value::as_str).map(str::to_string),
+                detect: detect_options(req.get("detect")),
+                propagation_ms: req.get("propagationMs").and_then(Value::as_u64),
+            };
+            let m = {
+                let _rt = runtime().enter();
+                reach::ReachManager::new(env)
+            };
+            let mut all = test_reach().lock().unwrap();
+            all.push((m, events));
+            json!(all.len() - 1)
+        }
+        // set | save | start | stop | detect run as a job; status, config, lastDetection and events answer now
+        "reachDo" => {
+            let (m, events) = test_reach().lock().unwrap().get(req.get("handle").and_then(Value::as_u64).context("missing handle")? as usize).cloned().context("no such manager")?;
+            let cfg = req.get("cfg").cloned().unwrap_or(json!({}));
+            let token = req.get("token").and_then(Value::as_str).map(str::to_string);
+            let unpublish = req.get("unpublish").and_then(Value::as_bool).unwrap_or(false);
+            match s(req, "action")? {
+                "status" => m.status(),
+                "config" => m.config(),
+                "lastDetection" => m.last_detection(),
+                "events" => Value::Array(std::mem::take(&mut *events.lock().unwrap())),
+                "save" => {
+                    m.save(&cfg, token.as_deref())?;
+                    m.config()
+                }
+                "set" => spawn_job(async move { m.set(&cfg, token.as_deref()).await }),
+                "start" => spawn_job(async move { Ok(m.start().await) }),
+                "stop" => spawn_job(async move {
+                    m.stop(unpublish).await;
+                    Ok(m.status())
+                }),
+                "detect" => spawn_job(async move { Ok(m.detect().await) }),
+                other => anyhow::bail!("unknown reach action {other}"),
+            }
+        }
+        "syncSetConfig" => {
+            let store = sync::SyncStore::new(std::path::Path::new(s(req, "home")?));
+            let folders: Vec<sync::SyncFolderConfig> = req.get("folders").and_then(Value::as_array).context("missing folders")?.iter().map(|f| sync::SyncFolderConfig {
+                name: f["name"].as_str().unwrap_or_default().into(),
+                folder: f["folder"].as_str().unwrap_or_default().into(),
+                partners: f["partners"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default(),
+            }).collect();
+            store.set_config(&folders)?;
+            Value::Array(store.config().iter().map(sync::SyncFolderConfig::to_json).collect())
+        }
+        // one sync round against a partner over the LAN (blocking)
+        "syncRound" => {
+            let id = identity::load_or_create(&PathBuf::from(s(req, "dir")?))?;
+            let transport: Arc<dyn sender::Transport> = Arc::new(sender::Lan::new(&id, s(req, "host")?, req.get("port").and_then(Value::as_u64).context("missing port")? as u16, s(req, "partner")?, std::time::Duration::from_secs(10))?);
+            let o = sync::RoundOptions {
+                folder: PathBuf::from(s(req, "folder")?),
+                name: s(req, "name")?.into(),
+                store: Arc::new(sync::SyncStore::new(std::path::Path::new(s(req, "home")?))),
+                transport,
+                self_id: id.device_id.clone(),
+                partner: s(req, "partner")?.into(),
+                partner_alias: s(req, "partnerAlias").unwrap_or("Partner").into(),
+                cancel: None,
+                now: req.get("now").and_then(Value::as_u64),
+            };
+            runtime().block_on(sync::sync_round(&o))?.to_json()
         }
         "receiverEvents" => {
             let port = req.get("port").and_then(Value::as_u64).context("missing port")? as u16;
@@ -417,7 +783,23 @@ pub fn dispatch(req: &Value) -> Result<Value> {
                 trust: manual.clone(),
                 on_paired: Box::new(move |d, a| sink2.lock().unwrap().push(json!({ "type": "paired", "deviceId": d, "alias": a }))),
             };
-            let join = pairing::JoinHandler { id: id.clone(), invites: invites.clone(), members: Box::new(members_of.clone()), hub: None, manual_trust: manual.clone(), queued: Mutex::new(Default::default()) };
+            // with hubPort: this device also links to a hub, and forwards LAN joins to it
+            let hub_cell: Arc<std::sync::OnceLock<hub_client::HubClient>> = Arc::new(std::sync::OnceLock::new());
+            let hc_of = {
+                let c = hub_cell.clone();
+                move || c.get().cloned()
+            };
+            let join = Arc::new(pairing::JoinHandler {
+                id: id.clone(),
+                invites: invites.clone(),
+                members: Box::new(members_of.clone()),
+                hub: None,
+                manual_trust: manual.clone(),
+                queued: Mutex::new(Default::default()),
+                hub_client: Some(Box::new(hc_of)),
+            });
+            let pair = Arc::new(pair);
+            let join2 = join.clone();
             let trust: Arc<dyn trust::TrustSource> = Arc::new(TestTrust { members: Box::new(members_of.clone()), manual: manual.clone() });
             let rx = receiver::Receiver::new(receiver::Options {
                 id: id.clone(),
@@ -426,17 +808,51 @@ pub fn dispatch(req: &Value) -> Result<Value> {
                 on_event: Box::new(move |e| sink.lock().unwrap().push(e)),
                 alias: Some(alias),
                 device_type: None,
-                membership: Some(Box::new(move || {
-                    members_of().map(|m| {
+                membership: Some(Box::new({
+                    let members_of = members_of.clone();
+                    move || members_of().map(|m| {
                         let mut t = String::new();
                         canonical::stringify(&m.current(), &mut t);
                         serde_json::from_str(&t).unwrap_or(Value::Null)
                     })
                 })),
                 accepting: None,
-                on_join: Some(Box::new(move |p, b| join.handle(p, b))),
-                on_pair: Some(Box::new(move |p, b| pair.handle(p, b))),
+                on_join: Some(Box::new(move |p, b| {
+                    let join = join.clone();
+                    Box::pin(async move { join.handle(&p, &b).await })
+                })),
+                on_sync: None,
+                on_app: None,
+                on_links: None,
+                on_pair: Some(Box::new(move |p, b| {
+                    let pair = pair.clone();
+                    Box::pin(async move { pair.handle(&p, &b) })
+                })),
             });
+            if let Some(hub_port) = req.get("hubPort").and_then(Value::as_u64) {
+                let members = members_of().context("no mesh state")?;
+                let rx2 = rx.clone();
+                let handler: hub_client::Handler = Arc::new(move |peer, method, path, ctype, body| {
+                    let rx = rx2.clone();
+                    Box::pin(async move { relay_to_receiver(rx, peer, method, path, ctype, body).await })
+                });
+                let (sink3, cell2) = (events.clone(), hub_cell.clone());
+                let mut o = hub_client::HubOptions::new(id.clone(), members, handler, Box::new(move |e| {
+                    if e["type"] == "online" {
+                        if let Some(hc) = cell2.get().cloned() {
+                            let join = join2.clone();
+                            runtime().spawn(async move { join.flush(&hc).await });
+                        }
+                    }
+                    sink3.lock().unwrap().push(json!({ "type": "hub", "e": e }));
+                }));
+                o.hub_lan = Some(Box::new(move || Some(mesh::Addr { host: "127.0.0.1".into(), port: hub_port as u16 })));
+                o.backoff_ms = vec![50, 50];
+                let hc = hub_client::HubClient::new(o);
+                let _ = hub_cell.set(hc.clone());
+                let _g = runtime().enter();
+                hc.start();
+            }
             let listener = runtime().block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))?;
             let port = listener.local_addr()?.port();
             test_events().lock().unwrap().insert(port, events);
@@ -495,22 +911,13 @@ pub fn dispatch(req: &Value) -> Result<Value> {
                 accepting: None,
                 on_join: None,
                 on_pair: None,
+                on_sync: None,
+                on_app: None,
+                on_links: None,
             });
             let handler: hub_client::Handler = Arc::new(move |peer, method, path, ctype, body| {
                 let rx = rx.clone();
-                Box::pin(async move {
-                    let mut b = hyper::Request::builder().method(method.as_str()).uri(path.as_str()).header("content-length", body.len());
-                    if let Some(ct) = &ctype {
-                        b = b.header("content-type", ct.as_str());
-                    }
-                    let req = b.body(receiver::body_of(body)).expect("request");
-                    let res = rx.handle(Some(Arc::from(peer.as_str())), req).await;
-                    let status = res.status().as_u16();
-                    let content_type = res.headers().get("content-type").and_then(|v| v.to_str().ok()).map(String::from);
-                    use http_body_util::BodyExt;
-                    let body = res.into_body().collect().await.map(|c| c.to_bytes()).unwrap_or_default();
-                    hub_client::Answer { status, content_type, body, no_reply: false }
-                })
+                Box::pin(async move { relay_to_receiver(rx, peer, method, path, ctype, body).await })
             });
             let mut o = hub_client::HubOptions::new(id, members, handler, Box::new(move |e| sink2.lock().unwrap().push(e)));
             let port = req.get("hubPort").and_then(Value::as_u64).context("missing hubPort")? as u16;
@@ -554,6 +961,568 @@ pub fn dispatch(req: &Value) -> Result<Value> {
                 }
             }
         }
+        // a Rust hub on 127.0.0.1 (TLS port, plus an ingress when asked); calls via hubServerCall
+        "hubServe" => {
+            let id = Arc::new(identity::load_or_create(&PathBuf::from(s(req, "dir")?))?);
+            let home = PathBuf::from(s(req, "home")?);
+            let members = Arc::new(members::MembershipStore::load(&home)?.context("no mesh state")?);
+            let mut o = hub_server::HubServerOptions::new(id, members);
+            if let Some(r) = req.get("rootHome").and_then(Value::as_str) {
+                let pkcs8 = rootkey::load_or_create_root_key(&PathBuf::from(r))?;
+                o.root_key = Some(Arc::new(identity::key_from_pkcs8(&pkcs8)?));
+            }
+            if let Some(h) = req.get("held").and_then(Value::as_str) {
+                o.held = Some(Arc::new(held::HeldStore::new(h, req.get("quota").and_then(Value::as_u64), None, books::system_clock())));
+            }
+            o.invites = Some(Arc::new(Mutex::new(books::InviteBook::new(books::system_clock()))));
+            let events: EventQueue = Arc::new(Mutex::new(Vec::new()));
+            let sink = events.clone();
+            o.on_event = Box::new(move |e| sink.lock().unwrap().push(e));
+            let _g = runtime().enter();
+            let hub = hub_server::HubServer::new(o);
+            let (port, ingress) = runtime().block_on(async {
+                let l = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+                let port = l.local_addr()?.port();
+                tokio::spawn(hub.clone().serve_tls(l));
+                let ingress = if req.get("ingress") == Some(&Value::Bool(true)) { Some(hub.listen_ingress(0).await?) } else { None };
+                anyhow::Ok((port, ingress))
+            })?;
+            let mut all = test_hub_servers().lock().unwrap();
+            all.push((hub, events));
+            json!({ "handle": all.len() - 1, "port": port, "ingress": ingress })
+        }
+        "hubServerCall" => {
+            let (hub, q) = test_hub_servers().lock().unwrap().get(req.get("handle").and_then(Value::as_u64).context("missing handle")? as usize).cloned().context("no such hub")?;
+            match s(req, "call")? {
+                "addMember" => hub.add_member(s(req, "deviceId")?, s(req, "alias")?, s(req, "publicKeyPem")?)?,
+                "revoke" => runtime().block_on(hub.revoke(s(req, "deviceId")?))?,
+                "setUrls" => hub.set_urls(&req.get("urls").and_then(Value::as_array).context("missing urls")?.iter().filter_map(|u| u.as_str().map(String::from)).collect::<Vec<_>>())?,
+                "online" => json!(hub.online()),
+                "directory" => hub.directory(),
+                "anchorPem" => json!(hub.anchor_pem()),
+                "events" => Value::Array(q.lock().unwrap().drain(..).collect()),
+                "close" => {
+                    runtime().block_on(hub.close());
+                    Value::Null
+                }
+                other => bail!("unknown hub call {other}"),
+            }
+        }
+        "ping" => json!("pong"),
+        // Guests: the plain-HTTP guest server with its book, uploads and room (guestCall)
+        // Internet ingress (what a hub's tunnel points at): watch parties, then internet links
+        "ingressServe" => {
+            let dir = PathBuf::from(s(req, "dir")?);
+            let events: EventQueue = Arc::new(Mutex::new(Vec::new()));
+            let ev = events.clone();
+            let uploads = guest::GuestUploads::new(PathBuf::from(s(req, "partial")?), PathBuf::from(s(req, "inbox")?), Box::new(move |e| ev.lock().unwrap().push(e)));
+            let store = links::LinkStore::new(dir.join("links"), req.get("quotaBytes").and_then(Value::as_u64), None);
+            let rooms = watch::WatchRooms::new(dir.join("watch"));
+            let u2 = uploads.clone();
+            let lh = links::LinkHandler::new(store.clone(), Arc::new(move |_id: &str| Some(u2.clone())), pages::LINK_PAGE);
+            let wh = watch::WatchHandler::new(rooms.clone(), pages::WATCH_PAGE);
+            let port = runtime().block_on(async {
+                let l = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+                let port = l.local_addr()?.port();
+                tokio::spawn(async move {
+                    while let Ok((tcp, peer)) = l.accept().await {
+                        let (lh, wh) = (lh.clone(), wh.clone());
+                        tokio::spawn(async move {
+                            let svc = hyper::service::service_fn(move |mut req: guest::Req| {
+                                req.extensions_mut().insert(peer);
+                                let (lh, wh) = (lh.clone(), wh.clone());
+                                async move {
+                                    let r = match wh.handle(req).await {
+                                        Ok(r) => r,
+                                        Err(req) => match lh.handle(req).await {
+                                            Ok(r) => r,
+                                            Err(_) => hyper::Response::builder().status(404).body(guest::full(bytes::Bytes::new())).unwrap(),
+                                        },
+                                    };
+                                    Ok::<_, std::convert::Infallible>(r)
+                                }
+                            });
+                            let _ = hyper::server::conn::http1::Builder::new().serve_connection(hyper_util::rt::TokioIo::new(tcp), svc).await;
+                        });
+                    }
+                });
+                anyhow::Ok(port)
+            })?;
+            let mut all = test_ingress().lock().unwrap();
+            all.push(Arc::new(IngressEntry { store, uploads, rooms, events }));
+            json!({ "handle": all.len() - 1, "port": port })
+        }
+        "ingressCall" => {
+            let g = test_ingress().lock().unwrap().get(req.get("handle").and_then(Value::as_u64).context("missing handle")? as usize).cloned().context("no such ingress")?;
+            let str_of = |k: &str| req.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+            let lerr = |e: links::LinkError| anyhow::anyhow!("{} {}", e.status, e.code);
+            let gerr = |e: guest::GuestError| anyhow::anyhow!("{} {}", e.status, e.code);
+            let werr = |e: watch::WatchError| anyhow::anyhow!("{} {}", e.status, e.code);
+            let b64 = |k: &str| base64::Engine::decode(&base64::engine::general_purpose::STANDARD, str_of(k)).context("bad base64");
+            let room = || g.rooms.get(&str_of("code")).context("no such room");
+            match s(req, "call")? {
+                "linkCreate" => {
+                    let c = links::LinkCreate {
+                        files: req.get("files").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(PathBuf::from).collect()).unwrap_or_default(),
+                        text: req.get("text").and_then(Value::as_str).map(str::to_string),
+                        expires_in_ms: req.get("expiresInMs").and_then(Value::as_f64),
+                        password: req.get("password").and_then(Value::as_str).map(str::to_string),
+                        max_downloads: req.get("maxDownloads").and_then(Value::as_f64),
+                        allow_uploads: req.get("allowUploads").and_then(Value::as_bool) == Some(true),
+                        auto_accept: req.get("autoAccept").and_then(Value::as_bool) == Some(true),
+                    };
+                    let (id, key, expires_at) = runtime().block_on(g.store.create(c)).map_err(lerr)?;
+                    json!({ "id": id, "key": base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, key), "expiresAt": expires_at })
+                }
+                "linkRevoke" => {
+                    g.store.revoke(&str_of("id")).map_err(lerr)?;
+                    Value::Null
+                }
+                "linkList" => Value::Array(g.store.list()),
+                "linkPrune" => {
+                    g.store.prune();
+                    Value::Null
+                }
+                "linkSessions" => json!(g.store.session_count()),
+                "linkAutoAccepts" => json!(g.store.auto_accepts(&str_of("id"))),
+                "linkImportBegin" => {
+                    let x = req.get("import").context("missing import")?;
+                    let im = links::LinkImport {
+                        id: x["id"].as_str().unwrap_or_default().into(),
+                        key_hash: x["keyHash"].as_str().unwrap_or_default().into(),
+                        label: x["label"].as_str().unwrap_or_default().into(),
+                        expires_in_ms: x["expiresInMs"].as_f64().unwrap_or(f64::NAN),
+                        files: x["files"].as_array().map(|a| a.iter().map(|f| f["size"].as_f64().unwrap_or(f64::NAN)).collect()).unwrap_or_default(),
+                        manifest: base64::Engine::decode(&base64::engine::general_purpose::STANDARD, x["manifest"].as_str().unwrap_or_default())?,
+                        password: x.get("password").filter(|p| p.is_object()).map(|p| (p["salt"].as_str().unwrap_or_default().into(), p["hash"].as_str().unwrap_or_default().into())),
+                        max_downloads: x.get("maxDownloads").and_then(Value::as_f64),
+                    };
+                    g.store.import_begin(&str_of("owner"), &im).map_err(lerr)?;
+                    Value::Null
+                }
+                "linkImportPut" => json!(g.store.import_put(&str_of("owner"), &str_of("id"), req.get("i").and_then(Value::as_u64).unwrap_or(u64::MAX) as usize, req.get("offset").and_then(Value::as_f64).unwrap_or(f64::NAN), &b64("data")?).map_err(lerr)?),
+                "linkImportDone" => {
+                    g.store.import_done(&str_of("owner"), &str_of("id")).map_err(lerr)?;
+                    Value::Null
+                }
+                "linkListOwned" => Value::Array(g.store.list_owned(&str_of("owner"))),
+                "linkRevokeOwned" => {
+                    g.store.revoke_owned(&str_of("owner"), &str_of("id")).map_err(lerr)?;
+                    Value::Null
+                }
+                "pending" => Value::Array(g.uploads.pending()),
+                "accept" => {
+                    runtime().block_on(g.uploads.accept(&str_of("id"))).map_err(gerr)?;
+                    Value::Null
+                }
+                "reject" => {
+                    runtime().block_on(g.uploads.reject(&str_of("id"))).map_err(gerr)?;
+                    Value::Null
+                }
+                "events" => Value::Array(std::mem::take(&mut *g.events.lock().unwrap())),
+                "watchCreate" => {
+                    let _rt = runtime().enter();
+                    g.rooms.start();
+                    let r = g.rooms.create(&str_of("name")).map_err(werr)?;
+                    json!({ "code": r.code, "hostToken": r.host_token })
+                }
+                "watchEnd" => {
+                    runtime().block_on(g.rooms.end(&str_of("code")));
+                    Value::Null
+                }
+                "watchView" => room()?.view(),
+                "watchTick" => {
+                    room()?.tick();
+                    Value::Null
+                }
+                "watchAddMedia" => {
+                    room()?.add_media(&str_of("id"), watch::Media { path: PathBuf::from(str_of("path")), name: str_of("name"), size: req.get("size").and_then(Value::as_u64).unwrap_or(0), owned: false });
+                    Value::Null
+                }
+                "watchPlayMedia" => room()?.play_media(&str_of("id"), &str_of("by")).map_err(werr)?.to_json(),
+                "stop" => {
+                    runtime().block_on(g.rooms.stop());
+                    Value::Null
+                }
+                c => bail!("unknown ingress call {c}"),
+            }
+        }
+        "guestServe" => {
+            let events: EventQueue = Arc::new(Mutex::new(Vec::new()));
+            let book = Arc::new(guest::GuestBook::default());
+            let shared: Vec<guest::SharedFile> = req.get("shared").and_then(Value::as_array).map(|a| a.iter().filter_map(|f| Some(guest::SharedFile { id: f["id"].as_str()?.into(), name: f["name"].as_str()?.into(), size: f["size"].as_u64()?, path: PathBuf::from(f["path"].as_str()?) })).collect()).unwrap_or_default();
+            let alias = s(req, "alias").unwrap_or("PC").to_string();
+            let g = Arc::new(GuestEntry {
+                book: book.clone(),
+                uploads: Mutex::new(None),
+                room: Mutex::new(None),
+                partial: PathBuf::from(s(req, "partial")?),
+                inbox: PathBuf::from(s(req, "inbox")?),
+                rooms: PathBuf::from(s(req, "rooms").unwrap_or("/nonexistent")),
+                events: events.clone(),
+            });
+            let (g1, g2, ev) = (g.clone(), g.clone(), events.clone());
+            let server = guest::GuestServer::new(guest::GuestServerOptions {
+                book,
+                uploads: Box::new(move || g1.uploads.lock().unwrap().clone()),
+                shared: Box::new(move || shared.clone()),
+                alias: Box::new(move || alias.clone()),
+                page: guest::GUEST_PAGE,
+                room_page: guest::ROOM_PAGE,
+                on_claim: Some(Box::new(move || {
+                    ev.lock().unwrap().push(json!({ "type": "guest-claimed" }));
+                    Box::pin(async {})
+                })),
+                flush: None,
+                room: Some(Box::new(move || g2.room.lock().unwrap().clone())),
+                watch: None,
+            });
+            let port = runtime().block_on(async {
+                let l = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+                let port = l.local_addr()?.port();
+                tokio::spawn(server.serve(l));
+                anyhow::Ok(port)
+            })?;
+            let mut all = test_guests().lock().unwrap();
+            all.push(g);
+            json!({ "handle": all.len() - 1, "port": port })
+        }
+        "guestCall" => {
+            let g = test_guests().lock().unwrap().get(req.get("handle").and_then(Value::as_u64).context("missing handle")? as usize).cloned().context("no such guest server")?;
+            let id = || req.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+            let uploads = || g.uploads.lock().unwrap().clone().context("no session");
+            let gerr = |e: guest::GuestError| anyhow::anyhow!("{} {}", e.status, e.code);
+            match s(req, "call")? {
+                "open" => {
+                    let (token, expires_at) = g.book.open(req.get("ttlMs").and_then(Value::as_u64));
+                    let ev = g.events.clone();
+                    *g.uploads.lock().unwrap() = Some(guest::GuestUploads::new(g.partial.clone(), g.inbox.clone(), Box::new(move |e| ev.lock().unwrap().push(e))));
+                    json!({ "token": token, "expiresAt": expires_at })
+                }
+                "end" => {
+                    g.book.end();
+                    if let Some(u) = g.uploads.lock().unwrap().take() {
+                        runtime().block_on(u.cancel_all());
+                    }
+                    Value::Null
+                }
+                "current" => json!(g.book.current().map(|(t, e, c)| json!({ "token": t, "expiresAt": e, "claimed": c }))),
+                "pending" => Value::Array(uploads()?.pending()),
+                "accept" => {
+                    runtime().block_on(uploads()?.accept(&id())).map_err(gerr)?;
+                    Value::Null
+                }
+                "reject" => {
+                    runtime().block_on(uploads()?.reject(&id())).map_err(gerr)?;
+                    Value::Null
+                }
+                "events" => Value::Array(g.events.lock().unwrap().drain(..).collect()),
+                "roomOpen" => {
+                    let ev = g.events.clone();
+                    let room = runtime().block_on(guest::Room::open(&g.rooms, s(req, "title")?, req.get("ttlMs").and_then(Value::as_u64).unwrap_or(3_600_000), Box::new(move || ev.lock().unwrap().push(json!({ "type": "room-change" })))))?;
+                    let token = room.token.clone();
+                    *g.room.lock().unwrap() = Some(room);
+                    json!(token)
+                }
+                "roomAdd" => {
+                    let room = g.room.lock().unwrap().clone().context("no room")?;
+                    let data = std::fs::read(s(req, "path")?)?;
+                    let n = data.len() as u64;
+                    let p = runtime().block_on(room.add(s(req, "name")?, "Host", http_body_util::Full::new(bytes::Bytes::from(data)), Some(n))).map_err(|e| anyhow::anyhow!("room {}", e.0))?;
+                    p.to_json()
+                }
+                "roomClose" => {
+                    if let Some(r) = g.room.lock().unwrap().take() {
+                        runtime().block_on(r.close());
+                    }
+                    Value::Null
+                }
+                other => bail!("unknown call {other}"),
+            }
+        }
+        "pages" => Value::Object(pages::ALL.iter().map(|(n, p)| (n.to_string(), json!({ "html": p.html, "js": p.js, "css": p.css }))).collect()),
+        // Bluetooth: a btmux link over TCP (btLinkCall), and the link manager on a TCP stand-in radio
+        "btLink" => {
+            let mesh = Arc::new(std::sync::atomic::AtomicU16::new(req.get("meshPort").and_then(Value::as_u64).unwrap_or(1) as u16));
+            let m2 = mesh.clone();
+            let mut o = bt::LinkOptions::new(req.get("dialer").and_then(Value::as_bool).unwrap_or(false), s(req, "selfId")?, Arc::new(move || m2.load(std::sync::atomic::Ordering::SeqCst)));
+            if let Some(p) = req.get("pingMs").and_then(Value::as_u64) {
+                o.ping = std::time::Duration::from_millis(p);
+            }
+            o.fill = req.get("fill").and_then(Value::as_bool).unwrap_or(false);
+            let slot: Arc<Mutex<Option<Arc<bt::BtLink>>>> = Arc::default();
+            let port = if let Some(to) = req.get("connect").and_then(Value::as_u64) {
+                let l = runtime().block_on(async move {
+                    let t = tokio::net::TcpStream::connect(("127.0.0.1", to as u16)).await?;
+                    t.set_nodelay(true)?;
+                    anyhow::Ok(bt::BtLink::start(t, o))
+                })?;
+                *slot.lock().unwrap() = Some(l);
+                0
+            } else {
+                let l = runtime().block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0)))?;
+                let port = l.local_addr()?.port();
+                let slot2 = slot.clone();
+                runtime().spawn(async move {
+                    if let Ok((t, _)) = l.accept().await {
+                        let _ = t.set_nodelay(true);
+                        *slot2.lock().unwrap() = Some(bt::BtLink::start(t, o));
+                    }
+                });
+                port
+            };
+            let mut all = test_bt_links().lock().unwrap();
+            all.push((slot, mesh));
+            json!({ "handle": all.len() - 1, "port": port })
+        }
+        "btLinkCall" => {
+            let (slot, mesh) = test_bt_links().lock().unwrap().get(req.get("handle").and_then(Value::as_u64).context("missing handle")? as usize).cloned().context("no such link")?;
+            let ms = std::time::Duration::from_millis(req.get("ms").and_then(Value::as_u64).unwrap_or(0));
+            if s(req, "call")? == "awaitConnected" {
+                // the far end of the bridge (Android's RFCOMM pump) connects to the listener first
+                let end = std::time::Instant::now() + ms;
+                while slot.lock().unwrap().is_none() && std::time::Instant::now() < end {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                return Ok(json!(slot.lock().unwrap().is_some()));
+            }
+            let Some(l) = slot.lock().unwrap().clone() else { return Ok(Value::Null) };
+            match s(req, "call")? {
+                "awaitReady" => json!(runtime().block_on(async { tokio::time::timeout(ms, l.ready()).await.ok().and_then(Result::ok) })),
+                "awaitClosed" => json!(runtime().block_on(async { tokio::time::timeout(ms, l.wait_closed()).await.is_ok() })),
+                "meshPort" => {
+                    mesh.store(req.get("port").and_then(Value::as_u64).unwrap_or(1) as u16, std::sync::atomic::Ordering::SeqCst);
+                    Value::Null
+                }
+                "release" => {
+                    l.close();
+                    *slot.lock().unwrap() = None;
+                    Value::Null
+                }
+                "state" => json!({
+                    "peer": l.ports().and(l.peer_id()),
+                    "ports": l.ports().map(|(a, b)| json!({ "normal": a, "priority": b })),
+                    "streams": l.streams(),
+                    "closed": l.closed(),
+                    "error": l.close_error(),
+                    "lastActiveMs": guest::now_ms().saturating_sub(l.last_active().elapsed().as_millis() as u64),
+                }),
+                "backlog" => json!(l.backlog(req.get("port").and_then(Value::as_u64).unwrap_or(0) as u16)),
+                "open" => json!(l.open_raw(req.get("priority").and_then(Value::as_bool).unwrap_or(false))),
+                "credit" => {
+                    l.credit_raw(req.get("id").and_then(Value::as_u64).unwrap_or(0) as u32, req.get("n").and_then(Value::as_u64).unwrap_or(0));
+                    Value::Null
+                }
+                "close" => {
+                    l.close();
+                    Value::Null
+                }
+                other => bail!("unknown call {other}"),
+            }
+        }
+        "btLinksStart" => {
+            let radio = Arc::new(TcpRadio {
+                peers: Mutex::new(req.get("peers").and_then(Value::as_object).map(|o| o.iter().filter_map(|(a, p)| p.as_u64().map(|p| (a.clone(), p as u16))).collect()).unwrap_or_default()),
+                inbound: s(req, "inbound")?.to_string(),
+                away: Default::default(),
+                dialled: Default::default(),
+                listener: Mutex::new(Some(runtime().block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0)))?)),
+                task: Mutex::new(None),
+            });
+            let port = radio.listener.lock().unwrap().as_ref().map(|l| l.local_addr().map(|a| a.port()).unwrap_or(0)).unwrap_or(0);
+            let strs = |k: &str| -> Vec<String> { req.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() };
+            let trusted = Arc::new(Mutex::new(strs("trusted")));
+            let on_lan = Arc::new(Mutex::new(strs("onLan")));
+            let mesh = req.get("meshPort").and_then(Value::as_u64).unwrap_or(1) as u16;
+            let events: EventQueue = Arc::new(Mutex::new(Vec::new()));
+            let sink = events.clone();
+            let ms = |k: &str, d: u64| std::time::Duration::from_millis(req.get(k).and_then(Value::as_u64).unwrap_or(d));
+            let backoff = req.get("backoffMs").and_then(Value::as_array).map(|a| (std::time::Duration::from_millis(a[0].as_u64().unwrap_or(10_000)), std::time::Duration::from_millis(a[1].as_u64().unwrap_or(900_000)))).unwrap_or(bt::DEFAULT_BACKOFF);
+            let (t1, t2, l1) = (trusted.clone(), trusted.clone(), on_lan.clone());
+            let links = bt::BtLinks::new(bt::BtLinksOptions {
+                platform: radio.clone(),
+                self_id: s(req, "selfId")?.to_string(),
+                mesh_port: Arc::new(move || mesh),
+                is_trusted: Arc::new(move |id| t1.lock().unwrap().iter().any(|t| t == id)),
+                trusted_ids: Arc::new(move || t2.lock().unwrap().clone()),
+                on_lan: Arc::new(move |id| l1.lock().unwrap().iter().any(|t| t == id)),
+                file: req.get("file").and_then(Value::as_str).map(PathBuf::from),
+                backoff,
+                connected_delay: ms("connectedDelayMs", 3000),
+                idle: ms("idleMs", 60_000),
+                tick: req.get("tickMs").and_then(Value::as_u64).filter(|t| *t > 0).map(std::time::Duration::from_millis),
+                ping: ms("pingMs", 15_000),
+                on_event: Arc::new(move |e| sink.lock().unwrap().push(e)),
+            });
+            if let Some(p) = req.get("policy") {
+                links.set_policy(bt::LinkPolicy::from_json(p));
+            }
+            let l2 = links.clone();
+            runtime().block_on(async move { l2.start().await })?;
+            let mut all = test_bt_managers().lock().unwrap();
+            all.push(BtManager { links, radio, trusted, on_lan, events });
+            json!({ "handle": all.len() - 1, "port": port })
+        }
+        "btLinksCall" => {
+            let m = test_bt_managers().lock().unwrap().get(req.get("handle").and_then(Value::as_u64).context("missing handle")? as usize).cloned().context("no such manager")?;
+            let id = || req.get("deviceId").and_then(Value::as_str).unwrap_or_default().to_string();
+            match s(req, "call")? {
+                "linked" => json!(m.links.linked()),
+                "linkPorts" => json!(m.links.link(&id()).and_then(|l| l.ports()).map(|(a, b)| json!({ "normal": a, "priority": b }))),
+                "addressOf" => json!(m.links.address_of(&id())),
+                "mode" => json!(m.links.mode(&id()).as_str()),
+                "events" => Value::Array(m.events.lock().unwrap().drain(..).collect()),
+                "dialled" => json!(m.radio.dialled.load(std::sync::atomic::Ordering::SeqCst)),
+                "ensure" => {
+                    // answered through events: blocking here would stall a TypeScript peer in this process
+                    let (links, ev, d, t) = (m.links.clone(), m.events.clone(), id(), req.get("timeoutMs").and_then(Value::as_u64).unwrap_or(8000));
+                    runtime().spawn(async move {
+                        let ok = links.ensure(&d, std::time::Duration::from_millis(t)).await.is_some();
+                        ev.lock().unwrap().push(json!({ "type": "ensured", "deviceId": d, "ok": ok }));
+                    });
+                    Value::Null
+                }
+                "tick" => {
+                    let (links, ev) = (m.links.clone(), m.events.clone());
+                    runtime().spawn(async move {
+                        links.tick().await;
+                        ev.lock().unwrap().push(json!({ "type": "ticked" }));
+                    });
+                    Value::Null
+                }
+                "setPolicy" => {
+                    let _g = runtime().enter();
+                    m.links.set_policy(bt::LinkPolicy::from_json(req.get("policy").context("missing policy")?));
+                    Value::Null
+                }
+                "setPeers" => {
+                    *m.radio.peers.lock().unwrap() = req.get("peers").and_then(Value::as_object).map(|o| o.iter().filter_map(|(a, p)| p.as_u64().map(|p| (a.clone(), p as u16))).collect()).unwrap_or_default();
+                    Value::Null
+                }
+                "setAway" => {
+                    m.radio.away.store(req.get("away").and_then(Value::as_bool).unwrap_or(false), std::sync::atomic::Ordering::SeqCst);
+                    Value::Null
+                }
+                "setOnLan" => {
+                    *m.on_lan.lock().unwrap() = req.get("ids").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+                    Value::Null
+                }
+                "stop" => {
+                    m.links.stop();
+                    Value::Null
+                }
+                other => bail!("unknown call {other}"),
+            }
+        }
+        // LocalSend: a receiver on 127.0.0.1 (lsCall), the sender, and discovery (lsDiscoveryCall)
+        "lsServe" => {
+            let id = Arc::new(identity::load_or_create(&PathBuf::from(s(req, "dir")?))?);
+            let mut me = req.get("self").cloned().unwrap_or(json!({}));
+            me["fingerprint"] = json!(id.device_id);
+            let events: EventQueue = Arc::new(Mutex::new(Vec::new()));
+            let sink = events.clone();
+            let rx = localsend::LocalSendReceiver::new(localsend::ReceiverOptions {
+                self_info: Box::new(move || me.clone()),
+                partial_dir: PathBuf::from(s(req, "partial")?),
+                inbox_root: PathBuf::from(s(req, "inbox")?),
+                on_event: Box::new(move |e| sink.lock().unwrap().push(e)),
+                answer_timeout: std::time::Duration::from_millis(req.get("answerTimeoutMs").and_then(Value::as_u64).unwrap_or(120_000)),
+                accepting: None,
+            });
+            let port = runtime().block_on(async {
+                let l = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+                let port = l.local_addr()?.port();
+                let rx2 = rx.clone();
+                tokio::spawn(async move { rx2.serve(l, &id).await });
+                anyhow::Ok(port)
+            })?;
+            let mut all = test_ls().lock().unwrap();
+            all.push((rx, events));
+            json!({ "handle": all.len() - 1, "port": port })
+        }
+        "lsCall" => {
+            let (rx, q) = test_ls().lock().unwrap().get(req.get("handle").and_then(Value::as_u64).context("missing handle")? as usize).cloned().context("no such receiver")?;
+            match s(req, "call")? {
+                "pending" => Value::Array(rx.pending()),
+                "accept" => {
+                    rx.accept(s(req, "id")?);
+                    Value::Null
+                }
+                "reject" => {
+                    rx.reject(s(req, "id")?);
+                    Value::Null
+                }
+                "events" => Value::Array(q.lock().unwrap().drain(..).collect()),
+                other => bail!("unknown call {other}"),
+            }
+        }
+        "lsSend" => {
+            let peer = localsend::LsPeer::from_json(req.get("peer").context("missing peer")?).context("bad peer")?;
+            let me = req.get("self").cloned().context("missing self")?;
+            let paths: Vec<PathBuf> = req.get("paths").and_then(Value::as_array).map(|a| a.iter().filter_map(|p| p.as_str().map(PathBuf::from)).collect()).unwrap_or_default();
+            let text = req.get("text").and_then(Value::as_str);
+            let timeout = req.get("answerTimeoutMs").and_then(Value::as_u64).map(std::time::Duration::from_millis);
+            runtime().block_on(localsend::ls_send(&peer, &me, &paths, text, timeout, None)).map_err(|e| anyhow::anyhow!("{}: {}", e.code, e.message))?;
+            Value::Null
+        }
+        "lsRegister" => {
+            let peer = localsend::LsPeer::from_json(req.get("peer").context("missing peer")?).context("bad peer")?;
+            json!(runtime().block_on(localsend::ls_register(&peer, req.get("self").context("missing self")?)))
+        }
+        "lsParseAnnounce" => {
+            let now = req.get("now").and_then(Value::as_u64).unwrap_or(0);
+            match localsend::parse_announce(s(req, "msg")?.as_bytes(), s(req, "host")?, now) {
+                Some((p, announce)) => {
+                    let mut v = p.to_json();
+                    v["announce"] = json!(announce);
+                    v
+                }
+                None => Value::Null,
+            }
+        }
+        "lsDiscoveryStart" => {
+            let me = req.get("self").cloned().context("missing self")?;
+            let events: EventQueue = Arc::new(Mutex::new(Vec::new()));
+            let sink = events.clone();
+            let me2 = me.clone();
+            let mut o = localsend::DiscoveryOptions::new(Arc::new(move || me.clone()), Arc::new(move |e| sink.lock().unwrap().push(e)));
+            if let Some(p) = req.get("port").and_then(Value::as_u64) {
+                o.port = p as u16;
+            }
+            if let Some(i) = req.get("iface").and_then(Value::as_str) {
+                o.iface = Some(i.parse()?);
+            }
+            if let Some(t) = req.get("intervalMs").and_then(Value::as_u64) {
+                o.interval = std::time::Duration::from_millis(t);
+            }
+            let regs = events.clone();
+            o.register = Some(Arc::new(move |p: localsend::LsPeer| {
+                let (me, regs) = (me2.clone(), regs.clone());
+                Box::pin(async move {
+                    let ok = localsend::ls_register(&p, &me).await;
+                    regs.lock().unwrap().push(json!({ "type": "registered", "alias": p.alias, "ok": ok }));
+                    ok
+                })
+            }));
+            let d = localsend::LocalSendDiscovery::new(o);
+            let _g = runtime().enter();
+            d.start()?;
+            let mut all = test_ls_disc().lock().unwrap();
+            all.push((d, events));
+            json!(all.len() - 1)
+        }
+        "lsDiscoveryCall" => {
+            let (d, q) = test_ls_disc().lock().unwrap().get(req.get("handle").and_then(Value::as_u64).context("missing handle")? as usize).cloned().context("no such discovery")?;
+            match s(req, "call")? {
+                "peers" => Value::Array(d.peers().iter().map(|p| p.to_json()).collect()),
+                "events" => Value::Array(q.lock().unwrap().drain(..).collect()),
+                "stop" => {
+                    d.stop();
+                    Value::Null
+                }
+                other => bail!("unknown call {other}"),
+            }
+        }
         "joinViaHub" => {
             let id = identity::load_or_create(&PathBuf::from(s(req, "dir")?))?;
             runtime().block_on(hub_client::join_via_hub(&id, s(req, "uri")?, s(req, "alias")?, &PathBuf::from(s(req, "home")?)))?;
@@ -563,8 +1532,24 @@ pub fn dispatch(req: &Value) -> Result<Value> {
     })
 }
 
+/// The answer to one request: {ok, value} or {ok: false, error}; a panic is an error, not a crash.
+pub(crate) fn reply(op: impl FnOnce() -> Result<Value>) -> String {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(op)) {
+        Ok(Ok(v)) => json!({ "ok": true, "value": v }),
+        Ok(Err(e)) => json!({ "ok": false, "error": format!("{e:#}") }),
+        Err(_) => json!({ "ok": false, "error": "MeshDrop core stopped unexpectedly." }),
+    }
+    .to_string()
+}
+
 // ------------------------------------------------------------------------------------------------
 // Node-API boundary (symbols come from the host process: Node or Electron)
+
+#[cfg(feature = "node")]
+mod node_api {
+use super::*;
+use std::ffi::{c_char, c_void};
+use std::ptr;
 
 type Env = *mut c_void;
 type JsValue = *mut c_void;
@@ -576,15 +1561,138 @@ extern "C" {
     fn napi_create_string_utf8(env: Env, text: *const c_char, size: usize, result: *mut JsValue) -> i32;
     fn napi_create_function(env: Env, name: *const c_char, len: usize, cb: extern "C" fn(Env, CallbackInfo) -> JsValue, data: *mut c_void, out: *mut JsValue) -> i32;
     fn napi_set_named_property(env: Env, target: JsValue, name: *const c_char, value: JsValue) -> i32;
+    fn napi_create_threadsafe_function(
+        env: Env,
+        func: JsValue,
+        async_resource: JsValue,
+        async_resource_name: JsValue,
+        max_queue_size: usize,
+        initial_thread_count: usize,
+        thread_finalize_data: *mut c_void,
+        thread_finalize_cb: *mut c_void,
+        context: *mut c_void,
+        call_js_cb: extern "C" fn(Env, JsValue, *mut c_void, *mut c_void),
+        result: *mut Tsfn,
+    ) -> i32;
+    fn napi_call_threadsafe_function(func: Tsfn, data: *mut c_void, is_blocking: i32) -> i32;
+    fn napi_release_threadsafe_function(func: Tsfn, mode: i32) -> i32;
+    fn napi_unref_threadsafe_function(env: Env, func: Tsfn) -> i32;
+    fn napi_call_function(env: Env, recv: JsValue, func: JsValue, argc: usize, argv: *const JsValue, result: *mut JsValue) -> i32;
+    fn napi_get_undefined(env: Env, result: *mut JsValue) -> i32;
 }
 
-fn reply(op: impl FnOnce() -> Result<Value>) -> String {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(op)) {
-        Ok(Ok(v)) => json!({ "ok": true, "value": v }),
-        Ok(Err(e)) => json!({ "ok": false, "error": format!("{e:#}") }),
-        Err(_) => json!({ "ok": false, "error": "MeshDrop core stopped unexpectedly." }),
+type Tsfn = *mut c_void;
+
+/// A threadsafe function handle; Node-API allows calling and releasing it from any thread.
+#[derive(Clone, Copy)]
+struct SendTsfn(Tsfn);
+// SAFETY: napi_call_threadsafe_function and napi_release_threadsafe_function are thread-safe.
+unsafe impl Send for SendTsfn {}
+unsafe impl Sync for SendTsfn {}
+
+/// Runs on the JS thread: calls the JS callback with the queued string (`data`, a Box<String>).
+extern "C" fn call_js(env: Env, cb: JsValue, _ctx: *mut c_void, data: *mut c_void) {
+    // SAFETY: data was made by Box::into_raw in `queue`; env/cb are null when Node is tearing down.
+    let text = unsafe { Box::from_raw(data.cast::<String>()) };
+    if env.is_null() || cb.is_null() {
+        return;
     }
-    .to_string()
+    unsafe {
+        let (mut arg, mut undef, mut out) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+        if napi_create_string_utf8(env, text.as_ptr().cast(), text.len(), &mut arg) == 0 && napi_get_undefined(env, &mut undef) == 0 {
+            napi_call_function(env, undef, cb, 1, &arg, &mut out);
+        }
+    }
+}
+
+fn queue(f: SendTsfn, text: String) {
+    let data = Box::into_raw(Box::new(text));
+    // SAFETY: f is live (released only after its last call); data is freed by call_js, or here on failure.
+    if unsafe { napi_call_threadsafe_function(f.0, data.cast(), 0) } != 0 {
+        drop(unsafe { Box::from_raw(data) });
+    }
+}
+
+/// Wraps JS function `cb` (argument `index` of this call) in a threadsafe function.
+unsafe fn tsfn_arg(env: Env, info: CallbackInfo, want: usize) -> Result<(Vec<JsValue>, SendTsfn)> {
+    let mut argc = want;
+    let mut argv = vec![ptr::null_mut(); want];
+    if napi_get_cb_info(env, info, &mut argc, argv.as_mut_ptr(), ptr::null_mut(), ptr::null_mut()) != 0 || argc != want {
+        bail!("invalid core call");
+    }
+    let mut name = ptr::null_mut();
+    napi_create_string_utf8(env, c"meshdrop-core".as_ptr(), 13, &mut name);
+    let mut f = ptr::null_mut();
+    if napi_create_threadsafe_function(env, argv[want - 1], ptr::null_mut(), name, 0, 1, ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), call_js, &mut f) != 0 {
+        bail!("cannot create a threadsafe function");
+    }
+    Ok((argv, SendTsfn(f)))
+}
+
+unsafe fn string_arg(env: Env, value: JsValue) -> Result<String> {
+    let mut size = 0usize;
+    if napi_get_value_string_utf8(env, value, ptr::null_mut(), 0, &mut size) != 0 || size > 16 * 1024 * 1024 {
+        bail!("invalid core request");
+    }
+    let mut buf = vec![0u8; size + 1];
+    let mut read = 0;
+    if napi_get_value_string_utf8(env, value, buf.as_mut_ptr().cast(), buf.len(), &mut read) != 0 || read != size {
+        bail!("cannot read core request");
+    }
+    buf.truncate(read);
+    String::from_utf8(buf).context("core request is not UTF-8")
+}
+
+/// `callAsync(json, cb)`: an engine method; cb(answer) runs later on the JS thread.
+extern "C" fn call_async(env: Env, info: CallbackInfo) -> JsValue {
+    // SAFETY: Node-API owns env and info for the duration of this callback.
+    unsafe {
+        let mut undef = ptr::null_mut();
+        napi_get_undefined(env, &mut undef);
+        let Ok((argv, f)) = tsfn_arg(env, info, 2) else { return undef };
+        let req = string_arg(env, argv[0]).and_then(|t| serde_json::from_str::<Value>(&t).context("core request is not JSON"));
+        match req {
+            Err(e) => {
+                queue(f, engine_api::answer(Err(e)));
+                napi_release_threadsafe_function(f.0, 0);
+            }
+            Ok(req) => {
+                let id = req.get("call").cloned();
+                engine_api::call_async(req, move |answer| {
+                    // Through the event queue when the caller numbered the call: its events then
+                    // reach JS before its answer. cb only keeps the process alive meanwhile.
+                    match (id, engine_api::event_sink()) {
+                        (Some(id), Some(sink)) => {
+                            sink(json!({ "call": id, "answer": serde_json::from_str::<Value>(&answer).unwrap_or(Value::Null) }));
+                            queue(f, String::new());
+                        }
+                        _ => queue(f, answer),
+                    }
+                    // last use of f
+                    napi_release_threadsafe_function(f.0, 0);
+                })
+            }
+        }
+        undef
+    }
+}
+
+/// `onEvent(cb)`: engine events, as JSON strings, go to cb (replacing an earlier cb). The
+/// callback does not keep the process alive.
+extern "C" fn on_event(env: Env, info: CallbackInfo) -> JsValue {
+    static CURRENT: Mutex<Option<SendTsfn>> = Mutex::new(None);
+    // SAFETY: Node-API owns env and info for the duration of this callback.
+    unsafe {
+        let mut undef = ptr::null_mut();
+        napi_get_undefined(env, &mut undef);
+        let Ok((_, f)) = tsfn_arg(env, info, 1) else { return undef };
+        napi_unref_threadsafe_function(env, f.0);
+        if let Some(old) = CURRENT.lock().unwrap().replace(f) {
+            napi_release_threadsafe_function(old.0, 0);
+        }
+        engine_api::set_event_sink(Some(Arc::new(move |v: Value| queue(f, v.to_string()))));
+        undef
+    }
 }
 
 extern "C" fn call(env: Env, info: CallbackInfo) -> JsValue {
@@ -615,15 +1723,19 @@ extern "C" fn call(env: Env, info: CallbackInfo) -> JsValue {
 
 #[no_mangle]
 pub extern "C" fn napi_register_module_v1(env: Env, exports: JsValue) -> JsValue {
-    let mut f = ptr::null_mut();
-    let name = c"call";
-    unsafe {
-        if napi_create_function(env, name.as_ptr(), 4, call, ptr::null_mut(), &mut f) == 0
-            && napi_set_named_property(env, exports, name.as_ptr(), f) == 0
-        {
-            exports
-        } else {
-            ptr::null_mut()
+    let fns: [(&std::ffi::CStr, extern "C" fn(Env, CallbackInfo) -> JsValue); 3] = [(c"call", call), (c"callAsync", call_async), (c"onEvent", on_event)];
+    for (name, cb) in fns {
+        let mut f = ptr::null_mut();
+        // SAFETY: env and exports are live during module registration.
+        unsafe {
+            if napi_create_function(env, name.as_ptr(), name.to_bytes().len(), cb, ptr::null_mut(), &mut f) != 0 || napi_set_named_property(env, exports, name.as_ptr(), f) != 0 {
+                return ptr::null_mut();
+            }
         }
     }
+    exports
 }
+}
+
+#[cfg(feature = "jni")]
+pub mod jni_api;

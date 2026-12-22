@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MeshDrop</title>
+<link rel="stylesheet" href="/l/app.css">
+</head>
+<body>
+<main>
+  <header><h1>MeshDrop</h1></header>
+  <p id="status" role="status"></p>
+  <section id="pw" hidden>
+    <h2>Password</h2>
+    <input id="password" type="password" autocomplete="off">
+    <button id="unlock" class="primary" type="button">Open</button>
+  </section>
+  <section id="files" hidden>
+    <h2>Shared with you</h2>
+    <blockquote id="message" hidden></blockquote>
+    <ul id="list" class="list"></ul>
+  </section>
+  <section id="send" hidden>
+    <h2>Send files back</h2>
+    <label class="pick">Choose files<input id="pick" type="file" multiple></label>
+    <textarea id="text" rows="3" placeholder="Or type a message"></textarea>
+    <button id="go" class="primary" type="button">Send</button>
+    <progress id="progress" max="1" value="0" hidden></progress>
+  </section>
+</main>
+<script src="/l/app.js"></script>
+</body>
+</html>

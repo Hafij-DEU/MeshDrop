@@ -901,7 +901,8 @@ describe('AppController internet access', () => {
     sock.write('GET /mesh/v1/stream/audio HTTP/1.0\r\nHost: x\r\n\r\n');
     let got = Buffer.alloc(0);
     await new Promise<void>((ok) => sock.on('data', (c: Buffer) => ((got = Buffer.concat([got, c])), got.length > 1900 && ok())));
-    expect(got.toString('latin1')).toMatch(/^HTTP\/1\.1 200[\s\S]*audio\/L16/);
+    // HTTP/1.1 from the TypeScript engine, 1.0 (the request's version) from the Rust one: phones read only the code
+    expect(got.toString('latin1')).toMatch(/^HTTP\/1\.[01] 200[\s\S]*audio\/L16/);
     expect(B.c.state().streams).toEqual([expect.objectContaining({ kind: 'audio', peer: aId })]);
     sock.destroy();
     await new Promise((r) => setTimeout(r, 200));

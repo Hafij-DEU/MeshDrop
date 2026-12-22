@@ -19,6 +19,16 @@ tasks.withType(JavaCompile).configureEach {
     options.compilerArgs += ['-Xlint:unchecked', '-Xlint:deprecation']
 }
 
+// The Rust core (packages/core-rs) for the JVM tests: a host build with the JNI entry, made by
+//   cargo build --release --no-default-features --features jni --target-dir target/jni
+// in packages/core-rs. Without it (or with -Dmeshdrop.rust=off) the tests run the Java engine.
+def rustCoreLib = new File(rootDir.parentFile.parentFile, 'packages/core-rs/target/jni/release/libmeshdrop_core.so')
+
+tasks.withType(Test).configureEach {
+    if (rustCoreLib.exists()) systemProperty 'meshdrop.rustcore', rustCoreLib.path
+    if (System.getProperty('meshdrop.rust') != null) systemProperty 'meshdrop.rust', System.getProperty('meshdrop.rust')
+}
+
 test {
     maxHeapSize = '512m'
     systemProperty 'meshdrop.repo', rootDir.parentFile.parentFile.path

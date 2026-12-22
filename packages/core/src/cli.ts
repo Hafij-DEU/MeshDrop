@@ -23,6 +23,7 @@ import {
   type SendResult,
 } from './engine.ts';
 import { DEFAULT_MESH_PORT, type DeviceType } from './discovery.ts';
+import { createEngine } from './engine-select.ts';
 import { DEFAULT_INGRESS_PORT } from './hub/server.ts';
 import { ReachManager } from './reach/manager.ts';
 import { configDir } from './paths.ts';
@@ -230,7 +231,7 @@ function noArgs(cmd: string, args: string[]): void {
 
 async function cmdId(base: EngineOptions, args: string[]): Promise<number> {
   noArgs('id', args);
-  const e = await Engine.create(base);
+  const e = await createEngine(base);
   out(`device id: ${e.identity.deviceId}`);
   out(`short id:  ${short(e.identity.deviceId)}`);
   out(`alias:     ${printable(e.alias)}`);
@@ -256,7 +257,7 @@ function onSignal(engine: Engine): { promise: Promise<string>; dispose: () => vo
 
 async function cmdListen(base: EngineOptions, args: string[]): Promise<number> {
   noArgs('listen', args);
-  const e = await Engine.create({ ...base, serve: true });
+  const e = await createEngine({ ...base, serve: true });
   // The desktop app (or another listen) already receives for this device: two would fight over
   // the hub link. Exit 0 so a systemd unit does not restart-loop.
   const other = await liveListener(e.home, e.identity.deviceId);
@@ -350,7 +351,7 @@ async function cmdListen(base: EngineOptions, args: string[]): Promise<number> {
 }
 
 async function startClient(base: EngineOptions): Promise<Engine> {
-  const e = await Engine.create({ ...base, serve: false });
+  const e = await createEngine({ ...base, serve: false });
   await e.start();
   return e;
 }
@@ -362,9 +363,9 @@ async function startClient(base: EngineOptions): Promise<Engine> {
  * leave files on the hub.
  */
 async function startSender(base: EngineOptions): Promise<Engine> {
-  const probe = await Engine.create({ ...base, serve: false });
+  const probe = await createEngine({ ...base, serve: false });
   if (probe.hubStatus().role === 'none' || listenerRunning(base.home!)) return startClient(base);
-  const e = await Engine.create({ ...base, serve: true, port: 0, discovery: false, hub: { ingressPort: 0 } });
+  const e = await createEngine({ ...base, serve: true, port: 0, discovery: false, hub: { ingressPort: 0 } });
   await e.start();
   for (let i = 0; i < 50 && !e.hubStatus().online; i++) await new Promise((r) => setTimeout(r, 100));
   return e;
@@ -499,7 +500,7 @@ async function cmdOutbox(base: EngineOptions, args: string[]): Promise<number> {
   const [sub, ...rest] = args;
   if (sub === undefined || sub === 'list' || sub === 'ls') {
     noArgs('outbox', rest);
-    const e = await Engine.create({ ...base, serve: false });
+    const e = await createEngine({ ...base, serve: false });
     const items = await e.listOutbox();
     if (items.length === 0) out('outbox is empty');
     for (const it of items) {
@@ -568,7 +569,7 @@ async function cmdHub(base: EngineOptions, args: string[], urls: string[], passF
     case 'init': {
       noArgs('hub init', rest);
       if (listenerRunning(home)) throw new UsageError('hub init: stop `meshdrop listen` on this device first');
-      const e = await Engine.create(base);
+      const e = await createEngine(base);
       const s = await e.hubInit(urls);
       out(`mesh created: ${s.list.mesh}`);
       out(`this device is the hub (${short(e.identity.deviceId)}); run \`meshdrop listen\`, then \`meshdrop invite\` to add devices`);
@@ -576,7 +577,7 @@ async function cmdHub(base: EngineOptions, args: string[], urls: string[], passF
     }
     case 'status': {
       noArgs('hub status', rest);
-      const e = await Engine.create(base);
+      const e = await createEngine(base);
       const st = e.hubStatus();
       out(`role:     ${st.role}`);
       if (st.role === 'none') return 0;
@@ -606,7 +607,7 @@ async function cmdHub(base: EngineOptions, args: string[], urls: string[], passF
         out(`relay hubs: ${r.relays}`);
         return 0;
       }
-      const e = await Engine.create({ ...base, serve: true, port: 0, discovery: false, hub: { ingressPort: 0 } });
+      const e = await createEngine({ ...base, serve: true, port: 0, discovery: false, hub: { ingressPort: 0 } });
       await e.start();
       try {
         out(`relay hubs: ${(await e.relaysSet(e.resolveRelays(relays))).length} (devices get the list when they next reach the hub)`);
@@ -632,7 +633,7 @@ async function cmdHub(base: EngineOptions, args: string[], urls: string[], passF
         out(`revoked; device list is now v${r.version}`);
         return 0;
       }
-      const e = await Engine.create({ ...base, serve: true, port: 0, discovery: false, hub: { ingressPort: 0 } });
+      const e = await createEngine({ ...base, serve: true, port: 0, discovery: false, hub: { ingressPort: 0 } });
       await e.start();
       try {
         const s = await e.revoke(prefix);
@@ -644,7 +645,7 @@ async function cmdHub(base: EngineOptions, args: string[], urls: string[], passF
     }
     case 'recovery-export': {
       if (rest.length !== 1) throw new UsageError('hub recovery-export: expected <file>');
-      const e = await Engine.create(base);
+      const e = await createEngine(base);
       const text = e.exportRecovery(await readPassphrase(passFile, true));
       writeFileSync(rest[0]!, text, { mode: 0o600, flag: 'wx' });
       out(`saved ${printable(rest[0]!)}; keep it and the passphrase safe: together they control the mesh`);
@@ -653,7 +654,7 @@ async function cmdHub(base: EngineOptions, args: string[], urls: string[], passF
     case 'recovery-import': {
       if (rest.length !== 1) throw new UsageError('hub recovery-import: expected <file>');
       if (listenerRunning(home)) throw new UsageError('hub recovery-import: stop `meshdrop listen` on this device first');
-      const e = await Engine.create(base);
+      const e = await createEngine(base);
       const s = await e.importRecovery(readFileSync(rest[0]!, 'utf8'), await readPassphrase(passFile, false));
       out(`restored mesh ${s.list.mesh}; this device is the hub now (list v${s.list.version}). Run \`meshdrop listen\`.`);
       return 0;
@@ -666,7 +667,7 @@ async function cmdHub(base: EngineOptions, args: string[], urls: string[], passF
 async function cmdInvite(base: EngineOptions): Promise<number> {
   // The invite carries the address of this device's receiver: the running listener's port.
   const l = listener(base.home!);
-  const e = await Engine.create(l ? { ...base, port: l.port } : base);
+  const e = await createEngine(l ? { ...base, port: l.port } : base);
   const { uri } = e.createInvite();
   out(uri);
   out(await QRCode.toString(uri, { type: 'terminal', small: true }));
@@ -675,7 +676,7 @@ async function cmdInvite(base: EngineOptions): Promise<number> {
 }
 
 async function cmdJoin(base: EngineOptions, uri: string): Promise<number> {
-  const e = await Engine.create(base);
+  const e = await createEngine(base);
   const status = await e.join(uri);
   if (status === 'member') out(`joined: this device is in the mesh (list v${e.hubStatus().version})`);
   else out('joined provisionally: the inviting device will have the hub sign this device in; keep `meshdrop listen` running');
@@ -683,7 +684,7 @@ async function cmdJoin(base: EngineOptions, uri: string): Promise<number> {
 }
 
 async function cmdMembers(base: EngineOptions): Promise<number> {
-  const e = await Engine.create(base);
+  const e = await createEngine(base);
   const ms = e.members();
   if (ms.length === 0) {
     out('not in a mesh (run `meshdrop hub init`, or `meshdrop join <invite>`)');
@@ -745,7 +746,7 @@ async function cmdReach(base: EngineOptions, args: string[], values: { 'token-fi
 
 async function cmdLink(base: EngineOptions, args: string[], values: { days?: string; 'max-downloads'?: string; 'allow-uploads'?: boolean; 'passphrase-file'?: string; text?: string }): Promise<number> {
   const [sub, ...rest] = args;
-  const e = await Engine.create(base);
+  const e = await createEngine(base);
   switch (sub) {
     case 'create': {
       if (rest.length === 0 && values.text === undefined) throw new UsageError('link create: expected <path>... (or --text)');
@@ -792,7 +793,7 @@ async function cmdGuest(base: EngineOptions, share: string[], acceptAll: boolean
   const minutes = minutesArg === undefined ? undefined : Number(minutesArg);
   if (minutes !== undefined && (!Number.isInteger(minutes) || minutes < 5 || minutes > 1440)) throw new UsageError(`invalid --minutes "${minutesArg}" (5..1440)`);
   // Its own short-lived receiver (ephemeral port, no multicast) next to whatever else runs on this home.
-  const e = await Engine.create({ ...base, serve: true, port: 0, discovery: false });
+  const e = await createEngine({ ...base, serve: true, port: 0, discovery: false });
   await e.start();
   const { promise, dispose } = onSignal(e);
   try {

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="guest-token" content="{{TOKEN}}">
+<title>MeshDrop</title>
+<link rel="stylesheet" href="/g/app.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>MeshDrop</h1>
+    <p class="muted">Sharing with <strong id="owner">…</strong> · <span id="left"></span></p>
+  </header>
+  <section id="appbox" class="appbox" hidden>
+    <h2>Have the MeshDrop app?</h2>
+    <p>Open this in the app to pair this phone with <strong id="appowner">this PC</strong> for good: files, clipboard, calls and messages, any time.</p>
+    <a id="appopen" class="btn primary" href="#">Open in the MeshDrop app</a>
+    <a id="appget" class="btn" href="https://github.com/Hafij-DEU/MeshDrop/releases/latest" rel="noopener">Get the app</a>
+    <p class="muted small">Or keep using this page below: no app needed.</p>
+  </section>
+  <p id="status" role="status"></p>
+  <section>
+    <h2>Send</h2>
+    <label class="pick">Choose files<input id="files" type="file" multiple></label>
+    <ul id="chosen" class="list"></ul>
+    <textarea id="text" rows="3" maxlength="60000" placeholder="Or type a message"></textarea>
+    <button id="send" class="primary" type="button">Send</button>
+    <progress id="progress" max="1" value="0" hidden></progress>
+  </section>
+  <section>
+    <h2>Files for you</h2>
+    <ul id="shared" class="list"></ul>
+    <p id="none" class="muted">Nothing shared yet.</p>
+  </section>
+</main>
+<script src="/g/app.js"></script>
+</body>
+</html>

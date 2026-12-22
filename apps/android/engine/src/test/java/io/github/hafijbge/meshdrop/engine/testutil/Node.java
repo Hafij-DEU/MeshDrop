@@ -8,7 +8,10 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
-/** Runs the Node engine's CLI (packages/core/src/cli.ts) for interop tests. */
+/**
+ * Runs the desktop engine's CLI for interop tests: packages/core/src/cli.ts under node, or the Rust
+ * `meshdrop` binary when MESHDROP_CLI_BIN names it.
+ */
 public final class Node {
     public static final File CLI = new File(System.getProperty("meshdrop.repo"), "packages/core/src/cli.ts");
 
@@ -33,8 +36,13 @@ public final class Node {
 
     public static List<String> argv(String... args) {
         List<String> cmd = new ArrayList<>();
-        cmd.add("node");
-        cmd.add(CLI.getPath());
+        String bin = System.getenv("MESHDROP_CLI_BIN");
+        if (bin != null && !bin.isEmpty()) {
+            cmd.add(bin);
+        } else {
+            cmd.add("node");
+            cmd.add(CLI.getPath());
+        }
         cmd.addAll(Arrays.asList(args));
         return cmd;
     }

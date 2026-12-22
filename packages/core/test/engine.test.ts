@@ -15,6 +15,8 @@ import { TrustStore } from '../src/trust.ts';
 
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
+/** The command line under test: `node cli.ts`, or the Rust binary named by MESHDROP_CLI_BIN. */
+const cliCmd = (args: string[]): [string, string[]] => (process.env.MESHDROP_CLI_BIN ? [process.env.MESHDROP_CLI_BIN, args] : [process.execPath, [CLI, ...args]]);
 
 const tmps: string[] = [];
 const engines: Engine[] = [];
@@ -309,7 +311,7 @@ describe('Engine', () => {
 
 function runCli(args: string[], env: Record<string, string> = {}): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    execFile(process.execPath, [CLI, ...args], { env: { ...process.env, ...env }, timeout: 20_000 }, (err, stdout, stderr) => {
+    execFile(...cliCmd(args), { env: { ...process.env, ...env }, timeout: 20_000 }, (err, stdout, stderr) => {
       const code = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
       resolve({ code, stdout, stderr });
     });
@@ -318,7 +320,7 @@ function runCli(args: string[], env: Record<string, string> = {}): Promise<{ cod
 
 /** Starts `meshdrop listen` as a child; resolves once it printed its port. */
 async function startListen(home: string): Promise<{ port: number; id: string; output: () => string; stop: () => Promise<number | null> }> {
-  const child = spawn(process.execPath, [CLI, 'listen', '--home', home, '--inbox', join(home, 'inbox'), '--port', '0', '--no-discovery', '--alias', 'lis'], {
+  const child = spawn(...cliCmd(['listen', '--home', home, '--inbox', join(home, 'inbox'), '--port', '0', '--no-discovery', '--alias', 'lis']), {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let buf = '';
@@ -407,7 +409,7 @@ describe('CLI', () => {
     const fd = openSync(huge, 'w');
     ftruncateSync(fd, 64 * 1024 * 1024 * 1024); // sparse: hashing it would take minutes
     closeSync(fd);
-    const child = spawn(process.execPath, [CLI, 'send', b.e.identity.deviceId.slice(0, 8), huge, '--home', home], {
+    const child = spawn(...cliCmd(['send', b.e.identity.deviceId.slice(0, 8), huge, '--home', home]), {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let buf = '';

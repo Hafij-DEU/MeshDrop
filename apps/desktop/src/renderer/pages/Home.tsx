@@ -412,7 +412,7 @@ function GoogleDriveHomeCard({
   const quickConnect = () =>
     void run(async () => {
       await window.meshdrop.gdriveAuthStart?.();
-      return 'Opened Google Sign-In in your browser';
+      return 'Signed in with Google';
     });
 
   return (

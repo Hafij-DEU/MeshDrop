@@ -12,7 +12,8 @@ import { homedir, networkInterfaces } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import QRCode from 'qrcode';
 import { CHUNK_SIZE } from '@meshdrop/core/src/chunk.ts';
-import { Engine, liveListener, type EngineEvent, type EngineOptions, type SendItem } from '@meshdrop/core/src/engine.ts';
+import { liveListener, type Engine, type EngineEvent, type EngineOptions, type SendItem } from '@meshdrop/core/src/engine.ts';
+import { createEngine } from '@meshdrop/core/src/engine-select.ts';
 import { loadOrCreateIdentity } from '@meshdrop/core/src/identity.ts';
 import { writeFileAtomic } from '@meshdrop/core/src/trust.ts';
 import type { BtPlatform, LinkPolicy } from '@meshdrop/core/src/bt/links.ts';
@@ -471,7 +472,7 @@ export class AppController extends EventEmitter {
   }
 
   async #run(opts: EngineOptions): Promise<Engine> {
-    const e = await Engine.create(opts);
+    const e = await createEngine(opts);
     e.on('event', (ev: EngineEvent) => this.#onEvent(ev));
     e.setAppHandler((peer, msg) => this.#onApp(peer, msg));
     e.setStreamHandler((s) => this.#onStream(s));
@@ -1136,7 +1137,7 @@ export class AppController extends EventEmitter {
     this.#notClientOnly();
     await this.#halt();
     try {
-      const e = await Engine.create({ home: this.#home, ...this.#engineOptions, alias: this.#settings.get().alias });
+      const e = await createEngine({ home: this.#home, ...this.#engineOptions, alias: this.#settings.get().alias });
       await e.hubInit(urls);
     } finally {
       await this.#boot();
@@ -2414,7 +2415,8 @@ export class AppController extends EventEmitter {
     const code = raw.trim().toUpperCase();
     if (!/^[A-Z0-9]{6}$/.test(code)) throw new Error('A room code has 6 letters or digits.');
     const e = this.#e;
-    if (e.watch.get(code)) return e.watchLinks(code)[0] ?? null;
+    const here = e.watchList().find((w) => w.code === code);
+    if (here) return here.links[0] ?? null;
     const bases: string[] = [];
     for (const u of e.hubStatus().urls) {
       try {

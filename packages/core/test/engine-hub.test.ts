@@ -9,6 +9,8 @@ import { Engine, type EngineEvent, type EngineOptions } from '../src/engine.ts';
 
 const run = promisify(execFile);
 const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
+/** The command line under test: `node cli.ts`, or the Rust binary named by MESHDROP_CLI_BIN. */
+const cli = (...args: string[]) => (process.env.MESHDROP_CLI_BIN ? run(process.env.MESHDROP_CLI_BIN, args) : run(process.execPath, [CLI, ...args]));
 const tmps: string[] = [];
 function tmpDir(): string {
   const d = mkdtempSync(join(tmpdir(), 'md-enghub-'));
@@ -128,10 +130,10 @@ describe('engine with a hub', () => {
     expect(A.e.members().map((m) => m.alias).sort()).toEqual(['hub', 'laptop', 'phone']);
 
     // CLI: members (client-only process on H's home) and invite
-    const members = await run(process.execPath, [CLI, 'members', '--home', hHome]);
+    const members = await cli('members', '--home', hHome);
     expect(members.stdout).toMatch(/hub\s.*hub/);
     expect(members.stdout).toMatch(/phone/);
-    const inv = await run(process.execPath, [CLI, 'invite', '--home', hHome]);
+    const inv = await cli('invite', '--home', hHome);
     expect(inv.stdout).toMatch(/^meshdrop:\/\/join\?/m);
 
     // relay: A → B with no LAN address for B

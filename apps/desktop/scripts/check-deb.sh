@@ -11,7 +11,7 @@ deb=$(ls -t dist-deb/meshdrop_*.deb 2>/dev/null | head -1)
 echo "check-deb: $deb"
 
 list=$(dpkg-deb -c "$deb")
-for f in ./opt/MeshDrop/meshdrop-desktop ./opt/MeshDrop/resources/cli.cjs ./opt/MeshDrop/resources/meshdrop ./usr/share/applications/meshdrop.desktop ./usr/share/icons/hicolor/512x512/apps/meshdrop-desktop.png ./usr/share/icons/hicolor/64x64/apps/meshdrop-desktop.png; do
+for f in ./opt/MeshDrop/meshdrop-desktop ./opt/MeshDrop/resources/cli.cjs ./opt/MeshDrop/resources/meshdrop ./opt/MeshDrop/resources/core/meshdrop ./opt/MeshDrop/resources/core/meshdrop_core.node ./usr/share/applications/meshdrop.desktop ./usr/share/icons/hicolor/512x512/apps/meshdrop-desktop.png ./usr/share/icons/hicolor/64x64/apps/meshdrop-desktop.png; do
   grep -qF " $f" <<<"$list" || fail "missing $f"
 done
 info=$(dpkg-deb -I "$deb")
@@ -24,6 +24,9 @@ trap 'rm -rf "$tmp"' EXIT
 dpkg-deb -x "$deb" "$tmp/root"
 out=$(ELECTRON_RUN_AS_NODE=1 "$tmp/root/opt/MeshDrop/meshdrop-desktop" "$tmp/root/opt/MeshDrop/resources/cli.cjs" id --home "$tmp/home")
 grep -q 'device id' <<<"$out" || fail "cli id printed: $out"
+out=$("$tmp/root/opt/MeshDrop/resources/core/meshdrop" id --home "$tmp/home")
+grep -q 'device id' <<<"$out" || fail "rust cli id printed: $out"
 grep -q 'ELECTRON_RUN_AS_NODE=1 exec /opt/MeshDrop/meshdrop-desktop /opt/MeshDrop/resources/cli.cjs "\$@"' "$tmp/root/opt/MeshDrop/resources/meshdrop" || fail "CLI wrapper content"
+grep -q 'exec /opt/MeshDrop/resources/core/meshdrop "\$@"' "$tmp/root/opt/MeshDrop/resources/meshdrop" || fail "CLI wrapper runs the Rust binary"
 grep -q '^Exec=/opt/MeshDrop/meshdrop-desktop' "$tmp/root/usr/share/applications/meshdrop.desktop" || fail "desktop Exec"
 echo "check-deb: OK"
