@@ -1,5 +1,6 @@
 package io.github.hafijbge.meshdrop.engine.app;
 
+import io.github.hafijbge.meshdrop.engine.rust.RustCore;
 import io.github.hafijbge.meshdrop.engine.util.Atomic;
 import io.github.hafijbge.meshdrop.engine.util.Json;
 import io.github.hafijbge.meshdrop.engine.util.Io;
@@ -9,7 +10,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.regex.Pattern;
 
-/** android-settings.json (0600): every change is validated as a whole, like apps/desktop/src/main/settings.ts. */
+/**
+ * android-settings.json (0600): every change is validated as a whole, like apps/desktop/src/main/settings.ts.
+ * With the Rust engine on, the core checks and saves the changes (core-rs/src/settings.rs). Java reads the
+ * file at start: it says whether the core is used at all.
+ */
 public final class SettingsStore {
     private static final Pattern UNPRINTABLE = Pattern.compile("[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]");
 
@@ -178,8 +183,24 @@ public final class SettingsStore {
         if (s.port != 0 && (s.port < 1024 || s.port > 65535)) throw new SettingsError("The port must be between 1024 and 65535 (or 0 for any free port).");
     }
 
+    /** One call of the core: the settings it answers with. */
+    private Settings core(String what, Settings from, Map<String, Object> patch) throws IOException {
+        Map<?, ?> r = (Map<?, ?>) RustCore.call("settings", RustCore.args("kind", "android", "do", what, "file", file.getPath(), "current", from.toMap(), "patch", patch));
+        if (!(r.get("settings") instanceof Map)) throw new SettingsError(String.valueOf(r.get("invalid")));
+        Settings s = from.copy();
+        for (Map.Entry<?, ?> e : ((Map<?, ?>) r.get("settings")).entrySet()) apply(s, (String) e.getKey(), e.getValue());
+        return s;
+    }
+
     /** The settings `patch` would produce, validated; nothing is saved. */
     public synchronized Settings preview(Map<String, Object> patch) {
+        if (RustCore.chosen()) {
+            try {
+                return core("preview", current, patch);
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
         Settings next = current.copy();
         for (Map.Entry<String, Object> e : patch.entrySet()) apply(next, e.getKey(), e.getValue());
         validate(next);
@@ -187,6 +208,10 @@ public final class SettingsStore {
     }
 
     public synchronized Settings set(Map<String, Object> patch) throws IOException {
+        if (RustCore.chosen()) {
+            current = core("set", current, patch);
+            return current.copy();
+        }
         Settings next = preview(patch);
         Atomic.write(file, Json.stringify(next.toMap()).getBytes(StandardCharsets.UTF_8));
         current = next;
@@ -195,6 +220,10 @@ public final class SettingsStore {
 
     /** Restores a previous value as a whole (rollback after a failed restart). */
     public synchronized void restore(Settings s) throws IOException {
+        if (RustCore.chosen()) {
+            current = core("restore", s, null);
+            return;
+        }
         Atomic.write(file, Json.stringify(s.toMap()).getBytes(StandardCharsets.UTF_8));
         current = s.copy();
     }

@@ -45,11 +45,13 @@ httpdate = "1"
 # the meshdrop command line (src/bin/meshdrop.rs)
 qrcode = { version = "0.15", default-features = false }
 libc = "0.2"
+# the PC app's saved Google Drive queue (src/drive_queue.rs)
+rusqlite = { version = "0.32", features = ["bundled"], optional = true }
 
 [features]
 default = ["node"]
 # The Node-API addon for the desktop app (napi symbols come from the host process).
-node = []
+node = ["dep:rusqlite"]
 # The JNI entry for the Android app (io.github.hafijbge.meshdrop.engine.rust.RustCore).
 jni = ["dep:jni"]
 

@@ -29,7 +29,7 @@ import { finished } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { DriveQueue } from './gdrive-queue.ts';
 import { engineKind } from '@meshdrop/core/src/engine-select.ts';
-import { coreAsync } from '@meshdrop/core/src/rust-engine.ts';
+import { coreAsync, coreCall } from '@meshdrop/core/src/rust-engine.ts';
 import { MountedDriveConflict, startMountPasteServer, type MountedPaste, type MountedDriveAction } from './gdrive-mount-paste.ts';
 import type { GDriveUploadProgress, GDriveRunningTransfers, GDriveUploadSelectionResult, GDriveFolderUploadView } from '../shared/api.ts';
 import { summarizeDrive, type DriveLiveSummary } from '../shared/drive-summary.ts';
@@ -807,10 +807,18 @@ export class GDriveManager {
     if (!c.clientId.trim()) {
       throw new Error('Google OAuth Client ID is not configured.');
     }
+    const redirect = `http://127.0.0.1:${c.webdavPort}/oauth/callback`;
+    if (inCore) {
+      const page = coreCall<{ url: string; verifier: string; state: string }>('drive', {
+        method: 'driveSignIn', args: { clientId: c.clientId, redirectUri: redirect, prompt: 'consent select_account' },
+      });
+      this.pendingPkce = { verifier: page.verifier, state: page.state, redirectUri: redirect };
+      return page.url;
+    }
     const verifier = b64url(randomBytes(32));
     const state = b64url(randomBytes(16));
     const challenge = b64url(createHash('sha256').update(verifier).digest());
-    const redirectUri = `http://127.0.0.1:${c.webdavPort}/oauth/callback`;
+    const redirectUri = redirect;
     this.pendingPkce = { verifier, state, redirectUri };
 
     const u = new URL(OAUTH_AUTH_URL);
@@ -882,6 +890,7 @@ export class GDriveManager {
 
   /** Signs out of every account. */
   public logout(): GDrivePublicState {
+    if (this.changeAccount('signOut')) return this.getPublicState();
     this.syncActiveAccountToList();
     for (const a of this.state.config.accounts ?? []) this.revokeToken(a.refreshToken ?? a.accessToken);
     this.state.config.accounts = [];
@@ -891,6 +900,45 @@ export class GDriveManager {
     this.state.config.accountEmail = undefined;
     this.save();
     return this.getPublicState();
+  }
+
+  /** One change of the accounts in the core; false without it. */
+  private changeAccount(change: 'keep' | 'switch' | 'remove' | 'signOut', email?: string): boolean {
+    if (!inCore) return false;
+    const c = this.state.config;
+    const r = coreCall<{ config: GDriveConfig; revoke: string[] }>('drive', { method: 'driveAccount', args: { change, email, config: c } });
+    // the object stays: a sign-in or a refresh that is under way holds it
+    for (const k of Object.keys(c) as (keyof GDriveConfig)[]) if (!(k in r.config)) delete c[k];
+    Object.assign(c, r.config);
+    for (const token of r.revoke) void coreAsync('driveRevoke', { token }).catch(() => {});
+    if (change !== 'keep') this.save();
+    return true;
+  }
+
+  /** New tokens from Google, for a sign-in's code or a refresh token. */
+  private async requestToken(args: { code: string; verifier: string; redirectUri: string } | { refreshToken: string }): Promise<{ accessToken: string; refreshToken?: string; expiresIn: number }> {
+    const c = this.state.config;
+    if (inCore) {
+      const r = await coreAsync<{ accessToken: string; refreshToken: string | null; expiresIn: number }>('driveToken', { clientId: c.clientId, clientSecret: c.clientSecret, ...args });
+      return { ...r, refreshToken: r.refreshToken ?? undefined };
+    }
+    const body = new URLSearchParams({
+      client_id: c.clientId.trim(),
+      ...('code' in args
+        ? { code: args.code, code_verifier: args.verifier, grant_type: 'authorization_code', redirect_uri: args.redirectUri }
+        : { refresh_token: args.refreshToken, grant_type: 'refresh_token' }),
+    });
+    if (c.clientSecret.trim()) body.set('client_secret', c.clientSecret.trim());
+    const resp = await fetch(OAUTH_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+    });
+    const tok = (await resp.json()) as { access_token?: string; refresh_token?: string; expires_in?: number; error_description?: string };
+    if (!resp.ok || !tok.access_token) {
+      throw new Error(tok.error_description || ('code' in args ? `Token exchange failed (${resp.status})` : 'Failed to refresh Google token'));
+    }
+    return { accessToken: tok.access_token, refreshToken: tok.refresh_token, expiresIn: tok.expires_in ?? 3500 };
   }
 
   private async exchangeCode(code: string, state: string): Promise<string> {
@@ -903,33 +951,11 @@ export class GDriveManager {
     // Keep the account that was active: a new sign-in replaces it as the active one, not in the list.
     this.syncActiveAccountToList();
     const previous = { email: c.accountEmail, refreshToken: c.refreshToken };
-    const body = new URLSearchParams({
-      client_id: c.clientId.trim(),
-      code,
-      code_verifier: pkce.verifier,
-      grant_type: 'authorization_code',
-      redirect_uri: pkce.redirectUri,
-    });
-    if (c.clientSecret.trim()) body.set('client_secret', c.clientSecret.trim());
-
-    const resp = await fetch(OAUTH_TOKEN_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body,
-    });
-    const tok = (await resp.json()) as {
-      access_token?: string;
-      refresh_token?: string;
-      expires_in?: number;
-      error_description?: string;
-    };
-    if (!resp.ok || !tok.access_token) {
-      throw new Error(tok.error_description || `Token exchange failed (${resp.status})`);
-    }
-    c.accessToken = tok.access_token;
+    const tok = await this.requestToken({ code, verifier: pkce.verifier, redirectUri: pkce.redirectUri });
+    c.accessToken = tok.accessToken;
     // Never let another account's refresh token stand in for this one.
-    c.refreshToken = tok.refresh_token;
-    c.expiresAt = Date.now() + ((tok.expires_in ?? 3500) - 60) * 1000;
+    c.refreshToken = tok.refreshToken;
+    c.expiresAt = Date.now() + (tok.expiresIn - 60) * 1000;
     c.accountEmail = undefined;
     this.save();
     await this.refreshAbout();
@@ -952,46 +978,41 @@ export class GDriveManager {
     const c = this.state.config;
     if (c.accessToken && c.expiresAt && c.expiresAt > Date.now()) return c.accessToken;
     if (!c.refreshToken) throw new Error('Not connected to Google Drive');
-    const body = new URLSearchParams({
-      client_id: c.clientId.trim(),
-      refresh_token: c.refreshToken,
-      grant_type: 'refresh_token',
-    });
-    if (c.clientSecret.trim()) body.set('client_secret', c.clientSecret.trim());
-    const resp = await fetch(OAUTH_TOKEN_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body,
-    });
-    const tok = (await resp.json()) as { access_token?: string; expires_in?: number; error_description?: string };
-    if (!resp.ok || !tok.access_token) {
-      throw new Error(tok.error_description || 'Failed to refresh Google token');
-    }
-    c.accessToken = tok.access_token;
-    c.expiresAt = Date.now() + ((tok.expires_in ?? 3500) - 60) * 1000;
+    const tok = await this.requestToken({ refreshToken: c.refreshToken });
+    c.accessToken = tok.accessToken;
+    c.expiresAt = Date.now() + (tok.expiresIn - 60) * 1000;
     this.save();
-    return tok.access_token;
+    return tok.accessToken;
   }
 
   public async refreshAbout(): Promise<GDrivePublicState> {
     const token = await this.getAccessToken();
-    const r = await fetch(`${DRIVE_API}/about?fields=user(emailAddress),storageQuota`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!r.ok) throw new Error(`Drive about failed (${r.status})`);
-    const j = (await r.json()) as {
-      user?: { emailAddress?: string };
-      storageQuota?: { usage?: string; limit?: string };
-    };
-    this.state.config.accountEmail = j.user?.emailAddress;
-    this.state.config.quotaUsageBytes = Number(j.storageQuota?.usage ?? 0);
-    this.state.config.quotaLimitBytes = Number(j.storageQuota?.limit ?? 0);
+    const c = this.state.config;
+    if (inCore) {
+      const r = await coreAsync<{ email: string | null; usage: number; limit: number }>('driveAbout', { token });
+      c.accountEmail = r.email ?? undefined;
+      c.quotaUsageBytes = r.usage;
+      c.quotaLimitBytes = r.limit;
+    } else {
+      const r = await fetch(`${DRIVE_API}/about?fields=user(emailAddress),storageQuota`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!r.ok) throw new Error(`Drive about failed (${r.status})`);
+      const j = (await r.json()) as {
+        user?: { emailAddress?: string };
+        storageQuota?: { usage?: string; limit?: string };
+      };
+      c.accountEmail = j.user?.emailAddress;
+      c.quotaUsageBytes = Number(j.storageQuota?.usage ?? 0);
+      c.quotaLimitBytes = Number(j.storageQuota?.limit ?? 0);
+    }
     this.syncActiveAccountToList();
     this.save();
     return this.getPublicState();
   }
 
   private syncActiveAccountToList(): void {
+    if (this.changeAccount('keep')) return;
     const c = this.state.config;
     if (!c.accountEmail) return;
     c.accounts ??= [];
@@ -1009,6 +1030,7 @@ export class GDriveManager {
   }
 
   public switchAccount(email: string): GDrivePublicState {
+    if (this.changeAccount('switch', email)) return this.getPublicState();
     const c = this.state.config;
     this.syncActiveAccountToList();
     const target = (c.accounts ?? []).find((a) => a.email === email);
@@ -1034,6 +1056,7 @@ export class GDriveManager {
 
   /** Signs out of one account: forgets its tokens (revoked at Google) and switches to the next one, if any. */
   public removeAccount(email: string): GDrivePublicState {
+    if (this.changeAccount('remove', email)) return this.getPublicState();
     const c = this.state.config;
     this.syncActiveAccountToList();
     const gone = (c.accounts ?? []).find((a) => a.email === email);
@@ -2097,34 +2120,23 @@ export class GDriveManager {
 
   private drainQueue(): void {
     // Independent concurrency pools for uploads vs downloads so active uploads never starve downloads (full-duplex).
-    const upLimit = Math.max(1, this.state.config.largeConcurrency || 4);
-    const now = Date.now();
-
-    const running = this.getRunningTransfers();
-
-    const pumpDir = (dir: 'upload' | 'download', current: number, max: number, small = false) => {
-      let count = current;
-      if (count >= max) return;
-      const ids = this.store.ready(dir, now, max - count + this.runningIds.size, small);
-      for (const id of ids) {
-        if (count >= max) break;
-        const t = this.transfersById.get(id);
-        if (!t || !this.canTransfer(t) || this.runningIds.has(id)) continue;
-        this.yieldedIds.delete(t.id);
-        this.kickTransfer(t);
-        count += 1;
-      }
-    };
-
-    pumpDir('download', running.downloads, upLimit);
-    pumpDir('upload', running.largeUploads, upLimit);
-    pumpDir('upload', running.smallUploads, Math.max(1, this.state.config.smallConcurrency), true);
+    const { start, next } = this.store.pick({
+      now: Date.now(),
+      running: this.runningIds,
+      large: Math.max(1, this.state.config.largeConcurrency || 4),
+      small: Math.max(1, this.state.config.smallConcurrency),
+    });
+    for (const id of start) {
+      const t = this.transfersById.get(id);
+      if (!t || !this.canTransfer(t)) continue;
+      this.yieldedIds.delete(id);
+      this.kickTransfer(t);
+    }
 
     // One timer for the whole queue. Finishing a different job cannot bypass a delayed retry.
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
-    const next = this.store.nextRetry(now);
-    if (next !== undefined) {
+    if (next != null) {
       this.retryTimer = setTimeout(() => {
         this.retryTimer = null;
         this.pumpQueue();

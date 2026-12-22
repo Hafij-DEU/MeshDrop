@@ -3,6 +3,7 @@ package io.github.hafijbge.meshdrop;
 import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
+import io.github.hafijbge.meshdrop.engine.rust.RustCore;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -22,7 +23,8 @@ import org.json.JSONObject;
 /**
  * Native loopback OAuth 2.0 flow for Google Drive on Android.
  * Opens the system browser to Google Sign-In, catches the callback on 127.0.0.1:<port>,
- * exchanges the authorization code for an access token, and returns it to the WebView.
+ * exchanges the authorization code for an access token, and returns it to the WebView. With the Rust engine on,
+ * the core makes the address and asks for the tokens (core-rs/src/drive_auth.rs).
  */
 final class AndroidGDriveAuth {
     private static final String SCOPE = "https://www.googleapis.com/auth/drive";
@@ -41,7 +43,9 @@ final class AndroidGDriveAuth {
             server.bind(new java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), CALLBACK_PORT), 4);
             server.setSoTimeout(180_000);
             String redirectUri = "http://127.0.0.1:" + CALLBACK_PORT + "/oauth/callback";
-            String authUrl = "https://accounts.google.com/o/oauth2/v2/auth"
+            // With the core: {url, verifier, state}; the browser must bring `state` back.
+            Map<?, ?> page = RustCore.chosen() ? core("driveSignIn", "clientId", clientId, "redirectUri", redirectUri) : null;
+            String authUrl = page != null ? (String) page.get("url") : "https://accounts.google.com/o/oauth2/v2/auth"
                     + "?client_id=" + enc(clientId)
                     + "&redirect_uri=" + enc(redirectUri)
                     + "&response_type=code"
@@ -57,6 +61,7 @@ final class AndroidGDriveAuth {
 
             String code = null;
             String err = null;
+            String state = null;
             try (Socket s = server.accept()) {
                 s.setSoTimeout(15_000);
                 BufferedReader r = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
@@ -72,9 +77,11 @@ final class AndroidGDriveAuth {
                             String v = URLDecoder.decode(kv.substring(eq + 1), "UTF-8");
                             if ("code".equals(k)) code = v;
                             if ("error".equals(k)) err = v;
+                            if ("state".equals(k)) state = v;
                         }
                     }
                 }
+                if (page != null && !page.get("state").equals(state)) code = null; // not the answer to this sign-in
                 String html = code != null
                         ? "<html><body style='font-family:sans-serif;text-align:center;padding:40px'><h2>Signed in to MeshDrop!</h2><p>You can close this tab and return to MeshDrop.</p></body></html>"
                         : "<html><body style='font-family:sans-serif;text-align:center;padding:40px'><h2>Sign-in cancelled</h2><p>Return to MeshDrop and try again.</p></body></html>";
@@ -97,6 +104,9 @@ final class AndroidGDriveAuth {
             });
 
             // Exchange authorization code for tokens
+            if (page != null) {
+                return tokens(core("driveToken", "clientId", clientId, "clientSecret", clientSecret, "code", code, "verifier", page.get("verifier"), "redirectUri", redirectUri));
+            }
             HttpURLConnection conn = (HttpURLConnection) new URL("https://oauth2.googleapis.com/token").openConnection();
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
@@ -137,6 +147,7 @@ final class AndroidGDriveAuth {
         if (clientId == null || clientId.isEmpty() || clientSecret == null || clientSecret.isEmpty() || refreshToken == null || refreshToken.isEmpty()) {
             throw new IllegalStateException("Cannot refresh Google Drive token.");
         }
+        if (RustCore.chosen()) return tokens(core("driveToken", "clientId", clientId, "clientSecret", clientSecret, "refreshToken", refreshToken));
         HttpURLConnection conn = (HttpURLConnection) new URL("https://oauth2.googleapis.com/token").openConnection();
         conn.setRequestMethod("POST");
         conn.setDoOutput(true);
@@ -165,6 +176,19 @@ final class AndroidGDriveAuth {
         Map<String, Object> result = new HashMap<>();
         result.put("accessToken", tok.optString("access_token", ""));
         result.put("expiresIn", tok.optInt("expires_in", 3600));
+        return result;
+    }
+
+    private static Map<?, ?> core(String method, Object... kv) throws java.io.IOException {
+        return (Map<?, ?>) RustCore.call("drive", RustCore.args("method", method, "args", RustCore.args(kv)));
+    }
+
+    /** The core's answer as the WebView knows it. */
+    private static Map<String, Object> tokens(Map<?, ?> t) {
+        Map<String, Object> result = new HashMap<>();
+        result.put("accessToken", t.get("accessToken"));
+        if (t.get("refreshToken") != null) result.put("refreshToken", t.get("refreshToken"));
+        result.put("expiresIn", ((Number) t.get("expiresIn")).intValue());
         return result;
     }
 

@@ -505,10 +505,13 @@ Each item is done when its vector file passes and a cross-check against the Type
 - **Google Drive requests and transfers** (`core-rs/src/drive.rs`): listing, folders, Trash, checksums, and uploads and downloads that resume, for both apps. After a failed chunk it asks Google which byte it has. A download that gets `200` instead of `206` starts the file again (it was appended before), and Android now rejects a download with a wrong checksum.
 - **Phone commands of Android Desk** (`meshdrop-helper phone`, `phone_ops.rs`): calls, text messages, quick settings, dark mode. A text message with line breaks is no longer cut at the first line.
 - **Share to Xiaomi** (`core-rs/src/qrshare.rs`): both directions. Android joins or hosts the hotspot and stores the files.
+- **Settings** (`core-rs/src/settings.rs`): reading, checking and saving, with the rules of each app. Nothing is kept in the core between calls. Android still reads the file in Java at start, because the "Rust engine" switch is in it; changes go through the core once the switch is on.
+- **The saved Google Drive queue** (`core-rs/src/drive_queue.rs`, PC only): the same `gdrive-queue.sqlite3`, and which transfers start next. SQLite is built into the PC addon and the command line, not into the Android library.
+- **Google Drive accounts and sign-in** (`core-rs/src/drive_auth.rs`): the sign-in page's address, tokens and their renewal, whose Drive it is, and on the PC the list of accounts (switch, remove, sign out). The app still opens the browser and takes the answer on its loopback address. Android's sign-in through the core now checks `state` and uses PKCE; its Java code does neither.
 - **Removed:** the helper's `gdrive-hash`, `gdrive-api` and `gdrive-queue`, which the core replaces.
 - **Switches:** on Android all of this follows the "Rust engine" setting (`RustCore.chosen()`), still off by default. On the desktop it follows `MESHDROP_ENGINE`; the TypeScript code stays as the fallback.
 - **Already in Rust before this:** hotspot, Bluetooth, wireless ADB, phone setup, input injection and keyboard/mouse capture (`meshdrop-helper`).
-- **Still TypeScript or Java:** the actions of `controller.ts` and `AppController.java`, settings, the Drive queue's scheduling with accounts, live sync and the mounted Drive (`gdrive.ts`), the windows of Android Desk (`engines.ts`), and the keyboard/mouse session (`kvm.ts`).
+- **Still TypeScript or Java:** the actions of `controller.ts` and `AppController.java`, the rest of the Drive manager (`gdrive.ts`: pausing, batches and priorities, folder uploads, retries, live sync, the mounted Drive), the windows of Android Desk (`engines.ts`), and the keyboard/mouse session (`kvm.ts`).
 - **Not tried:** the Rust Drive code with a real Google account, and Share to Xiaomi with a real Xiaomi phone. Both were tested against servers on the same computer.
 
 ---

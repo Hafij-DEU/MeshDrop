@@ -1,8 +1,11 @@
 // Desktop settings: one JSON file next to the engine's config (<home>/desktop-settings.json, 0600).
-// Every change is validated as a whole; an invalid patch changes nothing.
+// Every change is validated as a whole; an invalid patch changes nothing. The Rust core reads, checks and
+// saves them (core-rs/src/settings.rs); without the core, the code here does the same.
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
+import { engineKind } from '@meshdrop/core/src/engine-select.ts';
+import { coreCall } from '@meshdrop/core/src/rust-engine.ts';
 import { writeFileAtomic } from '@meshdrop/core/src/trust.ts';
 import type { Settings } from '../shared/api.ts';
 
@@ -136,10 +139,15 @@ function validate(s: Settings): void {
 
 export class SettingsStore {
   readonly #file: string;
+  readonly #inCore = engineKind() === 'rust';
   #current: Settings;
 
   constructor(file: string, defaults: Settings) {
     this.#file = file;
+    if (this.#inCore) {
+      this.#current = this.#core({ do: 'load', file, defaults });
+      return;
+    }
     let loaded: Partial<Settings> = {};
     try {
       loaded = JSON.parse(readFileSync(file, 'utf8')) as Partial<Settings>;
@@ -158,12 +166,19 @@ export class SettingsStore {
     }
   }
 
+  #core(args: Record<string, unknown>): Settings {
+    const r = coreCall<{ settings?: Settings; invalid?: string }>('settings', { kind: 'desktop', ...args });
+    if (!r.settings) throw new SettingsError(r.invalid ?? 'Invalid settings.');
+    return r.settings;
+  }
+
   get(): Settings {
     return { ...this.#current };
   }
 
   /** The settings `patch` would produce, validated; nothing is saved. */
   preview(patch: Partial<Settings>): Settings {
+    if (this.#inCore) return this.#core({ do: 'preview', current: this.#current, patch });
     const next = { ...this.#current };
     for (const [k, v] of Object.entries(patch)) {
       if (!(k in next)) throw new SettingsError(`Unknown setting ${k}.`);
@@ -174,6 +189,10 @@ export class SettingsStore {
   }
 
   set(patch: Partial<Settings>): Settings {
+    if (this.#inCore) {
+      this.#current = this.#core({ do: 'set', file: this.#file, current: this.#current, patch });
+      return this.get();
+    }
     const next = this.preview(patch);
     writeFileAtomic(this.#file, JSON.stringify(next, null, 2));
     this.#current = next;

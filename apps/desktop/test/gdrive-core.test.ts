@@ -25,6 +25,8 @@ describe.skipIf(engineKind() !== 'rust')('Google Drive in the core', () => {
   let keep = Infinity;
   let sum = (b: Buffer): string => sha(b);
   let chunkDelay = 0;
+  let email = '';
+  let forms: URLSearchParams[] = [];
 
   const read = async (req: IncomingMessage) => {
     const parts: Buffer[] = [];
@@ -57,6 +59,13 @@ describe.skipIf(engineKind() !== 'rust')('Google Drive in the core', () => {
         if (s.got.length === s.size) return created(s.got);
         return void res.writeHead(308, s.got.length ? { Range: `bytes=0-${s.got.length - 1}` } : {}).end();
       }
+      if (u.pathname === '/token') {
+        const f = new URLSearchParams(body.toString());
+        forms.push(f);
+        if (f.get('code') === 'bad') return json({ error: 'invalid_grant', error_description: 'Malformed auth code.' }, 400);
+        return json({ access_token: 'tok', expires_in: 3600, ...(f.get('code') ? { refresh_token: `refresh of ${email}` } : {}) });
+      }
+      if (u.pathname === '/revoke') return forms.push(new URLSearchParams(body.toString())), json({});
       if (req.headers.authorization !== 'Bearer tok') return json({ error: { message: 'bad token' } }, 401);
       if (u.pathname === '/upload/drive/v3/files' && u.searchParams.get('uploadType') === 'multipart') {
         const start = body.indexOf('octet-stream\r\n\r\n') + 16;
@@ -67,6 +76,7 @@ describe.skipIf(engineKind() !== 'rust')('Google Drive in the core', () => {
         sessions.set(id, { size: Number(req.headers['x-upload-content-length']), got: Buffer.alloc(0) });
         return void res.writeHead(200, { Location: `${origin}/session?id=${id}` }).end();
       }
+      if (u.pathname === '/drive/v3/about') return json({ user: { emailAddress: email }, storageQuota: { usage: '5', limit: '100' } });
       if (u.pathname === '/drive/v3/files' && req.method === 'GET') {
         const page = u.searchParams.get('pageToken');
         if (u.searchParams.get('q')!.includes("name = 'Old'")) return json({ files: [{ id: 'old' }] });
@@ -201,6 +211,38 @@ describe.skipIf(engineKind() !== 'rust')('Google Drive in the core', () => {
     expect(await done(1)).toMatchObject([{ status: 'completed', deletedLocal: true, verified: 'sha256', doneBytes: 6 * MB }]);
     expect(existsSync(path)).toBe(false);
     expect(files.get('f1')!.equals(data)).toBe(true);
+    drive.stop();
+  });
+
+  it('signs in to two accounts, renews a token, switches and signs out', async () => {
+    const drive = new GDriveManager(dir, undefined, '/no/helper');
+    drive.saveConfig({ clientId: 'client', clientSecret: 'secret' });
+    const inner = drive as unknown as { exchangeCode: (code: string, state: string) => Promise<string>; getAccessToken: () => Promise<string>; state: { config: { expiresAt?: number; refreshToken?: string } } };
+    forms = [];
+    const signIn = async (as: string, code = 'c0de') => {
+      email = as;
+      return inner.exchangeCode(code, new URL(drive.startAuthUrl()).searchParams.get('state')!);
+    };
+    expect(await signIn('a@example.com')).toBe('a@example.com');
+    expect(Object.fromEntries(forms[0]!)).toMatchObject({ client_id: 'client', client_secret: 'secret', code: 'c0de', grant_type: 'authorization_code', code_verifier: expect.stringMatching(/^[\w-]{43}$/) as string });
+    await signIn('b@example.com');
+    expect(drive.getPublicState()).toMatchObject({ accountEmail: 'b@example.com', quotaUsageBytes: 5, quotaLimitBytes: 100, accounts: [{ email: 'a@example.com' }, { email: 'b@example.com', active: true }] });
+    drive.startAuthUrl();
+    await expect(inner.exchangeCode('c0de', 'other')).rejects.toThrow('state mismatch');
+    await expect(signIn('c@example.com', 'bad')).rejects.toThrow('Malformed auth code.');
+
+    drive.switchAccount('a@example.com');
+    expect(inner.state.config.refreshToken).toBe('refresh of a@example.com');
+    inner.state.config.expiresAt = 1;
+    expect(await inner.getAccessToken()).toBe('tok');
+    expect(Object.fromEntries(forms.at(-1)!)).toEqual({ client_id: 'client', client_secret: 'secret', grant_type: 'refresh_token', refresh_token: 'refresh of a@example.com' });
+    // what is saved survives a restart
+    expect(new GDriveManager(dir, undefined, '/no/helper').getPublicState()).toMatchObject({ accountEmail: 'a@example.com', accounts: [{}, {}] });
+
+    expect(drive.removeAccount('a@example.com')).toMatchObject({ accountEmail: 'b@example.com', accounts: [{ email: 'b@example.com' }] });
+    expect(drive.logout()).toMatchObject({ authenticated: false, accounts: [] });
+    for (let i = 0; i < 60 && forms.filter((f) => f.has('token')).length < 2; i++) await new Promise((r) => setTimeout(r, 50));
+    expect(forms.flatMap((f) => f.getAll('token')).sort()).toEqual(['refresh of a@example.com', 'refresh of b@example.com']);
     drive.stop();
   });
 });

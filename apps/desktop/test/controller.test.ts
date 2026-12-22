@@ -290,12 +290,15 @@ describe('AppController', () => {
   it('shared clipboard: newly copied text reaches the other device, and does not echo back', async () => {
     const A = await make('a', { clipboardSync: true });
     const B = await make('b', { clipboardSync: true });
+    B.p.writeClipboard = (t) => {
+      B.p.clip.push(t);
+      B.p.clipboardText = t; // a real clipboard holds it at once: B must not send it back
+    };
     await pair(A.c, B.c);
     A.p.clipboardText = 'already there';
     await sleep(1500); // the first look only takes note
     A.p.clipboardText = 'copied on A';
     await until(() => B.p.clip.includes('copied on A'), 15_000);
-    B.p.clipboardText = 'copied on A'; // B's clipboard now holds it: B must not send it back
     await sleep(2500);
     expect(A.p.clip).toEqual([]);
     expect(B.p.clip).not.toContain('already there');

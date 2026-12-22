@@ -2,7 +2,8 @@
 //! that resume. A transfer runs here as a job; the app keeps the queue and follows a job with `driveWait`,
 //! which answers when something changed (so the session address is saved and progress shows).
 //!
-//! Methods (`call`): driveStart, driveWait, driveStop, driveList, driveFolder, driveTrash, driveHash.
+//! Methods (`call`): driveStart, driveWait, driveStop, driveList, driveFolder, driveTrash, driveHash,
+//! and those of drive_auth.rs (accounts and sign-in).
 
 use anyhow::{anyhow, bail, Context, Result};
 use bytes::Bytes;
@@ -32,7 +33,7 @@ const TRIES: u32 = 6;
 const FIELDS: &str = "id,md5Checksum,sha256Checksum";
 
 /// Where Drive is; a test points it at a server on this computer.
-fn base() -> &'static Mutex<String> {
+pub(crate) fn base() -> &'static Mutex<String> {
     static B: OnceLock<Mutex<String>> = OnceLock::new();
     B.get_or_init(|| Mutex::new("https://www.googleapis.com".into()))
 }
@@ -45,7 +46,7 @@ fn upload_api(path: &str) -> String {
     format!("{}/upload/drive/v3/{path}", base().lock().unwrap())
 }
 
-fn enc(s: &str) -> String {
+pub(crate) fn enc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
@@ -61,7 +62,7 @@ fn enc(s: &str) -> String {
 
 /// Why a transfer ended: the app retries `network` by itself, waits for the disk on `file`, and so on.
 #[derive(Debug)]
-struct Fail {
+pub(crate) struct Fail {
     kind: &'static str,
     message: String,
     status: Option<u16>,
@@ -115,8 +116,8 @@ fn idle() -> &'static Mutex<HashMap<String, Vec<(Conn, Instant)>>> {
     I.get_or_init(Default::default)
 }
 
-struct Resp {
-    status: u16,
+pub(crate) struct Resp {
+    pub(crate) status: u16,
     headers: HeaderMap,
     body: Incoming,
     back: Option<(String, Conn)>,
@@ -154,7 +155,7 @@ impl Resp {
         }
     }
 
-    async fn text(&mut self) -> Result<Vec<u8>, Fail> {
+    pub(crate) async fn text(&mut self) -> Result<Vec<u8>, Fail> {
         let mut out = Vec::new();
         while let Some(b) = self.next().await? {
             if out.len() + b.len() > 64 << 20 {
@@ -218,7 +219,7 @@ async fn handshake<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Sen
     Ok(c)
 }
 
-async fn send(method: &str, url: &str, headers: &[(&str, &str)], body: Bytes) -> Result<Resp, Fail> {
+pub(crate) async fn send(method: &str, url: &str, headers: &[(&str, &str)], body: Bytes) -> Result<Resp, Fail> {
     let u = url::Url::parse(url).map_err(net)?;
     let origin = u.origin().ascii_serialization();
     let target = &u[url::Position::BeforePath..url::Position::AfterQuery];
@@ -323,11 +324,11 @@ fn jobs() -> &'static Mutex<HashMap<u64, Arc<Job>>> {
     J.get_or_init(Default::default)
 }
 
-fn text<'a>(a: &'a Value, k: &str) -> Option<&'a str> {
+pub(crate) fn text<'a>(a: &'a Value, k: &str) -> Option<&'a str> {
     a.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 
-fn need<'a>(a: &'a Value, k: &str) -> Result<&'a str> {
+pub(crate) fn need<'a>(a: &'a Value, k: &str) -> Result<&'a str> {
     text(a, k).with_context(|| format!("missing {k}"))
 }
 
@@ -834,7 +835,7 @@ fn quoted(text: &str) -> String {
 }
 
 /// A request without a job, tried again while Drive is busy.
-async fn ask(method: &str, url: &str, token: &str, body: Option<Value>, what: &str) -> Result<Value, Fail> {
+pub(crate) async fn ask(method: &str, url: &str, token: &str, body: Option<Value>, what: &str) -> Result<Value, Fail> {
     let auth = format!("Bearer {token}");
     let mut h = vec![("authorization", auth.as_str())];
     if body.is_some() {
@@ -941,6 +942,9 @@ async fn hashes(a: &Value) -> Result<Value> {
 }
 
 pub async fn call(m: &str, a: &Value) -> Result<Value> {
+    if let Some(r) = crate::drive_auth::call(m, a).await {
+        return r;
+    }
     match m {
         "driveStart" => start(a.clone()),
         "driveWait" => wait(a).await,

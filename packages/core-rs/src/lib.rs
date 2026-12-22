@@ -10,7 +10,11 @@ pub mod appfiles;
 pub mod books;
 pub mod book;
 pub mod drive;
+pub mod drive_auth;
+#[cfg(feature = "node")]
+pub mod drive_queue;
 pub mod qrshare;
+pub mod settings;
 pub mod bt;
 pub mod canonical;
 pub mod discovery;
@@ -1019,6 +1023,9 @@ pub fn dispatch(req: &Value) -> Result<Value> {
         // The app's transfer rows and received history (book.rs)
         "bookOpen" => book::open(req)?,
         "book" => book::call(req)?,
+        "settings" => settings::call(req)?,
+        #[cfg(feature = "node")]
+        "driveQueue" => drive_queue::call(req)?,
         // Android calls this from its own worker threads; the desktop uses callAsync
         "qrshare" => runtime().block_on(qrshare::call(s(req, "method")?, req.get("args").unwrap_or(&Value::Null)))?,
         "drive" => runtime().block_on(drive::call(s(req, "method")?, req.get("args").unwrap_or(&Value::Null)))?,
@@ -1645,7 +1652,8 @@ unsafe fn tsfn_arg(env: Env, info: CallbackInfo, want: usize) -> Result<(Vec<JsV
 
 unsafe fn string_arg(env: Env, value: JsValue) -> Result<String> {
     let mut size = 0usize;
-    if napi_get_value_string_utf8(env, value, ptr::null_mut(), 0, &mut size) != 0 || size > 16 * 1024 * 1024 {
+    // a Google Drive queue of 60,000 files is saved in one request of 20 MB, so that it is saved whole or not at all
+    if napi_get_value_string_utf8(env, value, ptr::null_mut(), 0, &mut size) != 0 || size > 256 * 1024 * 1024 {
         bail!("invalid core request");
     }
     let mut buf = vec![0u8; size + 1];
@@ -1711,23 +1719,15 @@ extern "C" fn on_event(env: Env, info: CallbackInfo) -> JsValue {
 
 extern "C" fn call(env: Env, info: CallbackInfo) -> JsValue {
     let response = reply(|| {
-        let (mut argc, mut value, mut size) = (1usize, ptr::null_mut(), 0usize);
+        let (mut argc, mut value) = (1usize, ptr::null_mut());
         // Node-API owns env, info and value for the duration of this callback.
-        unsafe {
-            if napi_get_cb_info(env, info, &mut argc, &mut value, ptr::null_mut(), ptr::null_mut()) != 0
-                || argc != 1
-                || napi_get_value_string_utf8(env, value, ptr::null_mut(), 0, &mut size) != 0
-                || size > 16 * 1024 * 1024
-            {
+        let request = unsafe {
+            if napi_get_cb_info(env, info, &mut argc, &mut value, ptr::null_mut(), ptr::null_mut()) != 0 || argc != 1 {
                 bail!("invalid core request");
             }
-            let mut buf = vec![0u8; size + 1];
-            let mut read = 0;
-            if napi_get_value_string_utf8(env, value, buf.as_mut_ptr().cast(), buf.len(), &mut read) != 0 || read != size {
-                bail!("cannot read core request");
-            }
-            dispatch(&serde_json::from_slice(&buf[..read]).context("core request is not JSON")?)
-        }
+            string_arg(env, value)?
+        };
+        dispatch(&serde_json::from_str(&request).context("core request is not JSON")?)
     });
     let mut result = ptr::null_mut();
     // Node copies the string before this returns.
