@@ -32,7 +32,7 @@ import org.junit.rules.TemporaryFolder;
 public class BtStreamInteropTest {
     @Rule public TemporaryFolder tmp = new TemporaryFolder();
 
-    static final String PC = String.join("\n",
+    public static final String PC = String.join("\n",
             "import * as readline from 'node:readline';",
             "import { createServer } from 'node:net';",
             "const { Engine } = await import(process.env.CORE + 'engine.ts');",

@@ -67,6 +67,7 @@ struct BtState {
     quiet: Arc<AtomicBool>,
     on_conn: Arc<Mutex<Option<crate::bt::OnConn>>>,
     connected: Arc<Mutex<Option<ConnectedCb>>>,
+    stopping: Stopping,
 }
 
 /// The app's Bluetooth radio (RFCOMM), reached through the request bridge: each connection is a
@@ -76,7 +77,14 @@ struct JsRadio {
     quiet: Arc<AtomicBool>,
     on_conn: Arc<Mutex<Option<crate::bt::OnConn>>>,
     connected: Arc<Mutex<Option<ConnectedCb>>>,
+    stopping: Stopping,
 }
+
+/// The app is still closing its listening socket: a new one must wait for that.
+type Stopping = Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>;
+
+/// What an RFCOMM pipe may hold: the radio takes some 200 KB/s, and what waits here cannot be overtaken.
+const RADIO_BUFFER: usize = 8 * 1024;
 
 impl crate::bt::BtPlatform for JsRadio {
     fn bonded(&self) -> BoxFut<'static, Result<Vec<crate::bt::BtBonded>>> {
@@ -99,6 +107,7 @@ impl crate::bt::BtPlatform for JsRadio {
             }
             let s = crate::jsbridge::connected(&token, rx, Duration::from_secs(10)).await?;
             let _ = s.set_nodelay(true);
+            crate::jsbridge::small_send_buffer(&s, RADIO_BUFFER);
             Ok(Box::new(s) as crate::bt::BoxIo)
         })
     }
@@ -116,9 +125,10 @@ impl crate::bt::BtPlatform for JsRadio {
         self.on_conn.lock().unwrap().take();
         self.connected.lock().unwrap().take();
         let ask = self.ask.clone();
-        crate::runtime().spawn(async move {
+        let job = crate::runtime().spawn(async move {
             let _ = crate::jsbridge::ask(&ask, json!({ "op": "btStop" }), Duration::from_secs(5)).await;
         });
+        *self.stopping.lock().unwrap() = Some(job);
     }
 
     fn quiet(&self) -> bool {
@@ -3929,7 +3939,11 @@ impl Engine {
 
     async fn start_bt(&self, b: &Value, port: u16) {
         let Some(ask) = self.requester() else { return };
-        let radio = Arc::new(JsRadio { ask, quiet: self.bt.quiet.clone(), on_conn: self.bt.on_conn.clone(), connected: self.bt.connected.clone() });
+        let stopping = self.bt.stopping.lock().unwrap().take();
+        if let Some(j) = stopping {
+            let _ = j.await;
+        }
+        let radio = Arc::new(JsRadio { ask, quiet: self.bt.quiet.clone(), on_conn: self.bt.on_conn.clone(), connected: self.bt.connected.clone(), stopping: self.bt.stopping.clone() });
         let ms = |k: &str| b[k].as_u64().map(Duration::from_millis);
         let (m1, m2, m3, m4) = (self.me.clone(), self.me.clone(), self.me.clone(), self.me.clone());
         let links = BtLinks::new(crate::bt::BtLinksOptions {
@@ -3949,6 +3963,7 @@ impl Engine {
                 None => Some(Duration::from_secs(30)),
             },
             ping: ms("pingMs").unwrap_or(Duration::from_secs(15)),
+            fill: b["fill"] == true,
             on_event: Arc::new(move |ev: Value| {
                 let Some(e) = m4.upgrade() else { return };
                 let id = ev["deviceId"].as_str().unwrap_or_default().to_string();
@@ -3967,6 +3982,19 @@ impl Engine {
         }
     }
 
+    /// Bluetooth turned on or off, or the app may now use it: drops the links and starts them again.
+    pub async fn restart_bluetooth(&self) {
+        let _g = self.life.lock().await;
+        let port = self.running.lock().unwrap().as_ref().map(|r| r.port);
+        let links = self.bt.links.lock().unwrap().take();
+        if let Some(l) = links {
+            l.stop();
+        }
+        if let (Some(port), Some(b)) = (port, self.opts.bt.clone()) {
+            self.start_bt(&b, port).await;
+        }
+    }
+
     /// An incoming RFCOMM connection the app accepted: it joins its socket to the pipe returned.
     pub fn bt_incoming(&self, address: &str) -> Value {
         let (token, rx) = crate::jsbridge::expect();
@@ -3974,6 +4002,7 @@ impl Engine {
         crate::runtime().spawn(async move {
             if let Ok(s) = crate::jsbridge::connected(&t, rx, Duration::from_secs(10)).await {
                 let _ = s.set_nodelay(true);
+                crate::jsbridge::small_send_buffer(&s, RADIO_BUFFER);
                 let f = on_conn.lock().unwrap().clone();
                 if let Some(f) = f {
                     f(Box::new(s), address);
@@ -4244,6 +4273,104 @@ impl Engine {
         let res = tokio::time::timeout(Duration::from_secs(30 * 60), send.send_request(req)).await;
         driver.abort();
         Ok(res.map_err(|_| anyhow!("request timed out"))??.status().as_u16())
+    }
+}
+
+impl Engine {
+    /// Opens a live stream to a paired device's stream handler, on the LAN or a Bluetooth link: a GET
+    /// (its body comes out of the pipe) or, with `content_type`, a POST (what the app writes to the pipe
+    /// goes as the body until the app closes it). `{status}` alone when a GET is refused, else also
+    /// `{token, port}` of the pipe and `localPort`, which `bt_backlog` takes.
+    pub async fn stream_open(&self, query: &str, path: &str, content_type: Option<&str>) -> Result<Value> {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+        if path.bytes().chain(content_type.unwrap_or_default().bytes()).any(|b| b.is_ascii_control()) || path.contains(' ') {
+            bail!("bad stream path");
+        }
+        let (_, route, t) = self.direct_route(query).await?;
+        let (host, port) = match route {
+            Route::Lan(h, p) => (h, p),
+            Route::Bt(..) if path.split(['/', '?']).next() == Some("camera") => bail!("Camera needs Wi-Fi or a hotspot - this device is connected over Bluetooth."),
+            // the link's priority lane: a file transfer does not starve it
+            Route::Bt(normal, priority) => ("127.0.0.1".to_string(), if priority > 0 { priority } else { normal }),
+            _ => bail!("That device is not on this network or a Bluetooth link: live sound and camera need one."),
+        };
+        let tls = crate::tls::connect_pinned(&host, port, crate::tls::client_config(&self.id)?, &t.device_id, Duration::from_secs(5)).await?;
+        let local_port = tls.get_ref().0.local_addr()?.port();
+        let mut tls = tokio::io::BufReader::new(tls);
+        let head = match content_type {
+            // HTTP/1.0: the body is never chunked
+            None => format!("GET /mesh/v1/stream/{path} HTTP/1.0\r\nHost: meshdrop\r\n\r\n"),
+            Some(ct) => format!("POST /mesh/v1/stream/{path} HTTP/1.1\r\nHost: meshdrop\r\nContent-Type: {ct}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"),
+        };
+        tls.write_all(head.as_bytes()).await?;
+        tls.flush().await?;
+        if content_type.is_none() {
+            let answer = async {
+                let mut head = Vec::new();
+                loop {
+                    let from = head.len();
+                    let n = (&mut tls).take((MAX_STREAM_HEAD - from) as u64).read_until(b'\n', &mut head).await?;
+                    if n == 0 {
+                        bail!("The device closed the stream.");
+                    }
+                    if matches!(&head[from..], b"\r\n" | b"\n") {
+                        return Ok(std::str::from_utf8(&head).ok().and_then(|h| h.split_whitespace().nth(1)?.parse::<u16>().ok()).unwrap_or(0));
+                    }
+                }
+            };
+            let status = tokio::time::timeout(Duration::from_secs(30), answer).await.map_err(|_| anyhow!("request timed out"))??;
+            if status != 200 {
+                return Ok(json!({ "status": status }));
+            }
+        }
+        let (token, conn) = crate::jsbridge::expect();
+        let out = json!({ "status": 200, "token": token, "port": crate::jsbridge::port(), "localPort": local_port });
+        let sending = content_type.is_some();
+        tokio::spawn(async move {
+            let Ok(mut pipe) = crate::jsbridge::connected(&token, conn, Duration::from_secs(10)).await else { return };
+            crate::jsbridge::small_send_buffer(&pipe, 64 * 1024);
+            let (mut up, mut down) = (vec![0u8; 16 * 1024], vec![0u8; 16 * 1024]);
+            loop {
+                tokio::select! {
+                    r = pipe.read(&mut up) => match r {
+                        Ok(n) if n > 0 => {
+                            if !sending {
+                                continue;
+                            }
+                            let mut chunk = format!("{n:x}\r\n").into_bytes();
+                            chunk.extend_from_slice(&up[..n]);
+                            chunk.extend_from_slice(b"\r\n");
+                            if tls.write_all(&chunk).await.is_err() || tls.flush().await.is_err() {
+                                return;
+                            }
+                        }
+                        // the app ended it
+                        _ => break,
+                    },
+                    r = tls.read(&mut down) => match r {
+                        // the answer to a POST says nothing the app needs
+                        Ok(n) if n > 0 => {
+                            if !sending && pipe.write_all(&down[..n]).await.is_err() {
+                                break;
+                            }
+                        }
+                        _ => {
+                            let _ = pipe.shutdown().await;
+                            return;
+                        }
+                    },
+                }
+            }
+            let end = async {
+                if sending && tls.write_all(b"0\r\n\r\n").await.is_ok() && tls.flush().await.is_ok() {
+                    // let the last of it arrive: closing at once could reset the connection under it
+                    while matches!(tls.read(&mut down).await, Ok(n) if n > 0) {}
+                }
+                let _ = tls.shutdown().await;
+            };
+            let _ = tokio::time::timeout(Duration::from_secs(5), end).await;
+        });
+        Ok(out)
     }
 }
 

@@ -122,7 +122,7 @@ public class RustEngineTest {
     }
 
     @Test
-    public void keepsSettingsAndRefusesWhatItCannotDo() throws Exception {
+    public void keepsSettings() throws Exception {
         try (RustEngine rust = RustEngine.create(cfg(tmp(), "rust"))) {
             rust.start();
             assertTrue(rust.receiving());
@@ -132,9 +132,5 @@ public class RustEngineTest {
             rust.setLinkPolicy(new LinkPolicy(true, false, Collections.singletonMap(dev, LinkPolicy.WIFI)));
             assertEquals(LinkPolicy.WIFI, rust.linkPolicy().deviceLinks.get(dev));
         }
-        EngineConfig bt = cfg(tmp(), "bt");
-        bt.bt = (io.github.hafijbge.meshdrop.engine.bt.BtPlatform) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[] {io.github.hafijbge.meshdrop.engine.bt.BtPlatform.class}, (x, m, args) -> null);
-        assertThrows(IOException.class, () -> RustEngine.create(bt));
     }
 }

@@ -836,6 +836,8 @@ pub struct BtLinksOptions {
     /// Background policy pass interval; None: only on tick().
     pub tick: Option<Duration>,
     pub ping: Duration,
+    /// See `LinkOptions::fill`.
+    pub fill: bool,
     /// up {deviceId}, down {deviceId}.
     pub on_event: Arc<dyn Fn(Value) + Send + Sync>,
 }
@@ -1215,6 +1217,7 @@ impl BtLinks {
             return None;
         }
         let mut lo = LinkOptions::new(dialer, &self.o.self_id, self.o.mesh_port.clone());
+        lo.fill = self.o.fill;
         lo.ping = self.o.ping;
         let l = BtLink::start(conn, lo);
         let peer = match tokio::time::timeout(Duration::from_secs(15), l.ready()).await {

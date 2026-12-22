@@ -1354,6 +1354,7 @@ pub fn dispatch(req: &Value) -> Result<Value> {
                 connected_delay: ms("connectedDelayMs", 3000),
                 idle: ms("idleMs", 60_000),
                 tick: req.get("tickMs").and_then(Value::as_u64).filter(|t| *t > 0).map(std::time::Duration::from_millis),
+                fill: false,
                 ping: ms("pingMs", 15_000),
                 on_event: Arc::new(move |e| sink.lock().unwrap().push(e)),
             });

@@ -37,10 +37,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * The Java {@link Engine}'s API on the Rust core, method by method (Phase 7 of CORE_RUST_PLAN.md).
- * Here so far: lifecycle, identity, devices, pairing, sending with the outbox, receiving, link policy
- * and app messages. It opens the same home folder as {@link Engine}. The identity key stays sealed by
- * the KeyVault: it is opened here and handed to the core in memory. Bluetooth, which the core cannot
- * do yet on Android, is refused at creation instead of being left out silently. Not used by the app yet.
+ * It opens the same home folder as {@link Engine}. The identity key stays sealed by the KeyVault: it is
+ * opened here and handed to the core in memory. Not used by the app yet.
  */
 public final class RustEngine implements Closeable {
     private final EngineConfig cfg;
@@ -66,12 +64,12 @@ public final class RustEngine implements Closeable {
         this.port = cfg.port;
         core.setListener(this::onEvent);
         core.setFiles(new AppFiles(cfg.sink, cfg.resolver, cfg.syncFolders, this::touch));
+        if (cfg.bt != null) core.setRadio(new AppRadio(cfg.bt, core));
     }
 
     /** Loads (or creates) the identity under cfg.home. Opens no sockets: call start(). */
     public static RustEngine create(EngineConfig cfg) throws IOException {
         boolean folder = cfg.sink instanceof DirectorySink;
-        if (cfg.bt != null) throw new IOException("the Rust engine has no Bluetooth on Android yet");
         if (!cfg.home.isDirectory() && !cfg.home.mkdirs()) throw new IOException("cannot create " + cfg.home);
         Identity id = Identity.loadOrCreate(cfg.home, cfg.vault);
         Base64.Encoder b64 = Base64.getEncoder();
@@ -97,7 +95,14 @@ public final class RustEngine implements Closeable {
                 "cliPoll", false,
                 "guest", cfg.guestPort < 0 ? (Object) false : RustCore.args("port", (long) cfg.guestPort),
                 "localsend", false);
-        return new RustEngine(cfg, id, RustEngineCore.create(opts));
+        if (cfg.bt != null) {
+            List<Object> dials = new ArrayList<>();
+            for (long ms : cfg.btBackoffMs) dials.add(ms);
+            opts.put("bt", RustCore.args("tickMs", cfg.btTickMs, "idleMs", cfg.btIdleMs, "backoffMs", dials, "pingMs", cfg.btPingMs, "dialTimeoutMs", cfg.btDialTimeoutMs, "fill", true));
+        }
+        RustEngine e = new RustEngine(cfg, id, RustEngineCore.create(opts));
+        e.setLinkPolicy(cfg.btPolicy);
+        return e;
     }
 
     // ---- lifecycle ------------------------------------------------------------------------------
@@ -129,6 +134,7 @@ public final class RustEngine implements Closeable {
             // stopped already
         }
         started = false;
+        if (cfg.bt != null) cfg.bt.stop(); // the core asks for it too, but close() may come first
         sends.shutdown();
         ticker.shutdownNow();
         idleNow();
@@ -402,16 +408,8 @@ public final class RustEngine implements Closeable {
 
     private CompletableFuture<List<SendResult>> sending(java.util.concurrent.Callable<Object> job) {
         CompletableFuture<List<SendResult>> f = new CompletableFuture<>();
-        synchronized (act) {
-            activeSends++;
-        }
-        touch();
-        Runnable ended = () -> {
-            synchronized (act) {
-                activeSends--;
-                lastActivity = System.currentTimeMillis();
-            }
-        };
+        sendStarted();
+        Runnable ended = this::sendEnded;
         try {
             sends.execute(() -> {
                 try {
@@ -630,6 +628,20 @@ public final class RustEngine implements Closeable {
         notifyBusy(true);
     }
 
+    private void sendStarted() {
+        synchronized (act) {
+            activeSends++;
+        }
+        touch();
+    }
+
+    private void sendEnded() {
+        synchronized (act) {
+            activeSends--;
+            lastActivity = System.currentTimeMillis();
+        }
+    }
+
     private void activityTick() {
         synchronized (act) {
             if (!busy || activeSends > 0 || System.currentTimeMillis() - lastActivity < cfg.activityIdleMs) return;
@@ -688,6 +700,84 @@ public final class RustEngine implements Closeable {
         return (String) quick("linkMode", RustCore.args("deviceId", deviceId));
     }
 
+    /** Bluetooth turned on or off, or the app may now use it: drops the links and starts them again. */
+    public void restartBluetooth() {
+        quick("restartBluetooth", null);
+    }
+
+    /** Whether the device is reached over Bluetooth right now (live sound picks Opus then). May dial. */
+    public boolean viaBluetooth(String deviceId) {
+        try {
+            return Boolean.TRUE.equals(core.call("viaBluetooth", RustCore.args("deviceId", deviceId)));
+        } catch (RustCore.CoreException e) {
+            throw unknown(deviceId, e);
+        } catch (IOException e) {
+            throw new IllegalStateException(e.getMessage(), e);
+        }
+    }
+
+    /** The Bluetooth address last used for a device, or null. */
+    public String btAddress(String deviceId) {
+        try {
+            return (String) core.call("btAddress", RustCore.args("deviceId", deviceId));
+        } catch (IOException e) {
+            return null; // not paired
+        }
+    }
+
+    /**
+     * Bytes of a Bluetooth stream (by its Stream.localPort()) the device has not taken yet, or -1 when
+     * the stream does not go over a Bluetooth link to it.
+     */
+    public long btBacklog(String deviceId, int localPort) {
+        try {
+            Object n = core.call("btBacklog", RustCore.args("deviceId", deviceId, "port", (long) localPort));
+            return n instanceof Number ? ((Number) n).longValue() : -1;
+        } catch (IOException e) {
+            return -1;
+        }
+    }
+
+    /** Devices with a Bluetooth link up now. */
+    public List<String> btLinked() {
+        List<String> out = new ArrayList<>();
+        for (Object x : (List<?>) quick("btLinked", null)) out.add((String) x);
+        return out;
+    }
+
+    // ---- live streams ---------------------------------------------------------------------------
+
+    private static final int STREAM_BUFFER = 64 * 1024;
+
+    /** GET /mesh/v1/stream/<path>: the body as it comes. */
+    public Engine.Stream streamFrom(String deviceId, String path) throws IOException {
+        Map<?, ?> r = (Map<?, ?>) core.call("streamOpen", RustCore.args("deviceId", deviceId, "path", path));
+        long code = num(r, "status");
+        if (code != 200) throw new IOException(code == 403 ? "That PC does not allow this device: tick it on the PC (More > Remote)." : "The PC refused (" + code + ").");
+        return stream(r, false);
+    }
+
+    /** POST /mesh/v1/stream/<path>: what is written to `out` goes until close(). */
+    public Engine.Stream streamTo(String deviceId, String path, String contentType) throws IOException {
+        return stream((Map<?, ?>) core.call("streamOpen", RustCore.args("deviceId", deviceId, "path", path, "contentType", contentType)), true);
+    }
+
+    /** A live stream holds the wake and Wi-Fi locks like a send: Wi-Fi power save stalls sound and frames. */
+    private Engine.Stream stream(Map<?, ?> r, boolean out) throws IOException {
+        java.net.Socket s = AppRadio.pipe(r.get("port"), r.get("token"), STREAM_BUFFER);
+        try {
+            if (!out) s.setSoTimeout(30_000);
+            Engine.Stream x = new Engine.Stream(s, (int) num(r, "localPort"), s.getInputStream(), out ? s.getOutputStream() : null, this::sendEnded);
+            sendStarted();
+            return x;
+        } catch (IOException e) {
+            s.close();
+            throw e;
+        }
+    }
+
+    // ---- app messages ---------------------------------------------------------------------------
+
     public void setAppHandler(RustEngineCore.AppHandler h) throws IOException {
         core.setAppHandler(h == null ? null : (peer, msg) -> {
             touch();
@@ -698,6 +788,7 @@ public final class RustEngine implements Closeable {
     /** One app message to a device: {status, body}. */
     @SuppressWarnings("unchecked")
     public Map<String, Object> appSend(String deviceId, Map<String, Object> msg, int timeoutMs) throws IOException {
+        touch(); // remote input is live: the locks keep Wi-Fi power save from delaying the next message
         return (Map<String, Object>) core.call("appSend", RustCore.args("deviceId", deviceId, "msg", msg, "timeoutMs", (long) timeoutMs));
     }
 

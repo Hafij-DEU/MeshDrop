@@ -316,6 +316,11 @@ pub async fn call(req: Value) -> Result<Value> {
         }
         "appSend" => e.app_send(str_arg(a, "deviceId")?, a.get("msg").unwrap_or(&Value::Null), std::time::Duration::from_millis(a.get("timeoutMs").and_then(Value::as_u64).unwrap_or(10_000))).await?,
         "streamPost" => json!(e.stream_post(str_arg(a, "deviceId")?, str_arg(a, "path")?, str_arg(a, "contentType")?, str_arg(a, "token")?).await?),
+        "streamOpen" => e.stream_open(str_arg(a, "deviceId")?, str_arg(a, "path")?, a.get("contentType").and_then(Value::as_str)).await?,
+        "restartBluetooth" => {
+            e.restart_bluetooth().await;
+            Value::Null
+        }
         "lanHost" => json!(e.lan_host(str_arg(a, "deviceId")?).await?),
         "setLanAddrs" => {
             let addrs = a.get("addrs").and_then(Value::as_array).map(|v| v.iter().filter_map(|x| Some(crate::mesh::Addr { host: x["host"].as_str()?.into(), port: x["port"].as_u64()? as u16 })).collect());

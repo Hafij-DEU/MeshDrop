@@ -24,7 +24,7 @@ public final class RustEngineCore implements Closeable {
         Map<String, Object> handle(String peer, Object msg) throws Exception;
     }
 
-    /** Answers the core's requests about files only the app can reach (core-rs appfiles.rs). */
+    /** Answers the core's requests about what only the app can reach: files (core-rs appfiles.rs), the Bluetooth radio. */
     interface Files {
         Object answer(String op, Map<?, ?> request) throws Exception;
     }
@@ -36,6 +36,7 @@ public final class RustEngineCore implements Closeable {
     private volatile Listener listener;
     private volatile AppHandler appHandler;
     private volatile Files files;
+    private volatile Files radio;
     private volatile boolean closed;
 
     private static Thread daemon(Runnable r, String name) {
@@ -80,6 +81,10 @@ public final class RustEngineCore implements Closeable {
 
     void setFiles(Files f) {
         files = f;
+    }
+
+    void setRadio(Files f) {
+        radio = f;
     }
 
     public void start() throws IOException {
@@ -127,6 +132,8 @@ public final class RustEngineCore implements Closeable {
                 reply.put("value", h == null ? notFound : h.handle((String) q.get("peer"), q.get("msg")));
             } else if (files != null && (op.startsWith("inbox") || op.startsWith("src") || op.startsWith("sync"))) {
                 reply.put("value", files.answer(op, q));
+            } else if (radio != null && op.startsWith("bt")) {
+                reply.put("value", radio.answer(op, q));
             } else throw new IOException("not supported on Android yet: " + op);
         } catch (Exception e) {
             reply.put("error", String.valueOf(e.getMessage()));

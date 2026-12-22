@@ -64,9 +64,9 @@ public class BtLinksTest {
     }
 
     /** Radios in range of each other. */
-    static final class Air {
+    public static final class Air {
         final Map<String, FakeRadio> radios = new ConcurrentHashMap<>();
-        final AtomicInteger dials = new AtomicInteger();
+        public final AtomicInteger dials = new AtomicInteger();
     }
 
     static final class SocketConn implements BtPlatform.Conn {
@@ -92,16 +92,20 @@ public class BtLinksTest {
         }
     }
 
-    static final class FakeRadio implements BtPlatform {
+    public static final class FakeRadio implements BtPlatform {
         final Air air;
         final String address;
         volatile Acceptor onConn;
-        volatile boolean away;
+        public volatile boolean away;
 
-        FakeRadio(Air air, String address) {
+        public FakeRadio(Air air, String address) {
             this.air = air;
             this.address = address;
             air.radios.put(address, this);
+        }
+
+        public boolean listening() {
+            return onConn != null;
         }
 
         @Override

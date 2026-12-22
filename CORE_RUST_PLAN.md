@@ -471,7 +471,15 @@ Each item is done when its vector file passes and a cross-check against the Type
 - **Not tested yet:** the descriptor path (`detachFd`) and MediaStore need a phone; the JVM tests answer with paths.
 - **To decide at the switch:** half-received files of the Java engine (`<home>/inbox-state`) are not taken over. The sender starts those again.
 - **Not offered by the core:** `probeDirectoryAddrs` (a test switch) and `guestPort()`.
-- **Next:** live streams, then Bluetooth.
+
+**Status: Phase 7 Android, session 4 (live streams and Bluetooth).** `RustEngine.java` now covers everything the app calls. The app still runs the Java engine.
+- **Live streams:** `streamOpen` connects in the core and hands the app a loopback pipe (`streamFrom`, `streamTo`). Over Bluetooth it takes the link's priority lane, and the camera is refused there.
+- **Bluetooth:** the core runs the links (`bt.rs`, as on the desktop). `engine/rust/AppRadio.java` answers `btBonded`, `btDial`, `btListen` and `btStop` from `BtPlatform`, and pumps each RFCOMM socket to a loopback pipe. The phone's `fill` frames are on.
+- **`restartBluetooth`:** the core waits until the app has closed its old listening socket before it asks for a new one.
+- **Small pipe buffers (8 KB) for RFCOMM, on the core's side for the desktop too:** a loopback socket holds up to 3.8 MB by default. On a 200 KB/s radio that is about 20 s of file data ahead of live sound. With small buffers a stream starts and ends in about 0.5 s beside a running file.
+- **Tests:** `RustEngineLiveTest`, against Node and Java engines with a faked radio.
+- **Not tested yet:** a real RFCOMM socket and real sound need the phone.
+- **Next:** the app logic (`engine/app`), which needs one interface that both engines fit.
 
 ---
 
@@ -488,4 +496,4 @@ Each item is done when its vector file passes and a cross-check against the Type
 3. Phase 2 TLS and the receive side.
 
 To start, say:
-> **"Do the kvm/remote/controller moves of Phase 6 in `CORE_RUST_PLAN.md`"** (fsdav is done)
+> **"Do Phase 7 session 5 in `CORE_RUST_PLAN.md`: the Android app logic"**

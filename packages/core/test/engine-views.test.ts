@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -141,7 +141,10 @@ describe('auto-resume', () => {
     writeFileSync(f, randomBytes(64 * 1024 * 1024));
     const p = A.e.send([B.e.identity.deviceId.slice(0, 8)], [{ kind: 'file', srcPath: f }]);
     await until(() => A.events.some((x) => x.source === 'sender' && x.type === 'progress'));
-    writeFileSync(f, randomBytes(64 * 1024 * 1024)); // changed under the sender
+    // changed under the sender, in place: rewriting it all can take longer than the send
+    const fd = openSync(f, 'r+');
+    writeSync(fd, randomBytes(16), 0, 16, 63 * 1024 * 1024);
+    closeSync(fd);
     utimesSync(f, new Date(), new Date(Date.now() + 5000));
     const [r] = await p;
     expect(r).toMatchObject({ status: 'failed', error: 'source-changed' });

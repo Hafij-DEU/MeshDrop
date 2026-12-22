@@ -23,7 +23,7 @@ import org.junit.rules.TemporaryFolder;
 public class StreamInteropTest {
     @Rule public TemporaryFolder tmp = new TemporaryFolder();
 
-    static final String PC = String.join("\n",
+    public static final String PC = String.join("\n",
             "import * as readline from 'node:readline';",
             "const { Engine } = await import(process.env.CORE + 'engine.ts');",
             "const e = await Engine.create({ home: process.argv[2], inbox: process.argv[2] + '/inbox', port: 0, discovery: false, alias: 'pc', hub: { ingressPort: 0 }, guest: false, localsend: false });",

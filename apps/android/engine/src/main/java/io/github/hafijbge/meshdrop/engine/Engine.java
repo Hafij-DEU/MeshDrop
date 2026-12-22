@@ -1598,11 +1598,14 @@ public final class Engine {
     public static final class Stream implements java.io.Closeable {
         public final java.io.InputStream in;
         public final java.io.OutputStream out;
-        private final javax.net.ssl.SSLSocket s;
+        private final java.io.Closeable s;
+        private final int localPort;
         private final java.util.concurrent.atomic.AtomicReference<Runnable> onClose;
 
-        Stream(javax.net.ssl.SSLSocket s, java.io.InputStream in, java.io.OutputStream out, Runnable onClose) {
+        /** `s`: the connection under it; `localPort`: that of the socket to the device. */
+        public Stream(java.io.Closeable s, int localPort, java.io.InputStream in, java.io.OutputStream out, Runnable onClose) {
             this.s = s;
+            this.localPort = localPort;
             this.in = in;
             this.out = out;
             this.onClose = new java.util.concurrent.atomic.AtomicReference<>(onClose);
@@ -1610,7 +1613,7 @@ public final class Engine {
 
         /** The local port of the stream's socket: over Bluetooth, what btBacklog() looks it up by. */
         public int localPort() {
-            return s.getLocalPort();
+            return localPort;
         }
 
         @Override
@@ -1695,7 +1698,7 @@ public final class Engine {
     /** A live stream holds the wake and Wi-Fi locks like a send: Wi-Fi power save stalls sound and frames. */
     private Stream liveStream(javax.net.ssl.SSLSocket s, java.io.InputStream in, java.io.OutputStream out) {
         sendStarted();
-        return new Stream(s, in, out, this::sendEnded);
+        return new Stream(s, s.getLocalPort(), in, out, this::sendEnded);
     }
 
     private static final byte[] CRLF = {'\r', '\n'};

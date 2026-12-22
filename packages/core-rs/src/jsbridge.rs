@@ -102,6 +102,12 @@ pub async fn connected(token: &str, rx: oneshot::Receiver<TcpStream>, timeout: D
     }
 }
 
+/// Keeps little of what is written to `s` waiting in the kernel. Loopback sockets hold megabytes, which
+/// hides a slow far end: a file already in there would go out before live sound.
+pub fn small_send_buffer(s: &TcpStream, bytes: usize) {
+    let _ = socket2::SockRef::from(s).set_send_buffer_size(bytes);
+}
+
 /// Asks the app `req` (an object with `op`) and awaits its answer.
 pub async fn ask(emit: &Emit, mut req: Value, timeout: Duration) -> Result<Value> {
     let b = bridge();
