@@ -23,6 +23,15 @@ function atOrBefore(a: string, b: string): boolean {
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.3-nightly.20261222.4',
+    changes: [
+      { page: 'Google Drive', kind: 'modified', text: 'Uploads, downloads and folder lists run in the Rust engine; an interrupted upload goes on from the byte Google already has.' },
+      { page: 'Google Drive', kind: 'modified', on: 'phone', text: 'With the Rust engine turned on, uploads and downloads run in it, and a download that does not match the file on Drive is refused.' },
+      { page: 'Android Desk', kind: 'modified', text: 'Text messages with several lines are shown whole.' },
+      { page: 'Share to Xiaomi', kind: 'modified', on: 'phone', text: 'With the Rust engine turned on, sending and receiving run in it.' },
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261222.3',
     changes: [
       { page: 'Network', kind: 'new', on: 'phone', text: 'Engine: try the new Rust engine, the one the PC app uses. It is off until you turn it on.' },
@@ -518,6 +527,16 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.3-nightly.20261222.4',
+    items: [
+      ['Improved', 'PC: Google Drive uploads, downloads and folder lists run in the Rust engine. An interrupted upload goes on from the byte Google already has.'],
+      ['Improved', 'PC: the phone\'s calls, text messages, quick settings and dark mode are read and changed by MeshDrop\'s Rust helper.'],
+      ['Improved', 'Phone: with the Rust engine turned on (Settings › Network › Engine), Received history, Google Drive and Share to Xiaomi use it too. A Drive download that does not match the file on Drive is refused.'],
+      ['Fixed', 'PC: a text message with several lines was cut at its first line.'],
+      ['Fixed', 'PC: a resumed Google Drive download is no longer damaged when Google sends the whole file again.'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261222.3',
     items: [

@@ -1,3 +1,18 @@
+# MeshDrop v0.13.3-nightly.20261222.4 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261222.4` · Base: `nightly-0.13.3-nightly.20261222.3`
+
+## Improved: more of the app runs in Rust
+
+- Improved (Ubuntu desktop): Google Drive uploads, downloads and folder lists run in the Rust engine. An interrupted upload goes on from the byte Google already has.
+- Improved (Ubuntu desktop): The phone's calls, text messages, quick settings and dark mode are read and changed by MeshDrop's Rust helper.
+- Improved (Android): With the Rust engine turned on (Settings › Network › Engine), Received history, Google Drive and Share to Xiaomi use it too. A Drive download that does not match the file on Drive is refused.
+
+## Fixed (Ubuntu desktop)
+
+- Fixed: A text message with several lines was cut at its first line.
+- Fixed: A resumed Google Drive download is no longer damaged when Google sends the whole file again.
+
 # MeshDrop v0.13.3-nightly.20261222.3 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261222.3` · Base: `nightly-0.13.3-nightly.20261222.2`
