@@ -24,6 +24,35 @@ interface PickArgs {
   small: number;
 }
 
+/** What a change did: the records it patched (null removes a field), and those that are gone. */
+export interface QueueChange {
+  changes: Array<{ ids: string[]; patch: Record<string, unknown> }>;
+  removed: string[];
+  /** Running transfers that are to make room for a batch with a higher priority. */
+  yield: string[];
+}
+
+/** About one transfer (`id`), one batch, or the whole queue; see `change` in core-rs/src/drive_queue.rs. */
+export interface ChangeArgs {
+  what: 'pause' | 'resume' | 'remove' | 'cancel' | 'clear' | 'forget' | 'priority' | 'restore';
+  id?: string;
+  batch?: string;
+  direction?: 'upload' | 'download';
+  priority?: number;
+  running?: string[];
+  missing?: string[];
+  /** Saved together with the change. */
+  meta?: unknown;
+}
+
+/** A transfer that ended without being finished. */
+export interface Ended {
+  direction: 'upload' | 'download';
+  /** What it showed last. */
+  message: string;
+  error?: { message: string; code?: string; wait?: boolean; network?: boolean };
+}
+
 export class DriveQueue {
   readonly #queue: number | undefined;
   readonly #ts: TsQueue | undefined;
@@ -50,12 +79,48 @@ export class DriveQueue {
     else this.#core('write', { changed, removed: removed.map((t) => t.id), meta: metadata, front: moveToFront });
   }
 
+  change(args: ChangeArgs): QueueChange {
+    return this.#ts ? this.#ts.change(args) : this.#core<QueueChange>('change', { ...args, now: Date.now() });
+  }
+
+  /** What becomes of a transfer that ended without being finished: the change to its record. */
+  after(ended: Ended): Record<string, unknown> {
+    return this.#ts ? tsAfter(ended, Date.now()) : this.#core('after', { ...ended, now: Date.now() });
+  }
+
   pick(args: PickArgs): Pick {
     return this.#ts ? this.#ts.pick(args) : this.#core<Pick>('pick', { ...args, running: [...args.running] });
   }
 }
 
-class TsQueue {
+/** Errors worth retrying later: no network, DNS, resets, timeouts, Google 429/5xx, or a source disk not mounted yet. */
+function transient(message: string): boolean {
+  return /fetch failed|ENOTFOUND|EAI_AGAIN|ECONN|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|socket|network|Local file missing|Failed to refresh|retries exhausted|\((429|5\d\d)\)/i.test(message);
+}
+
+const missingSource = (now: number): Record<string, unknown> => ({
+  status: 'paused', sourceMissing: true, speedBps: 0, updatedAt: now, retryAt: null,
+  message: 'Source moved or unavailable. Restore it to the original path, then click Resume.',
+});
+
+export function tsAfter({ direction, message, error }: Ended, now: number): Record<string, unknown> {
+  const later = (text: string) => ({ speedBps: 0, message: text, updatedAt: now, retryAt: now + 30_000 });
+  if (!error) return later('Transfer interrupted — retrying automatically');
+  const upload = direction === 'upload';
+  const noStorage = ['ENOENT', 'ENOTDIR', 'ENODEV', 'ENXIO', 'ESTALE', 'EIO'].includes(error.code ?? '');
+  if (error.wait) return later(error.message);
+  if (upload && noStorage && message.startsWith('Waiting for source file')) return missingSource(now);
+  if (noStorage || error.code === 'ENOSPC') return later(upload ? 'Waiting for source file — retrying automatically' : 'Waiting for destination storage — retrying automatically');
+  if (error.network || transient(error.message)) return later('Waiting for network or disk — retrying automatically');
+  return { status: 'failed', speedBps: 0, message: error.message, updatedAt: now };
+}
+
+const BATCH = "json_extract(data, '$.batchId')";
+const WHICH = `(?1 IS NULL OR id IN (SELECT value FROM json_each(?1))) AND (?2 IS NULL OR ${BATCH} = ?2)
+  AND (?3 IS NULL OR direction = ?3) AND status IN (SELECT value FROM json_each(?4))`;
+const ANY = ['active', 'paused', 'failed', 'completed'];
+
+export class TsQueue {
   private readonly db: DatabaseSync;
   private readonly insert;
   private readonly remove;
@@ -114,6 +179,69 @@ class TsQueue {
       this.db.exec('ROLLBACK');
       throw error;
     }
+  }
+
+  change({ what, id, batch, direction, priority = 0, running = [], missing = [], meta }: ChangeArgs, now = Date.now()): QueueChange {
+    const out: QueueChange = { changes: [], removed: [], yield: [] };
+    const ids = (sql: string, ...args: Array<string | number | null>) => this.db.prepare(sql).all(...args).map((r) => String(r.id));
+    const which = (statuses: string[], only: string[] | undefined, dir = direction) =>
+      [only ? JSON.stringify(only) : null, only && only[0] !== id ? null : batch ?? null, dir ?? null, JSON.stringify(statuses)] as const;
+    const one = id === undefined ? undefined : [id];
+    const set = (statuses: string[], patch: Record<string, unknown>, only = one) => {
+      const hit = ids(`
+        UPDATE transfers SET data = json_patch(data, ?5), status = coalesce(json_extract(?5, '$.status'), status),
+          priority = coalesce(json_extract(?5, '$.priority'), priority),
+          retry_at = CASE json_type(?5, '$.retryAt') WHEN 'null' THEN 0 ELSE coalesce(json_extract(?5, '$.retryAt'), retry_at) END
+        WHERE ${WHICH} RETURNING id`, ...which(statuses, only), JSON.stringify(patch));
+      if (hit.length) out.changes.push({ ids: hit, patch });
+    };
+    const remove = (statuses: string[], dir = direction) => {
+      out.removed = ids(`DELETE FROM transfers WHERE ${WHICH} RETURNING id`, ...which(statuses, one, dir));
+    };
+    const scoped = (single: string, ofBatch: string, all: string) => (id !== undefined ? single : batch !== undefined ? ofBatch : all);
+    let order = this.order;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      if (what === 'pause') {
+        const message = scoped('Paused — will resume from exact byte', 'Batch paused — click Resume to continue from exact byte', 'Paused — click Resume All to continue from exact byte');
+        set(['active'], { status: 'paused', speedBps: 0, message, updatedAt: now, retryAt: null });
+      } else if (what === 'resume') {
+        const message = scoped('Resuming from last saved byte...', 'Resuming batch from last saved byte...', 'Queued to resume from last saved byte...');
+        set(id === undefined ? ['paused', 'failed'] : ANY, { status: 'active', message, updatedAt: now, retryAt: null, sourceMissing: null });
+      } else if (what === 'remove') remove(ANY);
+      else if (what === 'cancel') remove(['active', 'paused', 'failed']);
+      else if (what === 'clear') remove(['completed']);
+      else if (what === 'forget') remove(ANY, 'upload');
+      else if (what === 'priority') {
+        const prio = priority > 0 ? 2 : priority < 0 ? -1 : 0;
+        const busy = JSON.stringify(running);
+        set(ANY, { priority: prio });
+        const pending = ids(`SELECT id FROM transfers WHERE ${BATCH} = ? AND status = 'active' AND retry_at <= ? AND id NOT IN (SELECT value FROM json_each(?))`, batch!, now, busy);
+        const dir = this.db.prepare(`SELECT direction FROM transfers WHERE ${BATCH} = ? ORDER BY seq DESC LIMIT 1`).get(batch!)?.direction;
+        if (prio > 0) {
+          const fresh = ids('SELECT id FROM transfers WHERE retry_at = 0 AND id IN (SELECT value FROM json_each(?))', JSON.stringify(pending));
+          set(ANY, { message: 'High priority — taking next available upload slot...' }, fresh);
+          order += Number(this.db.prepare(`UPDATE transfers SET seq = ? + r.n
+            FROM (SELECT id AS i, row_number() OVER (ORDER BY seq) AS n FROM transfers WHERE ${BATCH} = ?) AS r WHERE id = r.i`).run(order, batch!).changes);
+        }
+        if (pending.length) {
+          out.yield = ids(`SELECT id FROM transfers WHERE id IN (SELECT value FROM json_each(?)) AND direction = ? AND coalesce(${BATCH}, '') <> ? AND priority < ?`, busy, String(dir), batch!, prio);
+        }
+      } else {
+        const gone = ids("SELECT id FROM transfers WHERE status = 'active' AND direction = 'upload' AND json_extract(data, '$.batchRootLocal') IN (SELECT value FROM json_each(?))", JSON.stringify(missing));
+        const again = this.db.prepare("SELECT id, coalesce(json_extract(data, '$.message'), '') AS message FROM transfers WHERE status = 'failed'").all()
+          .filter((t) => transient(String(t.message))).map((t) => String(t.id));
+        set(ANY, missingSource(now), gone);
+        set(ANY, { status: 'active', message: 'Queued to resume from last saved byte...' }, again);
+      }
+      if (meta !== undefined) this.saveMetadata.run(JSON.stringify(meta));
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    this.order = order;
+    return out;
   }
 
   pick({ now, running, large, small }: PickArgs): Pick {

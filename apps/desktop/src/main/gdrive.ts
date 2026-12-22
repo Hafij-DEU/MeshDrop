@@ -27,7 +27,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, extname, join, relative, sep } from 'node:path';
 import { finished } from 'node:stream/promises';
 import { promisify } from 'node:util';
-import { DriveQueue } from './gdrive-queue.ts';
+import { DriveQueue, type ChangeArgs } from './gdrive-queue.ts';
 import { engineKind } from '@meshdrop/core/src/engine-select.ts';
 import { coreAsync, coreCall } from '@meshdrop/core/src/rust-engine.ts';
 import { MountedDriveConflict, startMountPasteServer, type MountedPaste, type MountedDriveAction } from './gdrive-mount-paste.ts';
@@ -437,6 +437,14 @@ function storageUnavailable(err: unknown): boolean {
     || code === 'ESTALE' || code === 'EIO';
 }
 
+/** Makes a change of the saved queue to a record here: null removes a field. */
+function patchTransfer(t: GDriveTransfer, patch: Record<string, unknown>): void {
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null) delete (t as unknown as Record<string, unknown>)[k];
+    else (t as unknown as Record<string, unknown>)[k] = v;
+  }
+}
+
 export class GDriveManager {
   private readonly statePath: string;
   private state: PersistedState;
@@ -447,7 +455,6 @@ export class GDriveManager {
   private signInWait: { resolve: (s: GDrivePublicState) => void; reject: (e: Error) => void } | null = null;
   /** The sign-in in progress: another click reopens its page instead of starting over. */
   private signInPending: { url: string; done: Promise<GDrivePublicState> } | null = null;
-  private pausedIds = new Set<string>();
   private yieldedIds = new Set<string>();
   private runningIds = new Set<string>();
   private cancelledBatches = new Set<string>();
@@ -483,13 +490,13 @@ export class GDriveManager {
     this.statePath = join(homeDir, 'gdrive-state.json');
     this.store = new DriveQueue(join(homeDir, 'gdrive-queue.sqlite3'));
     const stored = this.store.load<PersistedState>();
-    const storedScheduling = new Map(stored?.transfers.map((t) => [t.id, { retryAt: t.retryAt, lane: t.uploadLane }]));
+    const storedScheduling = new Map(stored?.transfers.map((t) => [t.id, { retryAt: t.retryAt, lane: t.uploadLane, batch: t.batchId }]));
     this.state = this.load(stored);
     for (const t of this.state.transfers) this.transfersById.set(t.id, t);
     if (!stored) this.store.write(this.state.transfers, [], this.metadata());
     else this.store.write(this.state.transfers.filter((t) => {
       const previous = storedScheduling.get(t.id);
-      return t.retryAt !== previous?.retryAt || t.uploadLane !== previous?.lane;
+      return t.retryAt !== previous?.retryAt || t.uploadLane !== previous?.lane || t.batchId !== previous?.batch;
     }), []);
   }
 
@@ -576,10 +583,10 @@ export class GDriveManager {
     this.store.write([], [], this.metadata());
   }
 
-  private saveTransfers(changed: readonly GDriveTransfer[], options?: { metadata?: boolean; front?: boolean }): void {
+  private saveTransfers(changed: readonly GDriveTransfer[], options?: { metadata?: boolean }): void {
     const existing = changed.filter((t) => this.transfersById.has(t.id));
-    this.store.write(existing, [], options?.metadata ? this.metadata() : undefined, options?.front);
-    if (existing.length) this.trackChanges(existing, options?.front);
+    this.store.write(existing, [], options?.metadata ? this.metadata() : undefined);
+    if (existing.length) this.trackChanges(existing);
   }
 
   private addTransfers(transfers: GDriveTransfer[]): void {
@@ -590,12 +597,30 @@ export class GDriveManager {
     for (const t of transfers) this.transfersById.set(t.id, t);
   }
 
-  private removeTransfers(predicate: (t: GDriveTransfer) => boolean, saveMetadata = false): void {
-    const removed = this.state.transfers.filter(predicate);
-    this.store.write([], removed, saveMetadata ? this.metadata() : undefined);
-    if (removed.length || saveMetadata) this.trackChanges(removed);
+  /** One change of the saved queue, made to the records here as well: what it did. */
+  private changeQueue(args: ChangeArgs): { changed: number; removed: number } {
+    const r = this.store.change(args);
+    const changed = new Set<GDriveTransfer>();
+    for (const { ids, patch } of r.changes) {
+      for (const id of ids) {
+        const t = this.transfersById.get(id);
+        if (!t) continue;
+        patchTransfer(t, patch);
+        changed.add(t);
+      }
+    }
+    const removed = r.removed.flatMap((id) => this.transfersById.get(id) ?? []);
     for (const t of removed) this.transfersById.delete(t.id);
-    this.state.transfers = this.state.transfers.filter((t) => this.transfersById.has(t.id));
+    if (removed.length) this.state.transfers = this.state.transfers.filter((t) => this.transfersById.has(t.id));
+    const front = args.what === 'priority' && (args.priority ?? 0) > 0;
+    if (front) {
+      for (const t of changed) this.yieldedIds.delete(t.id);
+      const inBatch = (t: GDriveTransfer) => t.batchId === args.batch;
+      this.state.transfers = [...this.state.transfers.filter(inBatch), ...this.state.transfers.filter((t) => !inBatch(t))];
+    }
+    for (const id of r.yield) this.yieldedIds.add(id);
+    if (changed.size || removed.length || args.meta !== undefined) this.trackChanges([...changed, ...removed], front && changed.size > 0);
+    return { changed: changed.size, removed: removed.length };
   }
 
   private trackChanges(transfers: readonly GDriveTransfer[], reset = false): void {
@@ -738,18 +763,7 @@ export class GDriveManager {
     const missingRoots = new Set<string>();
     for (const [root, missing] of roots) if (await missing) missingRoots.add(root);
     if (this.stopped || !this.isAuthenticated()) return;
-    const changed: GDriveTransfer[] = [];
-    for (const t of this.state.transfers) {
-      if (t.status === 'active' && t.direction === 'upload' && t.batchRootLocal && missingRoots.has(t.batchRootLocal)) {
-        this.markMissingSource(t);
-        changed.push(t);
-      } else if (t.status === 'failed' && isTransient(new Error(t.message ?? ''))) {
-        t.status = 'active';
-        t.message = 'Queued to resume from last saved byte...';
-        changed.push(t);
-      }
-    }
-    this.saveTransfers(changed);
+    this.changeQueue({ what: 'restore', missing: [...missingRoots] });
     void this.refreshAbout().catch(() => {});
     this.pumpQueue();
     this.scheduleFolderRetries();
@@ -1884,57 +1898,31 @@ export class GDriveManager {
   }
 
   public pauseTransfer(id: string): GDrivePublicState {
-    this.pausedIds.add(id);
-    const t = this.transfersById.get(id);
-    if (t && t.status === 'active') {
-      t.status = 'paused';
-      t.speedBps = 0;
-      t.message = 'Paused — will resume from exact byte';
-      t.updatedAt = Date.now();
-      this.saveTransfers([t]);
-    }
+    this.changeQueue({ what: 'pause', id });
     return this.getPublicState();
   }
 
   public resumeTransfer(id: string): GDrivePublicState {
-    this.pausedIds.delete(id);
-    const t = this.transfersById.get(id);
-    if (t) {
-      t.status = 'active';
-      t.message = 'Resuming from last saved byte...';
-      t.updatedAt = Date.now();
-      delete t.retryAt;
-      delete t.sourceMissing;
-      this.saveTransfers([t]);
-      this.pumpQueue();
-    }
+    if (this.changeQueue({ what: 'resume', id }).changed) this.pumpQueue();
     return this.getPublicState();
   }
 
   public removeTransfer(id: string): GDrivePublicState {
-    this.pausedIds.add(id);
-    this.removeTransfers((t) => t.id === id);
+    this.changeQueue({ what: 'remove', id });
     return this.getPublicState();
   }
 
   public cancelAllTransfers(): GDrivePublicState {
     this.state.folderUploads = [];
-    this.save();
+    this.changeQueue({ what: 'cancel', meta: this.metadata() });
     this.scheduleFolderRetries();
     for (const batchId of this.preparingFolders.values()) this.cancelledBatches.add(batchId);
-    for (const t of this.state.transfers) {
-      if (t.status === 'active' || t.status === 'paused') {
-        this.pausedIds.add(t.id);
-      }
-    }
-    this.removeTransfers((t) => t.status !== 'completed');
     return this.getPublicState();
   }
 
   /** Remove completed transfer history entries (never touches files on disk or Drive). */
   public clearCompleted(direction?: 'upload' | 'download', batchId?: string): GDrivePublicState {
-    this.removeTransfers((t) => t.status === 'completed'
-      && (!direction || t.direction === direction) && (!batchId || t.batchId === batchId));
+    this.changeQueue({ what: 'clear', direction: direction || undefined, batch: batchId || undefined });
     return this.getPublicState();
   }
 
@@ -1946,18 +1934,7 @@ export class GDriveManager {
       this.scheduleFolderRetries();
     }
     this.pausedBatches.add(batchId);
-    const changed: GDriveTransfer[] = [];
-    for (const t of this.state.transfers) {
-      if (t.batchId === batchId && t.status === 'active') {
-        this.pausedIds.add(t.id);
-        t.status = 'paused';
-        t.speedBps = 0;
-        t.message = 'Batch paused — click Resume to continue from exact byte';
-        t.updatedAt = Date.now();
-        changed.push(t);
-      }
-    }
-    this.saveTransfers(changed);
+    this.changeQueue({ what: 'pause', batch: batchId });
     return this.getPublicState();
   }
 
@@ -1971,19 +1948,7 @@ export class GDriveManager {
       this.scheduleFolderRetries();
     }
     this.pausedBatches.delete(batchId);
-    const changed: GDriveTransfer[] = [];
-    for (const t of this.state.transfers) {
-      if (t.batchId === batchId && (t.status === 'paused' || t.status === 'failed')) {
-        this.pausedIds.delete(t.id);
-        t.status = 'active';
-        t.message = 'Resuming batch from last saved byte...';
-        t.updatedAt = Date.now();
-        changed.push(t);
-        delete t.retryAt;
-        delete t.sourceMissing;
-      }
-    }
-    this.saveTransfers(changed);
+    this.changeQueue({ what: 'resume', batch: batchId });
     this.pumpQueue();
     return this.getPublicState();
   }
@@ -1996,9 +1961,7 @@ export class GDriveManager {
     let completed = 0;
     let expected = 0;
     for (const t of this.state.transfers) {
-      if (t.batchId !== batchId) continue;
-      if (t.status !== 'completed') this.pausedIds.add(t.id);
-      else if (t.direction === 'upload') {
+      if (t.batchId === batchId && t.status === 'completed' && t.direction === 'upload') {
         completed++;
         expected = Math.max(expected, t.batchExpectedFiles ?? 0);
       }
@@ -2006,7 +1969,7 @@ export class GDriveManager {
     if (completed < expected && !this.state.cancelledFolderBatches.includes(batchId)) {
       this.state.cancelledFolderBatches.push(batchId);
     }
-    this.removeTransfers((t) => t.batchId === batchId && t.status !== 'completed', true);
+    this.changeQueue({ what: 'cancel', batch: batchId, meta: this.metadata() });
     this.scheduleFolderRetries();
     return this.getPublicState();
   }
@@ -2016,7 +1979,7 @@ export class GDriveManager {
     this.pausedBatches.delete(batchId);
     this.state.folderUploads = this.state.folderUploads.filter((plan) => plan.batchId !== batchId);
     this.state.cancelledFolderBatches = this.state.cancelledFolderBatches.filter((id) => id !== batchId);
-    this.removeTransfers((item) => item.batchId === batchId && item.direction === 'upload', true);
+    this.changeQueue({ what: 'forget', batch: batchId, meta: this.metadata() });
     this.scheduleFolderRetries();
     this.pumpQueue();
     return this.getPublicState();
@@ -2027,37 +1990,7 @@ export class GDriveManager {
    * 0 = Normal, -1 = Low (runs in background after normal/high batches).
    */
   public setBatchPriority(batchId: string, priority: number): GDrivePublicState {
-    const prio = priority > 0 ? 2 : priority < 0 ? -1 : 0;
-    const inBatch: GDriveTransfer[] = [];
-    const others: GDriveTransfer[] = [];
-    for (const t of this.state.transfers) {
-      if (t.batchId === batchId) {
-        t.priority = prio;
-        if (prio > 0) this.yieldedIds.delete(t.id);
-        if (this.canTransfer(t) && prio > 0 && !this.runningIds.has(t.id) && !t.retryAt) {
-          t.message = 'High priority — taking next available upload slot...';
-        }
-        inBatch.push(t);
-      } else {
-        others.push(t);
-      }
-    }
-    // Move high-priority batch to the front so tie-breaking favors the most recently boosted batch
-    if (prio > 0 && inBatch.length > 0) {
-      this.state.transfers = [...inBatch, ...others];
-    }
-    // Preempt any currently-running lower-priority transfers of the same direction cleanly after their current chunk
-    const batchDir = inBatch[0]?.direction;
-    const hasPendingInBatch = inBatch.some((t) => this.canTransfer(t) && !this.runningIds.has(t.id) && (t.retryAt ?? 0) <= Date.now());
-    if (hasPendingInBatch && batchDir) {
-      for (const runId of this.runningIds) {
-        const running = this.transfersById.get(runId);
-        if (running && running.direction === batchDir && running.batchId !== batchId && (running.priority ?? 0) < prio) {
-          this.yieldedIds.add(runId);
-        }
-      }
-    }
-    this.saveTransfers(inBatch, { front: prio > 0 });
+    this.changeQueue({ what: 'priority', batch: batchId, priority, running: [...this.runningIds] });
     this.pumpQueue();
     return this.getPublicState();
   }
@@ -2069,18 +2002,7 @@ export class GDriveManager {
       this.scheduleFolderRetries();
     }
     for (const batchId of this.preparingFolders.values()) this.pausedBatches.add(batchId);
-    const changed: GDriveTransfer[] = [];
-    for (const t of this.state.transfers) {
-      if (t.status === 'active') {
-        this.pausedIds.add(t.id);
-        t.status = 'paused';
-        t.speedBps = 0;
-        t.message = 'Paused — click Resume All to continue from exact byte';
-        t.updatedAt = Date.now();
-        changed.push(t);
-      }
-    }
-    this.saveTransfers(changed);
+    this.changeQueue({ what: 'pause' });
     return this.getPublicState();
   }
 
@@ -2095,19 +2017,7 @@ export class GDriveManager {
       this.scheduleFolderRetries();
     }
     this.pausedBatches.clear();
-    const changed: GDriveTransfer[] = [];
-    for (const t of this.state.transfers) {
-      if (t.status === 'paused' || t.status === 'failed') {
-        this.pausedIds.delete(t.id);
-        t.status = 'active';
-        t.message = 'Queued to resume from last saved byte...';
-        t.updatedAt = Date.now();
-        changed.push(t);
-        delete t.retryAt;
-        delete t.sourceMissing;
-      }
-    }
-    this.saveTransfers(changed);
+    this.changeQueue({ what: 'resume' });
     this.pumpQueue();
     return this.getPublicState();
   }
@@ -2121,7 +2031,7 @@ export class GDriveManager {
   }
 
   private canTransfer(t: GDriveTransfer): boolean {
-    return !this.stopped && t.status === 'active' && !this.pausedIds.has(t.id);
+    return !this.stopped && t.status === 'active' && this.transfersById.get(t.id) === t;
   }
 
   private getRunningTransfers(): GDriveRunningTransfers {
@@ -2161,20 +2071,21 @@ export class GDriveManager {
     }
   }
 
-  private markMissingSource(t: GDriveTransfer): void {
-    t.status = 'paused';
-    t.sourceMissing = true;
-    t.speedBps = 0;
-    t.message = 'Source moved or unavailable. Restore it to the original path, then click Resume.';
-    t.updatedAt = Date.now();
-    delete t.retryAt;
-  }
-
-  private deferTransfer(t: GDriveTransfer, message: string): void {
-    t.speedBps = 0;
-    t.message = message;
-    t.updatedAt = Date.now();
-    t.retryAt = t.updatedAt + TRANSFER_RETRY_MS;
+  /** A transfer that ended without being finished: it waits, fails, or stops until its source is back. */
+  private settleEnded(t: GDriveTransfer, err?: unknown): void {
+    const message = err instanceof Error ? err.message : String(err);
+    const cause = err instanceof Error ? (err as { cause?: unknown }).cause : undefined;
+    patchTransfer(t, this.store.after({
+      direction: t.direction,
+      message: t.message,
+      error: err === undefined ? undefined : {
+        message,
+        code: (err as NodeJS.ErrnoException | null)?.code,
+        wait: err instanceof TransferWait,
+        // a failed fetch is a TypeError, and says why only in its cause
+        network: err instanceof TypeError || (cause !== undefined && isTransient(cause)),
+      },
+    }));
     this.saveTransfers([t]);
   }
 
@@ -2185,29 +2096,10 @@ export class GDriveManager {
     void run
       .then((outcome) => {
         // Even an unexpected return must never put an unfinished job into a tight loop.
-        if (outcome !== 'yielded' && this.canTransfer(t)) {
-          this.deferTransfer(t, 'Transfer interrupted — retrying automatically');
-        }
+        if (outcome !== 'yielded' && this.canTransfer(t)) this.settleEnded(t);
       })
       .catch((err: unknown) => {
-        if (!this.canTransfer(t)) return;
-        if (err instanceof TransferWait) this.deferTransfer(t, err.message);
-        else if (t.direction === 'upload' && storageUnavailable(err)
-          && t.message.startsWith('Waiting for source file')) {
-          this.markMissingSource(t);
-          this.saveTransfers([t]);
-        } else if (storageUnavailable(err) || (err as NodeJS.ErrnoException | null)?.code === 'ENOSPC') {
-          this.deferTransfer(t, t.direction === 'upload'
-            ? 'Waiting for source file — retrying automatically'
-            : 'Waiting for destination storage — retrying automatically');
-        } else if (isTransient(err)) this.deferTransfer(t, 'Waiting for network or disk — retrying automatically');
-        else {
-          t.status = 'failed';
-          t.speedBps = 0;
-          t.message = err instanceof Error ? err.message : String(err);
-          t.updatedAt = Date.now();
-          this.saveTransfers([t]);
-        }
+        if (this.canTransfer(t)) this.settleEnded(t, err);
       })
       .catch((error: unknown) => console.error('Could not save the Google Drive queue:', error))
       .finally(() => {
