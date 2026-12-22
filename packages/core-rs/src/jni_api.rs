@@ -14,3 +14,21 @@ pub extern "system" fn Java_io_github_hafijbge_meshdrop_engine_rust_RustCore_cal
     });
     env.new_string(response).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
+
+/// `RustCore.listen()`: from now on, engine events and the core's requests (`{handle, event}`,
+/// `{handle, request}`, `{lane, ...}`) go to the static `RustCore.onCore(String)`. The class is kept
+/// as a global reference: a thread the core started cannot look up app classes on Android.
+#[no_mangle]
+pub extern "system" fn Java_io_github_hafijbge_meshdrop_engine_rust_RustCore_listen<'l>(env: JNIEnv<'l>, class: JClass<'l>) {
+    let (Ok(vm), Ok(cls)) = (env.get_java_vm(), env.new_global_ref(&class)) else { return };
+    let vm = std::sync::Arc::new(vm);
+    crate::engine_api::set_event_sink(Some(std::sync::Arc::new(move |v: serde_json::Value| {
+        let Ok(mut env) = vm.attach_current_thread_as_daemon() else { return };
+        let Ok(text) = env.new_string(v.to_string()) else { return };
+        let c: &JClass = cls.as_obj().into();
+        if env.call_static_method(c, "onCore", "(Ljava/lang/String;)V", &[(&text).into()]).is_err() {
+            let _ = env.exception_clear();
+        }
+        let _ = env.delete_local_ref(text);
+    })));
+}

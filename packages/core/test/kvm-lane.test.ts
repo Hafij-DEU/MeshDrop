@@ -1,7 +1,12 @@
 import { createSocket } from 'node:dgram';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { afterAll, describe, expect, it } from 'vitest';
+import { createEngine } from '../src/engine-select.ts';
+import type { LaneOptions } from '../src/kvm/lane.ts';
+import { rustCoreAvailable, type RustEngine } from '../src/rust-engine.ts';
 import { DIR_BACK, DIR_DRIVE, LaneDrive, T_ACK, T_EVENTS, T_INFO, T_MOVE, T_PING, T_PONG, moveBody, open, seal } from '../src/kvm/lane.ts';
 
 const vectors = JSON.parse(readFileSync(join(import.meta.dirname, '../../../protocol/vectors/kvm-lane.json'), 'utf8')) as {
@@ -84,13 +89,36 @@ function fakeDriven(key: Buffer) {
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-describe('LaneDrive', () => {
+// the lane in this process (kvm/lane.ts) and in the Rust core (kvm_lane.rs), against the same fake phone
+let core: RustEngine | null = null;
+const home = mkdtempSync(join(tmpdir(), 'md-lane-'));
+afterAll(async () => {
+  await core?.stop();
+  rmSync(home, { recursive: true, force: true });
+});
+type Opened = { move(x: number, y: number): void; event(e: unknown): void; pending(): unknown[]; close(): void; alive: boolean };
+const IMPLS: [string, (o: LaneOptions) => Promise<Opened>][] = [
+  ['TypeScript', async (o) => new LaneDrive(o)],
+  ...(rustCoreAvailable()
+    ? [
+        [
+          'Rust core',
+          async (o: LaneOptions) => {
+            core ??= (await createEngine({ home, inbox: join(home, 'inbox'), port: 0, alias: 'pc', discovery: false, autoResume: false, guest: false, localsend: false, hub: { ingressPort: 0 } }, 'rust')) as unknown as RustEngine;
+            return core.openLane(o);
+          },
+        ] as [string, (o: LaneOptions) => Promise<Opened>],
+      ]
+    : []),
+];
+
+describe.each(IMPLS)('LaneDrive (%s)', (_impl, openLane) => {
   it('sends moves, delivers events in order through loss, and hears the screen size', async () => {
     const key = LaneDrive.newKey();
     const d = fakeDriven(key);
     const port = await d.port();
     let info: unknown = null;
-    const lane = new LaneDrive({ host: '127.0.0.1', port, key, onInfo: (i) => (info = i) });
+    const lane = await openLane({ host: '127.0.0.1', port, key, onInfo: (i) => (info = i) });
     lane.move(100, 200);
     d.drop(2); // the first two EVENTS packets are lost: the resend timer covers them
     lane.event({ t: 'btn', b: 1, d: true, x: 100, y: 200 });
@@ -116,7 +144,7 @@ describe('LaneDrive', () => {
     const quiet = createSocket('udp4');
     const port = await new Promise<number>((res) => quiet.bind(0, '127.0.0.1', () => res(quiet.address().port)));
     let dead = false;
-    const lane = new LaneDrive({ host: '127.0.0.1', port, key, onDead: () => (dead = true) });
+    const lane = await openLane({ host: '127.0.0.1', port, key, onDead: () => (dead = true) });
     lane.event({ t: 'key', k: 30, d: true, m: 0 });
     await wait(4800);
     expect(dead).toBe(true);

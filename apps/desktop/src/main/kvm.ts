@@ -16,7 +16,15 @@ import { randomBytes } from 'node:crypto';
 import { accessSync, constants, readdirSync } from 'node:fs';
 import { promisify } from 'node:util';
 import QRCode from 'qrcode';
-import { LaneDrive, type KvmEvent, type LaneInfo } from '@meshdrop/core/src/kvm/lane.ts';
+import { LaneDrive, type KvmEvent, type LaneInfo, type LaneOptions } from '@meshdrop/core/src/kvm/lane.ts';
+
+/** A lane to a phone: kvm/lane.ts LaneDrive, or the Rust core's (RustEngine.openLane). */
+export interface Lane {
+  move(x: number, y: number): void;
+  event(e: KvmEvent): void;
+  pending(): KvmEvent[];
+  close(): void;
+}
 import { t } from './i18n.ts';
 import type { KvmAccel, KvmSettings, KvmSide, KvmTarget, KvmView } from '../shared/api.ts';
 
@@ -305,6 +313,8 @@ export interface KvmDeps {
   settings(): KvmSettings;
   appSend(deviceId: string, msg: Record<string, unknown>): Promise<{ status: number; body: unknown }>;
   lanHost(deviceId: string): Promise<string | null>;
+  /** Opens the lane in the Rust engine's core (absent: kvm/lane.ts in this process). */
+  openLane?(o: LaneOptions): Promise<Lane>;
   /** Starts the capture helper (python3 build/meshdrop-evdev.py). */
   spawnCapture(): ChildProcess;
   /** This user may read the mice and keyboards (absent: yes), and whether "Set up once" was done. */
@@ -319,7 +329,7 @@ interface Session {
   asked: KvmTarget['mode'];
   /** when it was opened (a stand-in is tried again for adb after a while) */
   opened: number;
-  lane: LaneDrive | null;
+  lane: Lane | null;
   injector: Injector | null;
   w: number;
   h: number;
@@ -744,7 +754,7 @@ export class Kvm {
     if (target.mode === 'adb') s.injector = await this.#d.adb.injector(serial!);
     const host = await this.#d.lanHost(target.deviceId).catch(() => null);
     if (host) {
-      s.lane = new LaneDrive({
+      const opts: LaneOptions = {
         host,
         port: b.port as number,
         key,
@@ -766,7 +776,8 @@ export class Kvm {
           s.fbEvents.push(...left);
           this.#flushFallback(s);
         },
-      });
+      };
+      s.lane = this.#d.openLane ? await this.#d.openLane(opts).catch(() => new LaneDrive(opts)) : new LaneDrive(opts);
     }
     this.#sessions.set(target.deviceId, s);
     return s;

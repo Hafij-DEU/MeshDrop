@@ -56,7 +56,7 @@
 ### Task 2: the Phase 6 moves (desktop main process onto the Rust engine)
 Today these four files still talk to the engine through the JS wrapper. The goal: each one calls the Rust core directly, and `controller.ts` keeps only the glue Electron needs. Do them one at a time, and test after each.
 
-**2a. `apps/desktop/src/main/fsdav.ts` (458 lines) and `meshdrop-helper fsdav`**
+**2a. `apps/desktop/src/main/fsdav.ts` (458 lines) and `meshdrop-helper fsdav`: DONE** (2026-12-22, see "Status after the fsdav move" in `CORE_RUST_PLAN.md`; not yet in a nightly)
 - Today the Rust helper (`apps/desktop/native/helper/src/fsdav.rs`) serves WebDAV. Every device call goes back to Node over JSON lines, and from there into the controller and the engine.
 - Goal: the device calls go straight to the core.
   - Use `appSend` and `streamPost`, or new `engine_api` operations if needed.

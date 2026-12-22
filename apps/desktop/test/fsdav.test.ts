@@ -2,12 +2,21 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { createEngine } from '@meshdrop/core/src/engine-select.ts';
+import type { Engine } from '@meshdrop/core/src/engine.ts';
+import { rustCoreAvailable, type RustEngine } from '@meshdrop/core/src/rust-engine.ts';
 import { FsDav } from '../src/main/fsdav.ts';
 import { FS_READ, fsReply } from '../src/main/fsshare.ts';
 
 // both servers: the TypeScript one and, once built, the Rust one (meshdrop-helper fsdav)
 const HELPER = join(__dirname, '..', 'build', 'meshdrop-helper');
-const IMPLS: [string, string | undefined][] = [['TypeScript', undefined], ...(existsSync(HELPER) ? [['Rust', HELPER] as [string, string]] : [])];
+// 'core': the Rust engine's own bridge, over a real mesh link between two paired engines
+const IMPLS: [string, string | undefined][] = [
+  ['TypeScript', undefined],
+  ...(existsSync(HELPER) ? [['Rust helper', HELPER] as [string, string]] : []),
+  ...(rustCoreAvailable() ? [['Rust core', 'core'] as [string, string]] : []),
+];
+const engines: Engine[] = [];
 
 const tmps: string[] = [];
 const daves: FsDav[] = [];
@@ -16,13 +25,37 @@ const tmp = () => {
   tmps.push(d);
   return d;
 };
-afterEach(() => {
+afterEach(async () => {
   for (const d of daves.splice(0)) d.stop();
+  for (const e of engines.splice(0)) await e.stop();
   for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
+/** Two paired Rust engines: `b` shares `roots`, and the bridge runs in `a`'s core. */
+async function coreBridge(roots: { name: string; dir: string }[], alias: string) {
+  const mk = async (name: string) => {
+    const home = tmp();
+    const e = await createEngine({ home, inbox: join(home, 'inbox'), port: 0, alias: name, discovery: false, autoResume: false, guest: false, localsend: false, hub: { ingressPort: 0 } }, 'rust');
+    engines.push(e);
+    await e.start();
+    return e;
+  };
+  const a = await mk('ay');
+  const b = await mk('bee');
+  await a.pairManual('127.0.0.1', b.port, alias);
+  await b.pairManual('127.0.0.1', a.port, 'ay');
+  b.setAppHandler(async (_peer, msg) => fsReply(true, roots, msg as Record<string, unknown>));
+  const dav = new FsDav(async () => { throw new Error('the core must not ask the app'); }, () => [], tmp(), 0, undefined, a as unknown as RustEngine);
+  daves.push(dav);
+  return dav;
+}
+
 async function bridge(dir: string, helper?: string) {
   const roots = [{ name: 'Phone', dir }];
+  if (helper === 'core') {
+    const base = (await (await coreBridge(roots, 'Redmi Pad')).start()).replace(/^dav:/, 'http:');
+    return { base, dev: base + 'Redmi%20Pad/' };
+  }
   const dav = new FsDav(async (_id, msg) => fsReply(true, roots, msg), () => [{ deviceId: 'a'.repeat(64), alias: 'Redmi Pad' }], tmp(), 0, helper);
   daves.push(dav);
   const base = (await dav.start()).replace(/^dav:/, 'http:');
@@ -70,7 +103,8 @@ describe.each(IMPLS)('Device files WebDAV bridge (%s)', (_impl, helper) => {
   });
 });
 
-describe.each(IMPLS)('Device files WebDAV bridge over a slow link (%s)', (_impl, helper) => {
+// the fake slow link sits in the app's send, which the core bridge never uses
+describe.each(IMPLS.filter(([, h]) => h !== 'core'))('Device files WebDAV bridge over a slow link (%s)', (_impl, helper) => {
   // a link with 20 to 60 ms of delay per request, answers arriving out of order
   const slow = (dir: string) => {
     const roots = [{ name: 'Phone', dir }];

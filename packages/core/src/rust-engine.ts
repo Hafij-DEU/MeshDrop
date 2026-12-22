@@ -99,6 +99,8 @@ const pending = new Map<number, (a: Answer) => void>();
 let nextCall = 1;
 /** Progress callbacks of sends the core reports on (`source: 'progress'` events, not passed on). */
 const progress = new Map<number, (sent: number, total: number) => void>();
+/** KVM lanes running in the core, by id: their screen-info and dead callbacks. */
+const lanes = new Map<number, { info?: (i: Record<string, unknown>) => void; dead(pending: unknown[]): void }>();
 let nextProgress = 1;
 
 function core(): Addon {
@@ -118,6 +120,14 @@ function core(): Addon {
       const e = live.get(m.handle);
       if (e) void e.answerCore(m.request);
       else rawCall('engineReply', { id: m.request.id, error: 'engine gone' });
+    } else if ('lane' in m) {
+      const l = m as unknown as { lane: number; info?: Record<string, unknown>; dead?: boolean; pending?: unknown[] };
+      const h = lanes.get(l.lane);
+      if (l.info) h?.info?.(l.info);
+      else if (l.dead) {
+        lanes.delete(l.lane);
+        h?.dead(l.pending ?? []);
+      }
     } else if ((m.event as { source: string }).source === 'progress') {
       const p = m.event as unknown as { id: number; sent: number; total: number };
       progress.get(p.id)?.(p.sent, p.total);
@@ -710,6 +720,39 @@ export class RustEngine extends EventEmitter {
   }
 
   /** Where people open a room: the LAN address first, then the hub's internet address. */
+  /**
+   * Device files for other apps: starts the core's WebDAV bridge (once) on 127.0.0.1. Its device calls
+   * go straight to the core's mesh link, not through JS. `dir` keeps the token and fsdav-url.
+   */
+  fsdavStart(o: { dir: string; port: number; window: number; read: number; write: number }): Promise<{ port: number; token: string; url: string }> {
+    return this.#async('fsdavStart', o);
+  }
+
+  /** Stops the WebDAV bridge. */
+  async fsdavStop(): Promise<void> {
+    await this.#async('fsdavStop');
+  }
+
+  /**
+   * Opens a shared keyboard and mouse (KVM) lane to a phone in the core: encrypted UDP with resends,
+   * pings and a dead timer (packages/core-rs/src/kvm_lane.rs). Same shape as kvm/lane.ts LaneDrive.
+   */
+  async openLane(o: { host: string; port: number; key: Buffer; onInfo?: (i: { w: number; h: number; [k: string]: unknown }) => void; onDead?: () => void }): Promise<CoreLane> {
+    const id = await this.#async<number>('laneOpen', { host: o.host, port: o.port, key: o.key.toString('base64') });
+    const lane = new CoreLane(id, (method, args) => this.#sync(method, args));
+    lanes.set(id, {
+      info: (i) => {
+        lane.alive = true;
+        o.onInfo?.(i as { w: number; h: number });
+      },
+      dead: (left) => {
+        lane.markDead(left);
+        o.onDead?.();
+      },
+    });
+    return lane;
+  }
+
   watchLinks(code: string): string[] {
     return this.watchList().find((w) => w.code === code)?.links ?? [];
   }
@@ -926,5 +969,44 @@ export class RustEngine extends EventEmitter {
   /** Whether Bluetooth links run (a platform was given and it started). */
   btAvailable(): boolean {
     return this.#sync('btAvailable');
+  }
+}
+
+/** A KVM lane running in the core (RustEngine.openLane). */
+export class CoreLane {
+  alive = false;
+  #left: unknown[] | null = null;
+  readonly #id: number;
+  readonly #call: (method: string, args: Record<string, unknown>) => unknown;
+
+  constructor(id: number, call: (method: string, args: Record<string, unknown>) => unknown) {
+    this.#id = id;
+    this.#call = call;
+  }
+
+  /** The pointer is at (x, y) in the phone's pixels. */
+  move(x: number, y: number): void {
+    if (!this.#left) this.#call('laneMove', { id: this.#id, x, y });
+  }
+
+  /** Queues an event: sent now and again until acknowledged. */
+  event(e: unknown): void {
+    if (!this.#left) this.#call('laneEvent', { id: this.#id, e });
+  }
+
+  /** Events not acknowledged yet. */
+  pending<T = unknown>(): T[] {
+    return (this.#left ?? (this.#call('lanePending', { id: this.#id }) as unknown[])) as T[];
+  }
+
+  markDead(left: unknown[]): void {
+    this.#left = left;
+  }
+
+  close(): void {
+    if (this.#left) return;
+    this.#left = [];
+    lanes.delete(this.#id);
+    this.#call('laneClose', { id: this.#id });
   }
 }

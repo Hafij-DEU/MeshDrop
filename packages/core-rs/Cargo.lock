@@ -766,6 +766,8 @@ dependencies = [
  "bytes",
  "futures-util",
  "http-body-util",
+ "httparse",
+ "httpdate",
  "hyper",
  "hyper-util",
  "if-addrs",

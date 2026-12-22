@@ -37,6 +37,40 @@ public final class RustCore {
 
     private static native String call(String request);
 
+    /** From now on the core's events and requests come to {@link #onCore}. */
+    private static native void listen();
+
+    /** Where {@link #onCore} hands each engine's events and requests, by handle. */
+    interface Sink {
+        void core(Map<?, ?> message);
+    }
+
+    private static final Map<Long, Sink> SINKS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static boolean listening;
+
+    /** Sends the core's messages for engine {@code handle} to {@code sink} (null: stop). */
+    static synchronized void sink(long handle, Sink sink) {
+        if (sink == null) {
+            SINKS.remove(handle);
+            return;
+        }
+        SINKS.put(handle, sink);
+        if (!listening) {
+            listen();
+            listening = true;
+        }
+    }
+
+    /** Called by the core, on one of its threads: {handle, event} or {handle, request}. */
+    @SuppressWarnings("unused")
+    private static void onCore(String text) {
+        Object m = Json.parse(text);
+        if (!(m instanceof Map)) return;
+        Object h = ((Map<?, ?>) m).get("handle");
+        Sink s = h instanceof Number ? SINKS.get(((Number) h).longValue()) : null;
+        if (s != null) s.core((Map<?, ?>) m);
+    }
+
     /** One request; the answer's value, or an IOException with the core's error. */
     public static Object call(String op, Map<String, Object> args) throws IOException {
         Map<String, Object> req = new LinkedHashMap<>();

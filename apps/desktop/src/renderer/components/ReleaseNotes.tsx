@@ -23,6 +23,18 @@ function atOrBefore(a: string, b: string): boolean {
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.3-nightly.20261222.2',
+    changes: [
+      { page: 'Keyboard and mouse', kind: 'modified', text: 'The pointer and keys now travel to the phone from the Rust engine.' },
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261222.1',
+    changes: [
+      { page: 'Device files', kind: 'modified', text: 'Opening a device\'s files in Harbor Files or GNOME Files goes straight through the Rust engine.' },
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261220.6',
     changes: [],
   },
@@ -499,6 +511,18 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.3-nightly.20261222.2',
+    items: [
+      ['Improved', 'Shared keyboard and mouse: the pointer and key presses now travel to the phone from MeshDrop\'s Rust engine, with the same resends and fallback as before.'],
+    ],
+  },
+  {
+    version: '0.13.3-nightly.20261222.1',
+    items: [
+      ['Improved', 'Device files in Harbor Files and GNOME Files now run inside MeshDrop\'s Rust engine, with one hop less for every folder listing, read and write.'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261220.6',
     items: [

@@ -34,6 +34,85 @@ pub fn event_sink() -> Option<Sink> {
     sink().lock().unwrap().clone()
 }
 
+/// The WebDAV bridge of each engine (`fsdavStart`), stopped by `fsdavStop` or `dispose`.
+fn davs() -> &'static Mutex<HashMap<u64, crate::fsdav::Server>> {
+    static D: OnceLock<Mutex<HashMap<u64, crate::fsdav::Server>>> = OnceLock::new();
+    D.get_or_init(Default::default)
+}
+
+/// The KVM lanes JS opened (`laneOpen`), by id. News goes to the event sink as `{ lane, info }` or
+/// `{ lane, dead, pending }`.
+fn lanes() -> &'static Mutex<HashMap<u64, crate::kvm_lane::Lane>> {
+    static L: OnceLock<Mutex<HashMap<u64, crate::kvm_lane::Lane>>> = OnceLock::new();
+    L.get_or_init(Default::default)
+}
+
+fn lane_op(m: &str, a: &Value) -> Result<Value> {
+    use base64::Engine as _;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let id = a.get("id").and_then(Value::as_u64).unwrap_or(0);
+    Ok(match m {
+        "laneOpen" => {
+            let key = base64::engine::general_purpose::STANDARD.decode(str_arg(a, "key")?)?;
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let news = move |n: crate::kvm_lane::LaneNews| {
+                let v = match n {
+                    crate::kvm_lane::LaneNews::Info(info) => json!({ "lane": id, "info": info }),
+                    crate::kvm_lane::LaneNews::Dead(left) => {
+                        lanes().lock().unwrap().remove(&id);
+                        json!({ "lane": id, "dead": true, "pending": left })
+                    }
+                };
+                if let Some(s) = event_sink() {
+                    s(v);
+                }
+            };
+            let port = a.get("port").and_then(Value::as_u64).context("missing port")? as u16;
+            let lane = {
+                let _g = crate::runtime().enter();
+                crate::kvm_lane::Lane::open(str_arg(a, "host")?, port, key, news)?
+            };
+            lanes().lock().unwrap().insert(id, lane);
+            json!(id)
+        }
+        "laneMove" => {
+            if let Some(l) = lanes().lock().unwrap().get(&id) {
+                l.move_to(a["x"].as_f64().unwrap_or(0.0) as f32, a["y"].as_f64().unwrap_or(0.0) as f32);
+            }
+            Value::Null
+        }
+        "laneEvent" => {
+            if let Some(l) = lanes().lock().unwrap().get(&id) {
+                l.event(a.get("e").cloned().unwrap_or(Value::Null));
+            }
+            Value::Null
+        }
+        "lanePending" => json!(lanes().lock().unwrap().get(&id).map(|l| l.pending()).unwrap_or_default()),
+        _ => {
+            lanes().lock().unwrap().remove(&id);
+            Value::Null
+        }
+    })
+}
+
+/// The bridge's device calls go straight to the engine: trusted devices (LocalSend ones have no
+/// shared folders) and `app_send`.
+struct EngineDav(std::sync::Weak<Engine>);
+
+impl crate::fsdav::Backend for EngineDav {
+    fn names(&self) -> Vec<(String, String)> {
+        let Some(e) = self.0.upgrade() else { return vec![] };
+        let shown = e.devices().into_iter().filter(|d| d.get("trusted") == Some(&json!(true)) && d.get("role").and_then(Value::as_str) != Some("localsend"));
+        crate::fsdav::unique_names(shown.map(|d| (d["alias"].as_str().unwrap_or_default().to_string(), d["deviceId"].as_str().unwrap_or_default().to_string())).collect::<Vec<_>>())
+    }
+
+    fn call(&self, device: &str, msg: Value, ms: u64) -> Option<Value> {
+        let e = self.0.upgrade()?;
+        // the bridge's own threads, never a runtime thread: blocking here is fine
+        crate::runtime().block_on(e.app_send(device, &msg, std::time::Duration::from_millis(ms))).ok()
+    }
+}
+
 fn engine(req: &Value) -> Result<Arc<Engine>> {
     let h = req.get("handle").and_then(Value::as_u64).context("missing handle")?;
     engines().lock().unwrap().get(&h).cloned().ok_or_else(|| anyhow!("unknown engine handle"))
@@ -120,6 +199,7 @@ pub async fn call(req: Value) -> Result<Value> {
             Value::Null
         }
         "dispose" => {
+            davs().lock().unwrap().remove(&req["handle"].as_u64().unwrap_or(0));
             e.stop().await;
             e.set_sink(None);
             let h = req["handle"].as_u64().unwrap_or(0);
@@ -127,6 +207,23 @@ pub async fn call(req: Value) -> Result<Value> {
             Value::Null
         }
         "port" => json!(e.port()),
+        "laneOpen" | "laneMove" | "laneEvent" | "lanePending" | "laneClose" => lane_op(m, a)?,
+        "fsdavStart" => {
+            let h = req["handle"].as_u64().unwrap_or(0);
+            let mut d = davs().lock().unwrap();
+            if !d.contains_key(&h) {
+                let n = |k: &str, def: u64| a.get(k).and_then(Value::as_u64).unwrap_or(def);
+                let backend: Arc<dyn crate::fsdav::Backend> = Arc::new(EngineDav(Arc::downgrade(&e)));
+                let srv = crate::fsdav::start(std::path::Path::new(str_arg(a, "dir")?), n("port", 47820) as u16, n("window", 4) as usize, n("read", 512 * 1024), n("write", 160 * 1024) as usize, backend)?;
+                d.insert(h, srv);
+            }
+            let srv = &d[&h];
+            json!({ "port": srv.port, "token": srv.token, "url": srv.url() })
+        }
+        "fsdavStop" => {
+            davs().lock().unwrap().remove(&req["handle"].as_u64().unwrap_or(0));
+            Value::Null
+        }
         "trustList" => Value::Array(e.trust_list().iter().map(|d| d.to_json()).collect()),
         "trustAdd" => {
             e.trust_add(a.get("device").context("missing device")?)?;

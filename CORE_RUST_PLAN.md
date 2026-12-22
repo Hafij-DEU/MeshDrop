@@ -415,11 +415,36 @@ Each item is done when its vector file passes and a cross-check against the Type
   - Core: engine.test + engine-hub 29/29 on the binary.
   - Android `:engine:test` in the network namespace, on the binary: 206 of 210; the one failure is the Java-only `LiveTrimTest`, as before.
 
+**Status after the fsdav move (Phase 6, desktop moves 1 of 4): Device files run in the core.**
+- `packages/core-rs/src/fsdav.rs` is the WebDAV bridge from `meshdrop-helper fsdav`, moved into the crate. Its two calls to the app (device names, one `{kind:'fs'}` message) are now a `Backend` trait.
+- The engine's backend (`EngineDav` in `engine_api.rs`) lists trusted non-LocalSend devices and calls `Engine::app_send` directly. No request goes through JS any more.
+- New engine calls: `fsdavStart {dir, port, window, read, write}` gives `{port, token, url}`; `fsdavStop`. `dispose` stops the bridge too. `RustEngine` has `fsdavStart()` and `fsdavStop()`.
+- `apps/desktop/src/main/fsdav.ts` tries the core first (`CoreDav`, passed by the controller when the engine is Rust), then the helper (TypeScript engine), then its own TypeScript server.
+- Tests: `apps/desktop/test/fsdav.test.ts` runs its PROPFIND/GET/range/PUT/MKCOL/MOVE/DELETE cases on a "Rust core" variant too: two paired Rust engines, with the bridge in one core reading the other's shared folder over the mesh. 8/8 pass. Cargo tests pass.
+- **Next:** `kvm.ts` into `kvm-capture`, then `remote.ts`, then trim `controller.ts`.
+
+**Status after the kvm move (Phase 6, desktop moves 2 to 4).**
+- `packages/core-rs/src/kvm_lane.rs` is the driving side of the KVM lane from `packages/core/src/kvm/lane.ts`: encrypted UDP moves (sent again after 8 and 24 ms), numbered events resent every 25 ms until acknowledged, a 1 s ping and a 3.5 s dead timer.
+- Engine calls: `laneOpen {host, port, key}` gives an id; `laneMove`, `laneEvent`, `lanePending` and `laneClose` are sync, so moves and events keep their order. News goes to the event sink as `{lane, info}` or `{lane, dead, pending}`. `RustEngine.openLane()` gives a `CoreLane` with the LaneDrive shape.
+- `kvm.ts` opens the lane through `KvmDeps.openLane` (set by the controller on the Rust engine), falling back to `LaneDrive`. Its pointer math stays in TS: it is per-motion arithmetic fed by the Rust `kvm-capture` helper, with no mesh or crypto work left.
+- `packages/core/test/kvm-lane.test.ts` runs its LaneDrive cases on both lanes against the same fake phone: 6/6 pass.
+- `remote.ts`: no move. Its input already runs in Rust (`meshdrop-helper remote-input`); what is left is Electron and OS glue (the laser window, `.desktop` app list, `pw-play` ringing), with no engine or mesh work.
+- `controller.ts`: no trim beyond the two seams above. Its remaining code is the Electron IPC and settings glue the plan keeps in TS.
+- Phase 6 is done on the desktop. **Next:** Phase 7 (Android on the Rust engine).
+
 ### Phase 7: optional, after the switch (2 to 3 sessions)
 - **CLI:** done in nightly 0.13.3-nightly.20261220.2 (`src/bin/meshdrop.rs`).
 - **Android on the same engine:** replace the Java engine through JNI, which `apps/android/rust-core` already uses. Then one engine runs on every platform and the two can no longer drift apart.
 
 **Total:** about 18 sessions for Phases 0 to 6, and 2 to 3 more for Phase 7.
+
+**Status: Phase 7 Android, session 1 (the base).**
+- `packages/core-rs/src/jni_api.rs` has `RustCore.listen()`: engine events and core requests go to the static Java method `RustCore.onCore(String)`. The class is kept as a global reference, because threads started by the core cannot look up app classes on Android.
+- `engine/rust/RustEngineCore.java` creates an engine and makes any `engine_api` call by name. Events arrive in order on one thread. Requests are answered on a pool: `flush` and `app` work; `stream`, `bt*` and `reachRun` answer with an error for now.
+- `RustEngineCoreTest` passes on the JVM against the host JNI build: two engines pair, an app message is answered from Java, and events arrive.
+- The core compiles for `aarch64-linux-android` (`--lib --no-default-features --features jni`). It has not run on a phone.
+- `apps/android/rust-core` does **not** link the core yet, although the comment in `RustCore.java` says so. Linking it makes `RustCore.available()` true, which also switches `BtLink` to Rust, so do that only together with the switch.
+- **Next:** a Java engine with the public API of `Engine.java` (75 public methods, 2157 lines) on top of `RustEngineCore`, behind a switch, in groups: devices and pairing, send and outbox, links and guest, sync, streams, Bluetooth. Then link, build the APK and test on the phone.
 
 ---
 
@@ -436,4 +461,4 @@ Each item is done when its vector file passes and a cross-check against the Type
 3. Phase 2 TLS and the receive side.
 
 To start, say:
-> **"Do the fsdav/kvm/remote/controller moves of Phase 6 in `CORE_RUST_PLAN.md`"**
+> **"Do the kvm/remote/controller moves of Phase 6 in `CORE_RUST_PLAN.md`"** (fsdav is done)

@@ -4,9 +4,10 @@
 // link as the same {kind:'fs'} messages the Device files page uses. The token (in the path, kept in a
 // 0600 file) keeps other local users and web pages out.
 //
-// The server itself runs in Rust (meshdrop-helper fsdav) when the helper is there: it asks this
-// process for device names and {kind:'fs'} calls over JSON lines, since the mesh link lives here.
-// The TypeScript server below stays as the fallback.
+// With the Rust engine the server runs inside the engine's core (`core`), and its device calls go
+// straight to the core's mesh link. With the TypeScript engine it runs in meshdrop-helper fsdav when
+// the helper is there: that asks this process for device names and {kind:'fs'} calls over JSON
+// lines. The TypeScript server below stays as the last fallback.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -49,7 +50,15 @@ class DavError extends Error {
   }
 }
 
+/** The Rust engine's own bridge (RustEngine.fsdavStart / fsdavStop). */
+export interface CoreDav {
+  fsdavStart(o: { dir: string; port: number; window: number; read: number; write: number }): Promise<{ port: number; token: string }>;
+  fsdavStop(): Promise<void>;
+}
+
 export class FsDav {
+  #core: CoreDav | undefined;
+  #coreOn = false;
   readonly #send: FsSend;
   readonly #devices: () => DavDevice[];
   #token: string;
@@ -63,8 +72,10 @@ export class FsDav {
   /**
    * `dir`: where the token is kept (the app's config folder); `port`: the port to try first (0: any);
    * `helper`: the meshdrop-helper binary, which serves the bridge in Rust (absent: the code below).
+   * `core`: the Rust engine, which serves it in its core (tried first).
    */
-  constructor(send: FsSend, devices: () => DavDevice[], dir: string, port = DAV_PORT, helper?: string) {
+  constructor(send: FsSend, devices: () => DavDevice[], dir: string, port = DAV_PORT, helper?: string, core?: CoreDav) {
+    this.#core = core;
     this.#want = port;
     this.#helper = helper;
     this.#dir = dir;
@@ -91,6 +102,17 @@ export class FsDav {
 
   /** Starts the bridge (once) and returns its base URL, e.g. dav://127.0.0.1:47820/<token>/. */
   async start(): Promise<string> {
+    if (!this.#coreOn && !this.#server && !this.#child && this.#core) {
+      try {
+        const r = await this.#core.fsdavStart({ dir: this.#dir, port: this.#want, window: DAV_WINDOW, read: FS_READ, write: FS_WRITE });
+        this.#port = r.port;
+        this.#token = r.token;
+        this.#coreOn = true;
+      } catch (e) {
+        console.warn('the core\'s WebDAV bridge did not start; trying the helper:', e);
+      }
+    }
+    if (this.#coreOn) return `dav://127.0.0.1:${this.#port}/${this.#token}/`;
     if (!this.#server && !this.#child && this.#helper && existsSync(this.#helper)) {
       try {
         await this.#startRust(this.#helper);
@@ -165,6 +187,8 @@ export class FsDav {
   }
 
   stop(): void {
+    if (this.#coreOn) void this.#core?.fsdavStop().catch(() => undefined);
+    this.#coreOn = false;
     this.#child?.kill();
     this.#child = null;
     this.#server?.close();

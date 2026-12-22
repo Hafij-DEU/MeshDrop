@@ -1,3 +1,19 @@
+# MeshDrop v0.13.3-nightly.20261222.2 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261222.2` · Base: `nightly-0.13.3-nightly.20261222.1`
+
+## Improved (Ubuntu desktop): Keyboard and mouse lane in the Rust engine
+
+- Improved: Shared keyboard and mouse sends the pointer and key presses to the phone from MeshDrop's Rust engine (encrypted UDP with resends, pings and the fallback to app messages, as before). The TypeScript lane stays as the fallback.
+
+# MeshDrop v0.13.3-nightly.20261222.1 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261222.1` · Base: `nightly-0.13.3-nightly.20261220.6`
+
+## Improved (Ubuntu desktop): Device files in the Rust engine
+
+- Improved: Device files in Harbor Files and GNOME Files (the local WebDAV address) now run inside MeshDrop's Rust engine, with one hop less for every folder listing, read and write. The helper and TypeScript servers stay as fallbacks.
+
 # MeshDrop v0.13.3-nightly.20261220.6 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261220.6` · Base: `nightly-0.13.3-nightly.20261220.5`

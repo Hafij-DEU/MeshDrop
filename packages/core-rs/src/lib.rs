@@ -25,6 +25,8 @@ pub mod members;
 pub mod mesh;
 pub mod pages;
 pub mod pairing;
+pub mod fsdav;
+pub mod kvm_lane;
 pub mod peer_close;
 pub mod receiver;
 pub mod recovery;

@@ -2,7 +2,8 @@
 // carries out every DesktopApi action. Electron-free (the Platform is injected), so it is tested
 // directly in Node.
 import { spawn as spawnChild } from 'node:child_process';
-import { Adb, DIRECT_RULE, Kvm, directInputAccess, directSetupScript } from './kvm.ts';
+import { Adb, DIRECT_RULE, Kvm, type Lane, directInputAccess, directSetupScript } from './kvm.ts';
+import type { RustEngine } from '@meshdrop/core/src/rust-engine.ts';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -32,7 +33,7 @@ import { streamOpusOverUdp } from './udp-audio.ts';
 import { opusChannels, opusDecoder, opusEncoder, opusLiveBytes, opusType, opusUdpSender } from './opus.ts';
 import { t } from './i18n.ts';
 import { freeLocalName, fsCall, fsDownload, fsReply, fsUpload, homeRoots, type FsSend } from './fsshare.ts';
-import { DAV_PORT, FsDav } from './fsdav.ts';
+import { type CoreDav, DAV_PORT, FsDav } from './fsdav.ts';
 import { HOTSPOT_HOST_IP, validHotspot, wifiQr, type NetMan } from './netman.ts';
 
 export type ClipImage = { key: string; png: () => Buffer | Promise<Buffer> };
@@ -415,6 +416,8 @@ export class AppController extends EventEmitter {
         settings: () => this.#settings.get().kvm,
         appSend: (id, msg) => this.#e.appSend(id, msg, 5000),
         lanHost: (id) => this.#e.lanHost(id),
+        // the Rust engine runs the lane in its core
+        ...('openLane' in this.#e ? { openLane: (o) => (this.#e as unknown as RustEngine).openLane(o) as Promise<Lane> } : {}),
         spawnCapture: () => {
           const helper = this.#platform.kvmCaptureHelper;
           return helper && existsSync(helper)
@@ -1241,6 +1244,8 @@ export class AppController extends EventEmitter {
       this.#home,
       DAV_PORT,
       this.#platform.nativeHelper,
+      // the Rust engine serves it in its core, with no hop through this process
+      'fsdavStart' in this.#e ? (this.#e as unknown as CoreDav) : undefined,
     );
     const base = await this.#dav.start();
     if (deviceId) for (const [name, id] of this.#dav.names()) if (id === deviceId) return base + encodeURIComponent(name) + '/';
