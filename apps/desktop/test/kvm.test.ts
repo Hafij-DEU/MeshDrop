@@ -3,10 +3,15 @@
 import { EventEmitter } from 'node:events';
 import { createSocket } from 'node:dgram';
 import { PassThrough } from 'node:stream';
-import type { ChildProcess } from 'node:child_process';
-import { describe, expect, it } from 'vitest';
+import { execFileSync, type ChildProcess } from 'node:child_process';
+import { chmodSync, createWriteStream, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { rustCoreAvailable } from '@meshdrop/core/src/rust-engine.ts';
 import { DIR_BACK, DIR_DRIVE, T_ACK, T_EVENTS, T_MOVE, open, seal } from '@meshdrop/core/src/kvm/lane.ts';
-import { Adb, Kvm, accelGain, entryPoint, parseDevices, parseMdns, step } from '../src/main/kvm.ts';
+import { Adb, Kvm, accelGain, entryPoint, parseDevices, parseMdns, step, type KvmDeps } from '../src/main/kvm.ts';
+import { CoreKvm } from '../src/main/kvm-core.ts';
 import type { KvmSettings } from '../src/shared/api.ts';
 
 const DESK = { left: 0, top: 0, right: 1920, bottom: 1080 };
@@ -33,9 +38,6 @@ describe('kvm geometry', () => {
 
 describe('adb parsing', () => {
   it('finds the phone on a USB cable by its Wi-Fi address', async () => {
-    const { mkdtempSync, writeFileSync, chmodSync } = await import('node:fs');
-    const { join } = await import('node:path');
-    const { tmpdir } = await import('node:os');
     const bin = join(mkdtempSync(join(tmpdir(), 'adb-')), 'adb');
     writeFileSync(
       bin,
@@ -64,15 +66,45 @@ esac
   });
 });
 
+const dirs: string[] = [];
+const closing: (() => void)[] = [];
+afterEach(() => {
+  for (const c of closing.splice(0)) c();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+function folder(): string {
+  const d = mkdtempSync(join(tmpdir(), 'mdrop-kvm-'));
+  dirs.push(d);
+  return d;
+}
+
+/** The same for the core, which starts its helper itself: a script that passes the lines on. */
+function helperProgram() {
+  const d = folder();
+  const bin = join(d, 'helper');
+  execFileSync('mkfifo', [join(d, 'say')]);
+  writeFileSync(join(d, 'written'), '');
+  writeFileSync(bin, `#!/bin/bash\ncat '${d}/say' &\nexec cat > '${d}/written'\n`);
+  chmodSync(bin, 0o755);
+  const say = createWriteStream(join(d, 'say'), { flags: 'r+' });
+  closing.push(() => say.destroy());
+  return {
+    p: null as unknown as ChildProcess,
+    bin,
+    say: (l: string) => void say.write(`${l}\n`),
+    get written() { return readFileSync(join(d, 'written'), 'utf8').split('\n').filter(Boolean); },
+  };
+}
+
 /** A capture helper that the test feeds with lines, and records what Kvm writes to it. */
-function fakeHelper() {
+function scriptedHelper() {
   const p = new EventEmitter() as ChildProcess & EventEmitter;
   const stdout = new PassThrough();
   const stdin = new PassThrough();
   const written: string[] = [];
   stdin.on('data', (c: Buffer) => written.push(...c.toString().split('\n').filter(Boolean)));
   Object.assign(p, { stdout, stdin, kill: () => true });
-  return { p, say: (l: string) => stdout.write(`${l}\n`), written };
+  return { p, bin: '', say: (l: string) => void stdout.write(`${l}\n`), written };
 }
 
 /** A phone: answers kvm-start with a UDP port and collects what arrives on the lane. */
@@ -120,14 +152,20 @@ async function fakePhone() {
   };
 }
 
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const engines = ['typescript', ...(process.platform === 'linux' && rustCoreAvailable() ? ['core'] : [])];
 
-describe('Kvm', () => {
+describe.each(engines)('Kvm (%s)', (engine) => {
+  // the core's helper is a process of its own
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, engine === 'core' ? ms + 200 : ms));
+  const fakeHelper = () => (engine === 'core' ? helperProgram() : scriptedHelper());
+  const share = (h: ReturnType<typeof fakeHelper>, d: Omit<KvmDeps, 'spawnCapture' | 'adb' | 'changed'>, adb = '/nonexistent-adb') =>
+    engine === 'core' ? new CoreKvm({ ...d, helper: [h.bin], adb, changed: () => {} }) : new Kvm({ ...d, spawnCapture: () => h.p, adb: new Adb(adb), changed: () => {} });
+
   it('uses Accessibility when a Wireless debugging phone has no adb link', async () => {
     const h = fakeHelper();
     const phone = await fakePhone();
     const settings: KvmSettings = { on: true, targets: [{ deviceId: PHONE, side: 'right', mode: 'adb' }], speed: 1, accel: 'off', rightClick: 'back' };
-    const kvm = new Kvm({ settings: () => settings, appSend: phone.appSend, lanHost: async () => '127.0.0.1', spawnCapture: () => h.p, adb: new Adb('/nonexistent-adb'), changed: () => {} });
+    const kvm = share(h, { settings: () => settings, appSend: phone.appSend, lanHost: async () => '127.0.0.1' });
     h.say('z 1920 1080 0 0');
     h.say('r');
     await wait(100);
@@ -146,7 +184,7 @@ describe('Kvm', () => {
     const h = fakeHelper();
     const phone = await fakePhone();
     const settings: KvmSettings = { on: true, targets: [{ deviceId: PHONE, side: 'right', mode: 'a11y' }], speed: 1, accel: 'off', rightClick: 'back' };
-    const kvm = new Kvm({ settings: () => settings, appSend: phone.appSend, lanHost: async () => '127.0.0.1', spawnCapture: () => h.p, adb: new Adb('/nonexistent-adb'), changed: () => {} });
+    const kvm = share(h, { settings: () => settings, appSend: phone.appSend, lanHost: async () => '127.0.0.1' });
     h.say('z 1920 1080 0 0');
     h.say('r');
     await wait(30);
@@ -181,7 +219,7 @@ describe('Kvm', () => {
     const h = fakeHelper();
     const phone = await fakePhone();
     const settings: KvmSettings = { on: true, targets: [{ deviceId: PHONE, side: 'right', mode: 'a11y' }], speed: 1, accel: 'off', rightClick: 'back', edges: true };
-    const kvm = new Kvm({ settings: () => settings, appSend: phone.appSend, lanHost: async () => '127.0.0.1', spawnCapture: () => h.p, adb: new Adb('/nonexistent-adb'), changed: () => {} });
+    const kvm = share(h, { settings: () => settings, appSend: phone.appSend, lanHost: async () => '127.0.0.1' });
     h.say('z 1920 1080 0 0');
     h.say('r');
     await wait(30);
@@ -204,14 +242,7 @@ describe('Kvm', () => {
     const h = fakeHelper();
     const phone = await fakePhone();
     const settings: KvmSettings = { on: true, targets: [{ deviceId: PHONE, side: 'right', mode: 'a11y' }], speed: 1, accel: 'off', rightClick: 'back', edges: true };
-    const kvm = new Kvm({
-      settings: () => settings,
-      appSend: phone.appSend,
-      lanHost: async () => '127.0.0.1',
-      spawnCapture: () => h.p,
-      adb: new Adb('/nonexistent-adb'),
-      changed: () => {},
-    });
+    const kvm = share(h, { settings: () => settings, appSend: phone.appSend, lanHost: async () => '127.0.0.1' });
     h.say('z 1920 1080 0 0');
     h.say('r');
     await wait(20);
@@ -253,14 +284,7 @@ describe('Kvm', () => {
   it('gives the pointer back when the phone has not allowed this PC', async () => {
     const h = fakeHelper();
     const settings: KvmSettings = { on: true, targets: [{ deviceId: PHONE, side: 'left', mode: 'a11y' }], speed: 1, rightClick: 'back' };
-    const kvm = new Kvm({
-      settings: () => settings,
-      appSend: async () => ({ status: 403, body: { error: 'remote-off' } }),
-      lanHost: async () => '127.0.0.1',
-      spawnCapture: () => h.p,
-      adb: new Adb('/nonexistent-adb'),
-      changed: () => {},
-    });
+    const kvm = share(h, { settings: () => settings, appSend: async () => ({ status: 403, body: { error: 'remote-off' } }), lanHost: async () => '127.0.0.1' });
     h.say('z 1920 1080 0 0');
     h.say('r');
     h.say('a 1 0.0 300.0');
@@ -268,6 +292,107 @@ describe('Kvm', () => {
     expect(kvm.view().driving).toBeUndefined();
     expect(kvm.view().error).toMatch(/Allow this PC on the phone/);
     expect(h.written).toContain('release 0 300');
+    kvm.dispose();
+  });
+
+  it('drives a real mouse and keyboard over adb, and comes home when adb goes away', async () => {
+    const h = fakeHelper();
+    const phone = await fakePhone();
+    const d = folder();
+    const adb = join(d, 'adb');
+    writeFileSync(adb, `#!/bin/bash
+case "$*" in
+  "devices -l") printf 'List of devices attached\\nUSB1 device usb:1 model:A\\n' ;;
+  *"ip -o -4 addr") echo "3: wlan0    inet 127.0.0.1/8 brd x" ;;
+  *KvmInjector) echo $$ > '${d}/pid'; echo ready; exec cat > '${d}/injected' ;;
+  *) exit 1 ;;
+esac
+`);
+    chmodSync(adb, 0o755);
+    const settings: KvmSettings = { on: true, targets: [{ deviceId: PHONE, side: 'right', mode: 'adb' }], speed: 1, accel: 'off', rightClick: 'back' };
+    const kvm = share(h, { settings: () => settings, appSend: phone.appSend, lanHost: async () => '127.0.0.1' }, adb);
+    h.say('z 1920 1080 0 0');
+    h.say('r');
+    await wait(400);
+    expect(phone.sent.find((m) => m.kind === 'kvm-start')?.mode).toBe('adb');
+    h.say('a 2 1919.0 540.0');
+    await wait(60);
+    h.say('m 10 5');
+    h.say('b 272 1');
+    h.say('b 273 1'); // the right button is Back
+    h.say('k 58 1'); // Caps Lock
+    h.say('d 0 -60');
+    await wait(100);
+    const injected = () => readFileSync(join(d, 'injected'), 'utf8').split('\n').filter(Boolean);
+    expect(injected().filter((l) => !l.startsWith('m '))).toEqual(['b 1 1 20.0 1010.0', 'k 158 1 0', 'k 58 1 16', 'w 0.000 -0.500 20.0 1010.0']);
+    expect(phone.events).toEqual([{ t: 'show', on: true }]);
+    expect(await kvm.refreshAdb()).toEqual([{ serial: 'USB1', state: 'device', model: 'A' }]);
+    process.kill(Number(readFileSync(join(d, 'pid'), 'utf8')));
+    await wait(100);
+    h.say('m 1 1');
+    await wait(50);
+    expect(kvm.view().driving).toBeUndefined();
+    expect(kvm.view().error).toBe('Wireless debugging ended.');
+    expect(h.written.at(-1)).toBe('release');
+    kvm.dispose();
+    phone.sock.close();
+  });
+
+  it('goes on with app messages when UDP does not get through', async () => {
+    const h = fakeHelper();
+    const phone = await fakePhone();
+    const settings: KvmSettings = { on: true, targets: [{ deviceId: PHONE, side: 'right', mode: 'a11y' }], speed: 1, accel: 'off', rightClick: 'back' };
+    const kvm = share(h, { settings: () => settings, appSend: phone.appSend, lanHost: async () => null });
+    h.say('z 1920 1080 0 0');
+    h.say('r');
+    await wait(50);
+    h.say('a 2 1919.0 540.0');
+    await wait(50);
+    h.say('m 10 5');
+    h.say('k 30 1');
+    h.say('k 70 1'); // Scroll Lock: home, and the key is let go
+    await wait(100);
+    const sent = phone.sent.filter((m) => m.kind === 'kvm');
+    expect(sent.flatMap((m) => m.events)).toEqual([{ t: 'show', on: true }, { t: 'key', k: 30, d: true, m: 0 }, { t: 'key', k: 30, d: false, m: 0 }, { t: 'show', on: false }]);
+    expect(sent.at(-1)).toMatchObject({ x: 20, y: 1010 });
+    expect(kvm.view().driving).toBeUndefined();
+    // switched off: the phone hears that it is over
+    settings.on = false;
+    kvm.apply();
+    await wait(50);
+    expect(kvm.view().running).toBe(false);
+    expect(phone.sent.at(-1)).toEqual({ kind: 'kvm-stop' });
+    kvm.dispose();
+    phone.sock.close();
+  });
+
+  it('pairs a phone that scanned the QR code', async () => {
+    const h = fakeHelper();
+    const d = folder();
+    const adb = join(d, 'adb');
+    writeFileSync(adb, `#!/bin/bash
+case "$*" in
+  "mdns services") [ -e '${d}/service' ] && printf '%s\\t_adb-tls-pairing._tcp\\t127.0.0.1:37000\\n' "$(<'${d}/service')" ;;
+  pair*) echo "$*" > '${d}/paired'; echo "Successfully paired to 127.0.0.1:37000" ;;
+  "devices -l") printf 'List\\n127.0.0.1:4000 device model:B_C\\n' ;;
+esac
+`);
+    chmodSync(adb, 0o755);
+    const settings: KvmSettings = { on: false, targets: [], speed: 1, rightClick: 'back' };
+    const kvm = share(h, { settings: () => settings, appSend: async () => ({ status: 200, body: {} }), lanHost: async () => null }, adb);
+    await kvm.startQrPair();
+    expect(kvm.view().qrPair).toMatchObject({ state: 'waiting', svg: expect.stringContaining('<svg') });
+    kvm.stopQrPair();
+    await wait(20);
+    expect(kvm.view().qrPair).toBeUndefined();
+    await expect(kvm.pairAdb('nonsense!', '1')).rejects.toThrow('Enter the IP address and port');
+    await kvm.startQrPair();
+    writeFileSync(join(d, 'service'), 'studio-'); // any phone will do here
+    await wait(300);
+    expect(existsSync(join(d, 'paired'))).toBe(false); // another code's name
+    await kvm.pairAdb('127.0.0.1:37000', '123456');
+    expect(readFileSync(join(d, 'paired'), 'utf8')).toBe('pair 127.0.0.1:37000 123456\n');
+    expect(kvm.view().adb).toEqual([{ serial: '127.0.0.1:4000', state: 'device', model: 'B C' }]);
     kvm.dispose();
   });
 });

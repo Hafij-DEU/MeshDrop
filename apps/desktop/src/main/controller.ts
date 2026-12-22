@@ -2,7 +2,8 @@
 // carries out every DesktopApi action. Electron-free (the Platform is injected), so it is tested
 // directly in Node.
 import { spawn as spawnChild } from 'node:child_process';
-import { Adb, DIRECT_RULE, Kvm, type Lane, directInputAccess, directSetupScript } from './kvm.ts';
+import { Adb, DIRECT_RULE, Kvm, directInputAccess, directSetupScript } from './kvm.ts';
+import { CoreKvm } from './kvm-core.ts';
 import type { RustEngine } from '@meshdrop/core/src/rust-engine.ts';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -346,7 +347,7 @@ export class AppController extends EventEmitter {
   readonly #net: NetMan | undefined;
   #hotspot: NoWifiView['hotspot'];
   #offer: NoWifiView['offer'];
-  #kvm: Kvm | null = null;
+  #kvm: Kvm | CoreKvm | null = null;
 
   /** Keyboard and mouse: pairs with a phone's wireless debugging ("ip:port", 6-digit code). */
   async kvmPair(hostPort: string, code: string): Promise<void> {
@@ -397,22 +398,23 @@ export class AppController extends EventEmitter {
     await this.#boot();
     const script = this.#platform.kvmCaptureScript;
     if (script && !this.#kvm) {
-      this.#kvm = new Kvm({
+      const native = this.#platform.kvmCaptureHelper;
+      const helper = native && existsSync(native) ? [native, 'kvm-capture'] : ['python3', script];
+      const deps = {
         settings: () => this.#settings.get().kvm,
-        appSend: (id, msg) => this.#e.appSend(id, msg, 5000),
-        lanHost: (id) => this.#e.lanHost(id),
-        // the Rust engine runs the lane in its core
-        ...('openLane' in this.#e ? { openLane: (o) => (this.#e as unknown as RustEngine).openLane(o) as Promise<Lane> } : {}),
-        spawnCapture: () => {
-          const helper = this.#platform.kvmCaptureHelper;
-          return helper && existsSync(helper)
-            ? spawnChild(helper, ['kvm-capture'], { stdio: ['pipe', 'pipe', 'ignore'] })
-            : spawnChild('python3', [script], { stdio: ['pipe', 'pipe', 'ignore'] });
-        },
-        direct: () => ({ on: directInputAccess(), rule: existsSync(DIRECT_RULE) }),
-        adb: new Adb(),
+        appSend: (id: string, msg: Record<string, unknown>) => this.#e.appSend(id, msg, 5000),
+        lanHost: (id: string) => this.#e.lanHost(id),
         changed: () => this.#changed(),
-      });
+      };
+      // with the Rust engine, sharing runs in its core too
+      this.#kvm = 'openLane' in this.#e
+        ? new CoreKvm({ ...deps, helper, check: true })
+        : new Kvm({
+          ...deps,
+          spawnCapture: () => spawnChild(helper[0]!, helper.slice(1), { stdio: ['pipe', 'pipe', 'ignore'] }),
+          direct: () => ({ on: directInputAccess(), rule: existsSync(DIRECT_RULE) }),
+          adb: new Adb(),
+        });
     }
     void this.#net?.guard.setEnabled(this.#settings.get().tetherNoData);
   }

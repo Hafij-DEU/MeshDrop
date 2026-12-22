@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
 import { app, nativeImage, nativeTheme, Notification } from 'electron';
 import type { DeskLaunchOpts, DeskWindowView, EngineStatusView, PhoneQuickState } from '../shared/api.ts';
+import { DeskSession } from './desk-session.ts';
 import { extendoStop, secondScreenStatus } from './second-screen.ts';
 import { legacyAfterClose, legacyBeforeLaunch, legacyReleaseAll } from './legacyawake.ts';
 
@@ -28,6 +29,23 @@ function findBundled(dirName: 'android-desk', binName: string): { bin: string; d
 let deskHelper: string | undefined;
 export function setDeskHelper(path: string | undefined): void {
   deskHelper = path && existsSync(path) ? path : undefined;
+}
+
+/** Android Desk's windows are in one helper process (desk.rs); without the helper, in the code below. */
+let session: DeskSession | undefined;
+function deskSession(): DeskSession | undefined {
+  if (!deskHelper || (session && !session.over)) return session;
+  const toolbar = findBundled('android-desk', 'meshdrop-scrcpy');
+  const plain = findBundled('android-desk', 'scrcpy');
+  return session = new DeskSession(deskHelper, {
+    toolbar: toolbar?.bin,
+    engine: (toolbar ?? plain)?.bin,
+    plain: plain?.bin,
+    dex: iconDumper(),
+    icons: iconDir(),
+    hold: join(app.getPath('userData'), 'awake-hold'),
+    dark: nativeTheme.shouldUseDarkColors,
+  }, scrcpyEnv((toolbar ?? plain)?.dir), showDeskToolbarError);
 }
 
 /** A phone command (meshdrop-helper phone ...); `input` goes to its stdin. */
@@ -137,6 +155,7 @@ async function readDeskApps(serial: string): Promise<DeskApp[]> {
 const cacheRoot = (): string => process.env.XDG_CACHE_HOME || join(app.getPath('home'), '.cache');
 const iconDir = (): string => join(cacheRoot(), 'android-desk', 'icons');
 const DEX_REMOTE = '/data/local/tmp/android-desk-icons.dex';
+const iconDumper = (): string | undefined => findBundled('android-desk', 'icon_dumper.dex')?.bin ?? [join(cacheRoot(), 'android-desk', 'icon_dumper.dex')].find((p) => existsSync(p));
 const dexPushed = new Set<string>();
 
 /** The icon dumper's stream: "ADICONS1", then (u16 name length, name, u32 png length, png)…, u16 0. */
@@ -171,7 +190,7 @@ export async function deskIcons(serial: string, pkgs: string[], fetchMissing = t
     if (existsSync(file)) result[pkg] = `data:image/png;base64,${readFileSync(file).toString('base64')}`;
     else missing.push(pkg);
   }
-  const dex = findBundled('android-desk', 'icon_dumper.dex')?.bin ?? [join(cacheRoot(), 'android-desk', 'icon_dumper.dex')].find((p) => existsSync(p));
+  const dex = iconDumper();
   if (!fetchMissing || !missing.length || !dex) return result;
   if (deskHelper) {
     const files = await viaHelper<Record<string, string>>(['icons', serial, dir, dex, ...missing], 60_000 + missing.length * 1000);
@@ -214,6 +233,8 @@ const deskCatalog = new Map<string, DeskApp[]>();
 const catalogRequests = new Map<string, Promise<DeskApp[]>>();
 
 export function deskApps(serial: string): Promise<DeskApp[]> {
+  const inHelper = deskSession();
+  if (inHelper) return inHelper.call('apps', { serial });
   const pending = catalogRequests.get(serial);
   if (pending) return pending;
   const request = readDeskApps(serial).then((apps) => {
@@ -321,6 +342,8 @@ export function orientSize(size: string, orient: 'portrait' | 'landscape'): stri
  * moved over as it is instead of started afresh.
  */
 export async function deskLaunch(opts: DeskLaunchOpts, replaces?: number): Promise<number> {
+  const inHelper = deskSession();
+  if (inHelper) return inHelper.call('launch', { opts });
   if (opts.mode === 'mirror' && replaces === undefined) {
     const existing = [...desks.values()].find((d) => d.view.kind === 'mirror' && d.view.serial === opts.serial);
     if (existing) {
@@ -509,6 +532,8 @@ const groupOpens = new Map<string, Promise<number>>();
 
 /** Reuse one group per phone, even when several apps are opened in quick succession. */
 export function deskGroupOpen(opts: DeskLaunchOpts & { pkg: string }, replaces?: number): Promise<number> {
+  const inHelper = deskSession();
+  if (inHelper) return inHelper.call('group', { opts });
   const prior = groupOpens.get(opts.serial);
   const next = (prior ? prior.catch(() => undefined) : Promise.resolve())
     .then(() => openGroupedApp(opts, replaces))
@@ -542,6 +567,7 @@ async function stopDeskPackage(serial: string, pkg: string): Promise<void> {
 
 /** App Group: closes one app of the group (its task on the group's display). */
 export async function deskGroupClose(id: number, pkg: string): Promise<void> {
+  if (session) return session.call('groupClose', { window: id, pkg });
   const g = desks.get(id);
   if (!g || !PKG.test(pkg)) return;
   if (g.view.kind === 'app' && g.view.pkg === pkg) {
@@ -592,6 +618,7 @@ async function requireNewDeskDisplay(id: number): Promise<void> {
 }
 
 export async function deskOrient(id: number, orient: 'portrait' | 'landscape'): Promise<number> {
+  if (session) return session.call('orient', { window: id, orient });
   const desk = desks.get(id);
   if (!desk || (desk.view.kind !== 'app' && desk.view.kind !== 'group')) throw new Error('That window is closed.');
   const pkg = desk.view.kind === 'group' ? desk.view.active : desk.opts.pkg;
@@ -671,10 +698,12 @@ function showDeskToolbarError(error: unknown): void {
 }
 
 export function deskWindows(): DeskWindowView[] {
+  if (session) return session.windows;
   return [...desks.values()].map((d) => ({ ...d.view, ...(d.view.apps ? { apps: [...d.view.apps] } : {}) }));
 }
 
 export function deskClose(id: number): void {
+  if (session) return void session.call('close', { window: id }).catch(() => undefined);
   const d = desks.get(id);
   if (!d) return;
   try {
@@ -692,6 +721,7 @@ function syncLegacyAwake(): void {
 }
 
 export function deskStopAll(): void {
+  if (session) return void session.call('closeAll').catch(() => undefined);
   for (const id of [...desks.keys()]) deskClose(id);
 }
 
@@ -897,10 +927,11 @@ export async function phoneQuickState(serial: string): Promise<PhoneQuickState> 
 
 export function engineStatus(): EngineStatusView {
   const secondScreen = secondScreenStatus();
+  const windows = deskWindows();
   return {
-    androidDesk: desks.size > 0,
-    deskCount: desks.size,
-    windows: deskWindows(),
+    androidDesk: windows.length > 0,
+    deskCount: windows.length,
+    windows,
     extendo: secondScreen.running,
     secondScreen,
   };
@@ -923,6 +954,7 @@ async function phoneNightMode(serial: string, set?: AndroidNightMode): Promise<A
 /** An explicit session links one Android device's system theme to the PC. */
 export async function deskThemeSync(serial: string, enabled?: boolean): Promise<boolean> {
   if (!/^[\w.:[\]-]{1,80}$/.test(serial)) throw new Error('Unknown phone.');
+  if (session || (deskHelper && enabled)) return deskSession()!.call('theme', { serial, enabled });
   if (enabled === undefined) return themeSessions.has(serial);
   const prior = themeOperations.get(serial);
   const next = (prior ? prior.catch(() => false) : Promise.resolve(false)).then(async () => {
@@ -948,6 +980,7 @@ export async function deskThemeSync(serial: string, enabled?: boolean): Promise<
 }
 
 nativeTheme.on('updated', () => {
+  if (session && !session.over) session.dark(nativeTheme.shouldUseDarkColors);
   for (const desk of desks.values()) writeDeskDock(desk);
   for (const serial of themeSessions.keys()) {
     void deskThemeSync(serial, true).catch(showDeskToolbarError);
@@ -955,8 +988,10 @@ nativeTheme.on('updated', () => {
 });
 
 export async function disposeEngines(): Promise<void> {
-  deskStopAll();
+  const quitting = session?.quit();
+  if (!session) deskStopAll();
   extendoStop();
+  await quitting;
   await legacyReleaseAll().catch(() => undefined);
   await Promise.allSettled([...new Set([...themeSessions.keys(), ...themeOperations.keys()])]
     .map((serial) => deskThemeSync(serial, false)));

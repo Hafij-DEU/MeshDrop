@@ -39,6 +39,8 @@ pub mod pages;
 pub mod pairing;
 pub mod fsdav;
 pub mod fsshare;
+#[cfg(all(feature = "node", unix))]
+pub mod kvm;
 pub mod kvm_lane;
 pub mod peer_close;
 pub mod receiver;
@@ -1030,6 +1032,9 @@ pub fn dispatch(req: &Value) -> Result<Value> {
         "settings" => settings::call(req)?,
         #[cfg(feature = "node")]
         "driveQueue" => drive_queue::call(req)?,
+        // The PC's mouse and keyboard on a phone
+        #[cfg(all(feature = "node", unix))]
+        "kvm" => kvm::call(req)?,
         // Android calls this from its own worker threads; the desktop uses callAsync
         "qrshare" => runtime().block_on(qrshare::call(s(req, "method")?, req.get("args").unwrap_or(&Value::Null)))?,
         "drive" => runtime().block_on(drive::call(s(req, "method")?, req.get("args").unwrap_or(&Value::Null)))?,

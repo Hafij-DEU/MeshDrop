@@ -15,6 +15,7 @@
 //!   jitter buffer (was pw-cat).
 //! - `phone-sessions [SERIAL]`: what each adb phone is playing, as JSON (was polling in phone-media.ts).
 //! - `android-desk OP SERIAL ...`: Android Desk's adb side: apps, icons, keys, open/stop (was in engines.ts).
+//! - `desk`: Android Desk's windows, for as long as the app runs (was in engines.ts and legacyawake.ts).
 //! - `fsdav --dir DIR`: the Device files WebDAV bridge on 127.0.0.1; device calls go back to the app
 //!   as JSON lines (was fsdav.ts).
 //! - `netman devices|wifi|host|join|stop|guard`: hotspots and the tether guard via nmcli (was netman.ts).
@@ -26,6 +27,8 @@ mod adb_discovery;
 mod adpcm;
 mod android_desk;
 mod bluetooth;
+mod desk;
+mod desk_awake;
 mod camera_sink;
 mod fsdav;
 mod gdrive;
@@ -51,6 +54,7 @@ fn main() {
         Some("kvm-capture") => kvm_capture::run(),
         Some("phone-sessions") => phone_sessions::run(&args[1..]),
         Some("sound-sink") => sound_sink::run(&args[1..]),
+        Some("desk") => desk::run(),
         Some("android-desk") => android_desk::run_cli(&args[1..]),
         Some("phone") => phone_ops::run_cli(&args[1..]),
         Some("gdrive-scan") => gdrive::run_scan(&args[1..]),

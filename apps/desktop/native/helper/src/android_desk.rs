@@ -219,11 +219,17 @@ fn icons(serial: &str, dir: &Path, dex: &str, pkgs: &[String]) -> Result<Value> 
 }
 
 pub fn run_cli(args: &[String]) -> Result<()> {
+    println!("{}", op(args)?);
+    Ok(())
+}
+
+/// One operation; its answer.
+pub(crate) fn op(args: &[String]) -> Result<Value> {
     let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or("");
     let serial = arg(1);
     ensure!(is_serial(serial), "unknown phone");
     let timeout = Duration::from_secs(8);
-    let answer = match arg(0) {
+    Ok(match arg(0) {
         "apps" => apps(serial, args.get(2).map(String::as_str).filter(|s| !s.is_empty()))?,
         "icons" => icons(serial, Path::new(arg(2)), arg(3), args.get(4..).unwrap_or(&[]))?,
         "key" => {
@@ -260,9 +266,7 @@ pub fn run_cli(args: &[String]) -> Result<()> {
             json!({ "ok": true })
         }
         other => bail!("unknown android-desk operation {other:?}"),
-    };
-    println!("{answer}");
-    Ok(())
+    })
 }
 
 #[cfg(test)]

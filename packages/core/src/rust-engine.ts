@@ -125,7 +125,15 @@ let nextCall = 1;
 const progress = new Map<number, (sent: number, total: number) => void>();
 /** KVM lanes running in the core, by id: their screen-info and dead callbacks. */
 const lanes = new Map<number, { info?: (i: Record<string, unknown>) => void; dead(pending: unknown[]): void }>();
+/** Shared keyboard and mouse running in the core (packages/core-rs/src/kvm.rs), by number: who hears its news. */
+const sharing = new Map<number, (news: Record<string, unknown>) => void>();
 let nextProgress = 1;
+
+/** Hears what shared keyboard and mouse `id` says, until the returned function is called. */
+export function onCoreKvm(id: number, hear: (news: Record<string, unknown>) => void): () => void {
+  sharing.set(id, hear);
+  return () => void sharing.delete(id);
+}
 
 function core(): Addon {
   if (addon) return addon;
@@ -144,6 +152,9 @@ function core(): Addon {
       const e = live.get(m.handle);
       if (e) void e.answerCore(m.request);
       else rawCall('engineReply', { id: m.request.id, error: 'engine gone' });
+    } else if ('kvm' in m) {
+      const news = m as unknown as Record<string, unknown>;
+      sharing.get(news.kvm as number)?.(news);
     } else if ('lane' in m) {
       const l = m as unknown as { lane: number; info?: Record<string, unknown>; dead?: boolean; pending?: unknown[] };
       const h = lanes.get(l.lane);
