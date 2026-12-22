@@ -28,6 +28,8 @@ import { basename, dirname, extname, join, relative, sep } from 'node:path';
 import { finished } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { DriveQueue } from './gdrive-queue.ts';
+import { engineKind } from '@meshdrop/core/src/engine-select.ts';
+import { coreAsync } from '@meshdrop/core/src/rust-engine.ts';
 import { MountedDriveConflict, startMountPasteServer, type MountedPaste, type MountedDriveAction } from './gdrive-mount-paste.ts';
 import type { GDriveUploadProgress, GDriveRunningTransfers, GDriveUploadSelectionResult, GDriveFolderUploadView } from '../shared/api.ts';
 import { summarizeDrive, type DriveLiveSummary } from '../shared/drive-summary.ts';
@@ -288,26 +290,32 @@ function b64url(buf: Buffer): string {
   return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-/** The Rust helper (meshdrop-helper gdrive-hash), set when a GDrive starts: hashing then runs off the main thread. */
-let hashHelper: string | undefined;
+/** Whether the Rust core (core-rs/src/drive.rs) does the Drive work; set when a GDriveManager starts. */
+let inCore = false;
 
-/** A file's hex digest from the Rust helper; null when there is no helper or it could not read the file. */
-function rustDigest(filePath: string, md5: boolean): Promise<string | null> {
-  const helper = hashHelper;
-  if (!helper || !existsSync(helper)) return Promise.resolve(null);
-  return new Promise((resolve) => {
-    const child = execFile(helper, ['gdrive-hash', ...(md5 ? ['--md5'] : [])], { maxBuffer: 1024 * 1024 }, (err, stdout) => {
-      if (err) return resolve(null);
-      try {
-        const hex = (JSON.parse(String(stdout)) as Record<string, string>)[filePath];
-        resolve(typeof hex === 'string' && /^[0-9a-f]+$/.test(hex) ? hex : null);
-      } catch {
-        resolve(null);
-      }
-    });
-    child.stdin?.on('error', () => undefined);
-    child.stdin?.end(JSON.stringify([filePath]));
-  });
+/** A file's hex digest from the core; null without the core or when it could not read the file. */
+async function rustDigest(filePath: string, md5: boolean): Promise<string | null> {
+  if (!inCore) return null;
+  return (await coreAsync<Record<string, string>>('driveHash', { paths: [filePath], md5 }))[filePath] ?? null;
+}
+
+/** How a transfer in the core stands (driveWait). */
+interface DriveJob {
+  version: number;
+  done: number;
+  total: number | null;
+  session: string | null;
+  speed: number;
+  step: 'starting' | 'sending' | 'checking';
+  algo: '' | 'sha256' | 'md5';
+  end: DriveEnd | { ok: false; kind: 'network' | 'http' | 'file' | 'changed' | 'mismatch' | 'stopped' | 'bug'; error: string; code?: string | null } | null;
+}
+interface DriveEnd {
+  ok: true;
+  id: string;
+  bytes: number;
+  verified: 'sha256' | 'md5' | null;
+  hash: string | null;
 }
 
 async function computeMd5(filePath: string): Promise<string> {
@@ -453,7 +461,8 @@ export class GDriveManager {
   constructor(homeDir: string, liveSyncNotice?: (folder: string, message: string) => void, rustHelperPath?: string) {
     this.liveSyncNotice = liveSyncNotice;
     this.rustHelperPath = rustHelperPath;
-    hashHelper = rustHelperPath;
+    // Tests give no helper path and fake `fetch`, which the core does not use.
+    inCore = rustHelperPath !== undefined && engineKind() === 'rust';
     this.statePath = join(homeDir, 'gdrive-state.json');
     this.store = new DriveQueue(join(homeDir, 'gdrive-queue.sqlite3'));
     const stored = this.store.load<PersistedState>();
@@ -1052,31 +1061,9 @@ export class GDriveManager {
     return this.getPublicState();
   }
 
-  private callRustApi<T>(op: string, payload: unknown): Promise<T | null> {
-    if (!this.rustHelperPath || !existsSync(this.rustHelperPath)) return Promise.resolve(null);
-    return new Promise((resolve) => {
-      try {
-        const child = spawn(this.rustHelperPath!, ['gdrive-api', op], { stdio: ['pipe', 'pipe', 'pipe'] });
-        let out = '';
-        child.stdout.on('data', (chunk: Buffer) => { out += chunk.toString('utf8'); });
-        child.on('error', () => resolve(null));
-        child.on('close', (code) => {
-          if (code !== 0) return resolve(null);
-          try { resolve(JSON.parse(out) as T); } catch { resolve(null); }
-        });
-        child.stdin.end(JSON.stringify(payload));
-      } catch {
-        resolve(null);
-      }
-    });
-  }
-
   public async listFiles(parentId = 'root', search?: string, foldersOnly = false): Promise<GDriveFile[]> {
     const token = await this.getAccessToken();
-    if (!foldersOnly) {
-      const rustFiles = await this.callRustApi<GDriveFile[]>('list', { token, parentId, search });
-      if (rustFiles) return rustFiles;
-    }
+    if (inCore) return coreAsync<GDriveFile[]>('driveList', { token, parentId, search, foldersOnly, natural: true });
     const q = search?.trim()
       ? `trashed = false and name contains '${search.trim().replace(/'/g, "\\'")}'`
       : `'${parentId}' in parents and trashed = false`;
@@ -1117,6 +1104,7 @@ export class GDriveManager {
 
   public async findOrCreateFolder(name: string, parentId = 'root'): Promise<string> {
     const token = await this.getAccessToken();
+    if (inCore) return (await coreAsync<{ id: string }>('driveFolder', { token, name, parentId, find: true })).id;
     const escaped = name.replace(/'/g, "\\'");
     const u = new URL(`${DRIVE_API}/files`);
     u.searchParams.set(
@@ -1821,12 +1809,6 @@ export class GDriveManager {
   }
 
   private async uploadSmallMultipart(localPath: string, parentId: string, fileName: string, updateDriveFileId?: string): Promise<{ id: string; md5Checksum?: string; sha256Checksum?: string }> {
-    const tokenForRust = await this.getAccessToken();
-    const rustUp = await this.callRustApi<{ id: string; md5Checksum?: string; sha256Checksum?: string }>('upload-multipart', {
-      token: tokenForRust, localPath, parentId, fileName, updateDriveFileId,
-    });
-    if (rustUp?.id) return rustUp;
-
     const data = await readFile(localPath);
     const boundary = `meshdrop_${randomUUID().replace(/-/g, '')}`;
     const meta = JSON.stringify(updateDriveFileId ? { name: fileName } : { name: fileName, parents: [parentId] });
@@ -2222,6 +2204,60 @@ export class GDriveManager {
     return this.meteredCheck.result;
   }
 
+  /**
+   * Runs a transfer in the core and keeps its row and the saved queue up to date. Undefined when it was
+   * paused or removed; an error it ends with is thrown as the TypeScript loops below throw it.
+   */
+  private async followInCore(t: GDriveTransfer, args: Record<string, unknown>): Promise<DriveEnd | 'yielded' | undefined> {
+    const chunk = () => this.state.config.chunkSizeMb * 1024 * 1024;
+    const id = await coreAsync<number>('driveStart', { ...args, direction: t.direction, token: await this.getAccessToken(), chunk: chunk() });
+    let seen = 0;
+    let running = true;
+    let meteredAt = Date.now();
+    try {
+      while (true) {
+        // a token that cannot be renewed now is not needed by an upload that has its session
+        const token = await this.getAccessToken().catch(() => undefined);
+        const s = await coreAsync<DriveJob>('driveWait', { id, seen, ms: 500, token, chunk: chunk() });
+        running = s.end === null;
+        if (!this.canTransfer(t)) return undefined;
+        if (s.version > seen) {
+          seen = s.version;
+          t.sessionUri = s.session ?? undefined;
+          t.doneBytes = s.done;
+          if (s.total) t.totalBytes = s.total;
+          t.speedBps = s.speed;
+          if (s.step === 'checking') t.message = `Verifying ${s.algo === 'md5' ? 'MD5' : 'SHA-256'} checksum...`;
+          else if (t.direction === 'download' && s.step === 'sending') t.message = 'Downloading (safe to pause or reboot PC)';
+          t.updatedAt = Date.now();
+          this.saveTransfers([t]);
+        }
+        if (s.end?.ok) return s.end;
+        if (s.end) {
+          if (s.end.kind === 'changed') throw new TransferWait(s.end.error);
+          if (s.end.kind === 'mismatch') {
+            t.verified = 'mismatch';
+            if (t.direction === 'download') t.doneBytes = 0;
+          }
+          throw Object.assign(new Error(s.end.code ? `${s.end.code}: ${s.end.error}` : s.end.error), s.end.code ? { code: s.end.code } : {});
+        }
+        if (this.yieldedIds.delete(t.id)) {
+          t.speedBps = 0;
+          t.message = 'Waiting for higher-priority batch — auto-resumes next';
+          t.updatedAt = Date.now();
+          this.saveTransfers([t]);
+          return 'yielded';
+        }
+        if (t.direction === 'upload' && Date.now() - meteredAt >= 5000) {
+          meteredAt = Date.now();
+          if (await this.isOnMeteredOrCellular()) throw new TransferWait('Waiting for unmetered Wi-Fi — retrying automatically');
+        }
+      }
+    } finally {
+      if (running) await coreAsync('driveStop', { id });
+    }
+  }
+
   private async runResumableUpload(t: GDriveTransfer): Promise<'yielded' | void> {
     if (await this.isOnMeteredOrCellular()) {
       throw new TransferWait('Waiting for unmetered Wi-Fi — retrying automatically');
@@ -2241,6 +2277,20 @@ export class GDriveManager {
       t.uploadLane = lane;
       this.saveTransfers([t]);
       return 'yielded';
+    }
+
+    if (inCore) {
+      t.message = t.sessionUri ? 'Uploading (resumed from last saved byte)' : 'Uploading';
+      this.saveTransfers([t]);
+      const end = await this.followInCore(t, { path: t.localPath, session: t.sessionUri, driveId: t.driveId, name: t.fileName, updateId: t.updateDriveFileId });
+      if (typeof end !== 'object') return end;
+      t.totalBytes = end.bytes;
+      if (end.verified) {
+        t.verified = end.verified;
+        t.verifiedHash = end.hash!.toLowerCase();
+      }
+      this.settleUpload(t, end.verified !== null);
+      return;
     }
 
     if (totalSize < SMALL_THRESHOLD) {
@@ -2427,6 +2477,11 @@ export class GDriveManager {
       }
     }
 
+    this.settleUpload(t, verified);
+  }
+
+  /** The file is on Drive: removes the local copy when asked to (only a verified one), and completes the row. */
+  private settleUpload(t: GDriveTransfer, verified: boolean): void {
     if (!this.canTransfer(t)) return;
     const label = t.verified === 'sha256' ? 'SHA-256' : t.verified === 'md5' ? 'MD5' : '';
     if (t.mountedCut && (!verified || !removeMountedCutSource(t))) {
@@ -2588,6 +2643,16 @@ export class GDriveManager {
   }
 
   private async runResumableDownload(t: GDriveTransfer): Promise<'yielded' | void> {
+    if (inCore) {
+      const end = await this.followInCore(t, { path: t.localPath, driveId: t.driveId });
+      if (typeof end !== 'object') return end;
+      if (end.verified) {
+        t.verified = end.verified;
+        t.verifiedHash = end.hash!.toLowerCase();
+      }
+      this.settleDownload(t, end.bytes);
+      return;
+    }
     const partPath = `${t.localPath}.part`;
     let downloaded = await stat(partPath).then((part) => part.size, (error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return 0;
@@ -2695,6 +2760,11 @@ export class GDriveManager {
     }
 
     renameSync(partPath, t.localPath);
+    this.settleDownload(t, downloaded);
+  }
+
+  /** The file is in place: completes the row. */
+  private settleDownload(t: GDriveTransfer, downloaded: number): void {
     t.doneBytes = downloaded;
     if (t.totalBytes < downloaded) t.totalBytes = downloaded;
     t.status = 'completed';
@@ -3090,15 +3160,8 @@ export class GDriveManager {
       }
     }
 
-    // Prefer Rust rayon parallel trash-batch; fall back to Node parallel batches of 10
-    const rustTrash = targetIds.length
-      ? await this.callRustApi<{ trashed: number; failed: number }>('trash-batch', {
-          token: await this.getAccessToken(),
-          fileIds: targetIds,
-        })
-      : null;
-    if (rustTrash) {
-      trashed = rustTrash.trashed;
+    if (inCore && targetIds.length) {
+      trashed = (await coreAsync<{ trashed: number }>('driveTrash', { token: await this.getAccessToken(), ids: targetIds })).trashed;
     } else {
       const BATCH = 10;
       for (let i = 0; i < targetIds.length; i += BATCH) {

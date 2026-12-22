@@ -24,6 +24,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import io.github.hafijbge.meshdrop.engine.rust.RustCore;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -124,6 +125,11 @@ final class AndroidGDriveTransfer {
 
     /** Native HTTPS Drive folder listing (bypasses WebView CORS + auto-refreshes expired tokens). */
     List<Map<String, Object>> listFiles(String parentId, String search) throws Exception {
+        if (RustCore.chosen()) {
+            List<Map<String, Object>> out = new ArrayList<>();
+            for (Object f : (List<?>) withToken(t -> core("driveList", "token", t, "parentId", parentId, "search", search, "natural", true, "shared", true))) out.add(row(f));
+            return out;
+        }
         String token = getAccessToken(false);
         String pid = (parentId == null || parentId.isEmpty()) ? "root" : parentId;
         String q = (search != null && !search.trim().isEmpty())
@@ -183,6 +189,7 @@ final class AndroidGDriveTransfer {
 
     /** Creates a new folder in Google Drive inside parentId. */
     Map<String, Object> createFolder(String name, String parentId) throws Exception {
+        if (RustCore.chosen()) return row(withToken(t -> core("driveFolder", "token", t, "name", name, "parentId", parentId)));
         String token = getAccessToken(false);
         JSONObject meta = new JSONObject();
         meta.put("name", name);
@@ -309,6 +316,28 @@ final class AndroidGDriveTransfer {
 
     private void collectFolderDownloads(String folderId, File localDir, String relPrefix, List<Job> out) throws Exception {
         localDir.mkdirs();
+        if (RustCore.chosen()) {
+            for (Object o : (List<?>) withToken(t -> core("driveList", "token", t, "parentId", folderId, "natural", true, "shared", true))) {
+                Map<String, Object> f = row(o);
+                String name = sanitizeSegment((String) f.get("name"));
+                String mime = String.valueOf(f.get("mimeType"));
+                if (Boolean.TRUE.equals(f.get("isFolder"))) {
+                    collectFolderDownloads((String) f.get("id"), new File(localDir, name), relPrefix + "/" + name, out);
+                } else if (!mime.startsWith("application/vnd.google-apps.")) {
+                    Job j = new Job();
+                    j.id = UUID.randomUUID().toString();
+                    j.direction = "download";
+                    j.driveFileId = (String) f.get("id");
+                    j.fileName = relPrefix + "/" + name;
+                    j.localUri = new File(localDir, name).getAbsolutePath();
+                    j.totalBytes = ((Number) f.get("size")).longValue();
+                    j.status = "active";
+                    j.updatedAt = System.currentTimeMillis();
+                    out.add(j);
+                }
+            }
+            return;
+        }
         String pageToken = null;
         do {
             String token = getAccessToken(false);
@@ -427,7 +456,8 @@ final class AndroidGDriveTransfer {
         if (Boolean.TRUE.equals(running.putIfAbsent(j.id, true))) return;
         pool.execute(() -> {
             try {
-                if ("upload".equals(j.direction)) runUpload(j);
+                if (RustCore.chosen()) runInCore(j);
+                else if ("upload".equals(j.direction)) runUpload(j);
                 else runDownload(j);
             } catch (Exception e) {
                 synchronized (this) {
@@ -442,6 +472,97 @@ final class AndroidGDriveTransfer {
                 running.remove(j.id);
             }
         });
+    }
+
+    // ---- in the Rust core (core-rs/src/drive.rs); the Java loops below serve while the "Rust engine" setting is off
+
+    private interface WithToken {
+        Object call(String token) throws Exception;
+    }
+
+    private static Object core(String method, Object... kv) throws IOException {
+        return RustCore.call("drive", RustCore.args("method", method, "args", RustCore.args(kv)));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> row(Object o) {
+        return (Map<String, Object>) o;
+    }
+
+    /** `c` with the saved token, and once more with a new one when Google says it is no longer good. */
+    private Object withToken(WithToken c) throws Exception {
+        try {
+            return c.call(getAccessToken(false));
+        } catch (IOException e) {
+            if (!String.valueOf(e.getMessage()).contains("(401)")) throw e;
+            return c.call(getAccessToken(true));
+        }
+    }
+
+    private void runInCore(Job j) throws Exception {
+        for (boolean fresh = false; ; fresh = true) {
+            Map<String, Object> end = followInCore(j, getAccessToken(fresh));
+            if (end == null) return;
+            if (Boolean.TRUE.equals(end.get("ok"))) {
+                synchronized (this) {
+                    j.doneBytes = ((Number) end.get("bytes")).longValue();
+                    j.totalBytes = j.doneBytes;
+                    j.verified = end.get("verified") != null;
+                    j.verifiedAlgo = j.verified ? (String) end.get("verified") : "";
+                    j.rustEngine = true;
+                    j.status = "completed";
+                    j.error = null;
+                    j.updatedAt = System.currentTimeMillis();
+                    saveJobs();
+                }
+                return;
+            }
+            Object status = end.get("status");
+            if (fresh || !(status instanceof Number) || ((Number) status).intValue() != 401) throw new IOException(String.valueOf(end.get("error")));
+        }
+    }
+
+    /** Runs the job in the core and keeps its row and the saved queue up to date; null when it was paused or cancelled. */
+    private Map<String, Object> followInCore(Job j, String token) throws Exception {
+        boolean up = "upload".equals(j.direction);
+        Map<String, Object> args = RustCore.args("direction", j.direction, "token", token, "chunk", (long) CHUNK_SIZE, "name", j.fileName);
+        if (up) {
+            args.put("driveId", j.parentId);
+            args.put("session", j.sessionUri);
+            args.put("total", j.totalBytes);
+            Uri uri = Uri.parse(j.localUri);
+            if ("content".equals(uri.getScheme())) {
+                android.os.ParcelFileDescriptor fd = ctx.getContentResolver().openFileDescriptor(uri, "r");
+                if (fd == null) throw new IllegalStateException("Cannot read selected file.");
+                args.put("fd", (long) fd.detachFd()); // the core closes it
+            } else args.put("path", j.localUri);
+        } else {
+            args.put("driveId", j.driveFileId);
+            args.put("path", j.localUri);
+            args.put("mkdir", true);
+        }
+        Object id = RustCore.call("drive", RustCore.args("method", "driveStart", "args", args));
+        Object seen = 0L;
+        while (true) {
+            Map<String, Object> s = row(core("driveWait", "id", id, "seen", seen, "ms", 700L));
+            Map<String, Object> end = row(s.get("end"));
+            if (Boolean.TRUE.equals(cancelled.get(j.id)) || Boolean.TRUE.equals(paused.get(j.id))) {
+                if (end == null) core("driveStop", "id", id);
+                synchronized (this) { saveJobs(); }
+                return null;
+            }
+            if (!seen.equals(s.get("version"))) {
+                seen = s.get("version");
+                synchronized (this) {
+                    if (up) j.sessionUri = (String) s.get("session");
+                    j.doneBytes = ((Number) s.get("done")).longValue();
+                    if (s.get("total") instanceof Number && ((Number) s.get("total")).longValue() > 0) j.totalBytes = ((Number) s.get("total")).longValue();
+                    j.updatedAt = System.currentTimeMillis();
+                    saveJobs();
+                }
+            }
+            if (end != null) return end;
+        }
     }
 
     private void runUpload(Job j) throws Exception {

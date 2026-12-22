@@ -39,7 +39,6 @@ import java.util.concurrent.TimeUnit;
  */
 public final class AppController {
     private static final long STATE_INTERVAL_MS = 100;
-    private static final int MAX_TRANSFERS = 100;
     private static final String NO_MESH = "Creating or managing a mesh is not available on Android: do it on the PC. This phone can join a mesh with an invite.";
 
     public interface EngineFactory {
@@ -50,70 +49,13 @@ public final class AppController {
         void onState(String json);
     }
 
-    private static final class Row {
-        String key;
-        String direction;
-        String deviceId;
-        String alias;
-        long files;
-        long bytes;
-        long sent;
-        String status;
-        String error;
-        long startedAt;
-        String tagKey;
-        String sessionId;
-        /** M11 read receipt: when the receiver opened it (0: not yet). */
-        long openedAt;
-        long rateAt;
-        long rateSent;
-        double bytesPerSec = -1;
-        final Map<Long, Long> done = new HashMap<>();
-        final Map<Long, Long> sizes = new HashMap<>();
-
-        Map<String, Object> toMap() {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("key", key);
-            m.put("direction", direction);
-            m.put("deviceId", deviceId);
-            m.put("alias", alias);
-            m.put("files", files);
-            m.put("bytes", bytes);
-            m.put("sent", sent);
-            m.put("status", status);
-            if (error != null) m.put("error", error);
-            if (bytesPerSec >= 0) m.put("bytesPerSec", (long) bytesPerSec);
-            m.put("startedAt", startedAt);
-            if (openedAt > 0) m.put("openedAt", openedAt);
-            return m;
-        }
-
-        void sum() {
-            long n = 0;
-            for (long v : done.values()) n += v;
-            sent = bytes > 0 ? Math.min(n, bytes) : n;
-            // Speed: bytes over windows of at least 500 ms, smoothed so the time left does not jump.
-            long now = System.currentTimeMillis();
-            if (rateAt == 0) {
-                rateAt = now;
-                rateSent = sent;
-            } else if (now - rateAt >= 500) {
-                double r = (sent - rateSent) * 1000.0 / (now - rateAt);
-                bytesPerSec = bytesPerSec < 0 ? r : 0.7 * bytesPerSec + 0.3 * r;
-                rateAt = now;
-                rateSent = sent;
-            }
-        }
-    }
-
     private final SettingsStore settings;
     private final HistoryStore history;
     private final Platform platform;
     private final EngineFactory factory;
     private final List<StateListener> stateListeners = new CopyOnWriteArrayList<>();
-    private final LinkedHashMap<String, Row> rows = new LinkedHashMap<>();
-    private final Map<String, String> byTag = new HashMap<>();
-    private final Map<String, String> bySession = new HashMap<>();
+    /** The transfer rows of the UI, for the engine that runs now. */
+    private volatile TransferRows rows = new TransferRows.InJava(this::aliasOf);
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "meshdrop-state");
         t.setDaemon(true);
@@ -224,6 +166,7 @@ public final class AppController {
         e.addListener(engineListener);
         e.setAppHandler(this::onApp);
         e.setFsShare(fsAccess);
+        rows = TransferRows.of(e, history.book(), rows, this::aliasOf);
         engine = e;
         refreshOutbox();
         changed();
@@ -345,12 +288,7 @@ public final class AppController {
             devices.add(dm);
         }
         m.put("devices", devices);
-        List<Object> transfers = new ArrayList<>();
-        synchronized (rows) {
-            List<Row> rs = new ArrayList<>(rows.values());
-            for (int i = rs.size() - 1; i >= 0; i--) transfers.add(rs.get(i).toMap());
-        }
-        m.put("transfers", transfers);
+        m.put("transfers", rows.view());
         m.put("outbox", new ArrayList<Object>(outbox));
         m.put("received", new ArrayList<Object>(history.received()));
         m.put("settings", s.toMap());
@@ -445,39 +383,7 @@ public final class AppController {
     private void refreshOutbox() {
         MeshEngine x = engine;
         if (x == null) return;
-        List<Map<String, Object>> out = new ArrayList<>();
-        for (Engine.OutboxItem o : x.listOutbox()) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("sessionId", o.sessionId);
-            m.put("deviceId", o.deviceId);
-            if (o.alias != null) m.put("alias", o.alias);
-            m.put("files", (long) o.files);
-            m.put("bytes", o.bytes);
-            m.put("waiting", o.waiting);
-            if (o.lastError != null && !o.waiting) m.put("error", o.lastError);
-            out.add(m);
-        }
-        outbox = out;
-        // A failed send the engine kept for auto-resume because the device was away (not one the device
-        // answered, e.g. "http-503 paused") is waiting, not failed. One the owner cancelled stops waiting.
-        java.util.Set<String> all = new java.util.HashSet<>();
-        java.util.Set<String> waiting = new java.util.HashSet<>();
-        for (Map<String, Object> m : out) {
-            all.add((String) m.get("sessionId"));
-            if (Boolean.TRUE.equals(m.get("waiting"))) waiting.add((String) m.get("sessionId"));
-        }
-        synchronized (rows) {
-            for (Row r : rows.values()) {
-                if (!"out".equals(r.direction) || r.sessionId == null) continue;
-                if ("failed".equals(r.status) && waiting.contains(r.sessionId) && (r.error == null || !r.error.startsWith("http-"))) {
-                    r.status = "waiting";
-                    r.error = r.alias + " is not reachable now. It gets this when it is back online (or cancel it under Unfinished sends).";
-                } else if ("waiting".equals(r.status) && !all.contains(r.sessionId)) {
-                    r.status = "failed";
-                    r.error = "Send cancelled.";
-                }
-            }
-        }
+        outbox = rows.outbox(x);
         changed();
     }
 
@@ -487,25 +393,15 @@ public final class AppController {
         return id.substring(0, Math.min(8, id.length()));
     }
 
-    private Row addRow(Row r) {
-        synchronized (rows) {
-            rows.remove(r.key);
-            rows.put(r.key, r);
-            while (rows.size() > MAX_TRANSFERS) {
-                Row old = rows.remove(rows.keySet().iterator().next());
-                if (old.tagKey != null) byTag.remove(old.tagKey);
-                if (old.sessionId != null) bySession.remove(old.sessionId);
-            }
-        }
-        return r;
-    }
-
     // ---- engine events --------------------------------------------------------------------------
 
     private void onEvent(EngineEvent ev) {
         try {
-            if (ev.source.equals("sender")) onSender(ev);
-            else if (ev.source.equals("receiver")) onReceiver(ev);
+            if (ev.source.equals("sender") || ev.source.equals("receiver")) {
+                rows.event(ev);
+                if (ev.source.equals("sender") && !ev.type.equals("progress")) refreshOutbox();
+                if (ev.type.equals("received")) onReceived(ev.data);
+            }
             else if (ev.source.equals("mesh")) onMesh(ev);
             else if (ev.source.equals("guest")) onGuest(ev);
             else if (ev.source.equals("sync") && ev.type.equals("round") && ev.data.get("conflicts") instanceof Long && (Long) ev.data.get("conflicts") > 0
@@ -555,126 +451,10 @@ public final class AppController {
         else if (ev.type.equals("revoked")) platform.notify(Tr.t("Removed from the mesh"), Tr.t("The hub removed this device from the mesh."), null);
     }
 
-    /** The outgoing row of an event: by the send()'s tag, else by session (a resume gets a row on its first progress). */
-    private Row outRow(Map<String, Object> d, boolean create) {
-        String dev = (String) d.get("deviceId");
-        String sid = (String) d.get("sessionId");
-        String tag = (String) d.get("tag");
-        synchronized (rows) {
-            String key = tag != null ? byTag.get(dev + "\0" + tag) : null;
-            if (key == null && sid != null && !sid.isEmpty()) key = bySession.get(sid);
-            Row r = key != null ? rows.get(key) : null;
-            if (r == null && create && sid != null && !sid.isEmpty()) {
-                r = new Row();
-                r.key = dev + ":" + sid;
-                r.direction = "out";
-                r.deviceId = dev;
-                r.alias = aliasOf(dev);
-                for (Map<String, Object> o : outbox) {
-                    if (sid.equals(o.get("sessionId"))) {
-                        r.files = (Long) o.get("files");
-                        r.bytes = (Long) o.get("bytes");
-                    }
-                }
-                r.status = "sending";
-                r.startedAt = System.currentTimeMillis();
-                addRow(r);
-            }
-            if (r != null && sid != null && !sid.isEmpty() && !sid.equals(r.sessionId)) {
-                r.sessionId = sid;
-                bySession.put(sid, r.key);
-            }
-            return r;
-        }
-    }
-
-    private void onSender(EngineEvent ev) {
-        Map<String, Object> d = ev.data;
-        if (ev.type.equals("progress")) {
-            Row r = outRow(d, true);
-            if (r == null) return;
-            synchronized (rows) {
-                r.status = "sending";
-                r.done.put(((Number) d.get("fileId")).longValue(), ((Number) d.get("sent")).longValue());
-                r.sum();
-            }
-            return;
-        }
-        Row r = outRow(d, false);
-        if (r != null) {
-            synchronized (rows) {
-                r.status = (String) d.get("status");
-                if ("done".equals(r.status)) r.sent = r.bytes;
-                r.error = d.get("error") != null ? (String) d.get("error") : null;
-            }
-        }
-        refreshOutbox();
-    }
-
     @SuppressWarnings("unchecked")
-    private void onReceiver(EngineEvent ev) {
-        Map<String, Object> d = ev.data;
-        String from = (String) d.get("from");
-        String key = from + ":" + d.get("sessionId");
-        if (ev.type.equals("offer")) {
-            Manifest m = (Manifest) d.get("manifest");
-            Row r = new Row();
-            r.key = key;
-            r.direction = "in";
-            r.deviceId = from;
-            r.alias = aliasOf(from);
-            r.files = m.files.size();
-            for (Manifest.FileEntry f : m.files) {
-                r.sizes.put(f.fileId, f.size);
-                r.bytes += f.size;
-            }
-            if (m.text != null) r.bytes += m.text.getBytes(StandardCharsets.UTF_8).length;
-            r.status = "receiving";
-            r.startedAt = System.currentTimeMillis();
-            addRow(r);
-            return;
-        }
-        Row r;
-        synchronized (rows) {
-            r = rows.get(key);
-        }
-        if (ev.type.equals("received")) {
-            if (r != null) {
-                synchronized (rows) {
-                    r.status = "done";
-                    r.sent = r.bytes;
-                }
-            }
-            received(from, (List<Object>) d.get("files"), (String) d.get("text"), Boolean.TRUE.equals(d.get("clipboard")), Boolean.TRUE.equals(d.get("clipboardFiles")),
-                    (String) d.get("sessionId"), Boolean.TRUE.equals(d.get("burn")));
-            return;
-        }
-        if (r == null) return;
-        synchronized (rows) {
-            switch (ev.type) {
-                case "progress": {
-                    long fileId = ((Number) d.get("fileId")).longValue();
-                    long size = r.sizes.getOrDefault(fileId, 0L);
-                    long chunks = ((Number) d.get("chunks")).longValue();
-                    r.done.put(fileId, Math.min(size, chunks * Chunks.CHUNK_SIZE));
-                    r.sum();
-                    break;
-                }
-                case "file":
-                    r.done.put(((Number) d.get("fileId")).longValue(), r.sizes.getOrDefault(((Number) d.get("fileId")).longValue(), 0L));
-                    r.sum();
-                    break;
-                case "error":
-                    r.status = "failed";
-                    r.error = (String) d.get("code");
-                    break;
-                case "cancelled":
-                    r.status = "cancelled";
-                    break;
-                default:
-                    break;
-            }
-        }
+    private void onReceived(Map<String, Object> d) {
+        received((String) d.get("from"), (List<Object>) d.get("files"), (String) d.get("text"), Boolean.TRUE.equals(d.get("clipboard")), Boolean.TRUE.equals(d.get("clipboardFiles")),
+                (String) d.get("sessionId"), Boolean.TRUE.equals(d.get("burn")));
     }
 
     private void received(String from, List<Object> files, String text, boolean clipboard, boolean clipboardFiles, String sessionId, boolean burn) {
@@ -732,38 +512,14 @@ public final class AppController {
         return ids;
     }
 
-    private List<Row> startRows(List<String> ids, String tag, long files, long bytes) {
-        List<Row> out = new ArrayList<>();
-        long now = System.currentTimeMillis();
-        synchronized (rows) {
-            for (String id : ids) {
-                Row r = new Row();
-                r.key = id + ":" + tag;
-                r.direction = "out";
-                r.deviceId = id;
-                r.alias = aliasOf(id);
-                r.files = files;
-                r.bytes = bytes;
-                r.status = "preparing";
-                r.startedAt = now;
-                r.tagKey = id + "\0" + tag;
-                byTag.put(r.tagKey, r.key);
-                out.add(addRow(r));
-            }
-        }
+    private void startRows(List<String> ids, String tag, long files, long bytes) {
+        rows.start(ids, tag, files, bytes);
         changed();
-        return out;
     }
 
-    private void failRows(List<Row> rs, Throwable x) {
+    private void failRows(String tag, Throwable x) {
         Throwable c = x instanceof java.util.concurrent.CompletionException && x.getCause() != null ? x.getCause() : x;
-        synchronized (rows) {
-            for (Row r : rs) {
-                if (!r.status.equals("preparing") && !r.status.equals("sending")) continue;
-                r.status = "failed";
-                r.error = String.valueOf(c.getMessage());
-            }
-        }
+        rows.fail(tag, String.valueOf(c.getMessage()));
         changed();
     }
 
@@ -835,9 +591,9 @@ public final class AppController {
             }
         }
         String tag = UUID.randomUUID().toString();
-        List<Row> rs = startRows(ids, tag, files, bytes);
+        startRows(ids, tag, files, bytes);
         e().sendWith(ids, sendItems, tag, burn, print).whenComplete((r, x) -> {
-            if (x != null) failRows(rs, x);
+            if (x != null) failRows(tag, x);
         });
     }
 
@@ -1019,9 +775,9 @@ public final class AppController {
             String tag = UUID.randomUUID().toString();
             List<SendItem> items = new ArrayList<>();
             for (String u : uris) items.add(platform.item("file", u));
-            List<Row> rs = startRows(ids, tag, items.size(), 0);
+            startRows(ids, tag, items.size(), 0);
             e().sendClipboardFiles(ids, items, tag).whenComplete((r, x) -> {
-                if (x != null) failRows(rs, x);
+                if (x != null) failRows(tag, x);
             });
             return;
         }
@@ -1029,9 +785,9 @@ public final class AppController {
         if (text == null || text.isEmpty()) throw new IllegalArgumentException("The clipboard is empty.");
         List<String> ids = targets(targets);
         String tag = UUID.randomUUID().toString();
-        List<Row> rs = startRows(ids, tag, 0, text.getBytes(StandardCharsets.UTF_8).length);
+        startRows(ids, tag, 0, text.getBytes(StandardCharsets.UTF_8).length);
         e().sendClipboard(ids, text, tag).whenComplete((r, x) -> {
-            if (x != null) failRows(rs, x);
+            if (x != null) failRows(tag, x);
         });
     }
 
@@ -1478,15 +1234,7 @@ public final class AppController {
                 body.put("ok", true);
             }
         } else if ("opened".equals(kind)) {
-            boolean any = false;
-            synchronized (rows) {
-                for (Row r : rows.values()) {
-                    if ("out".equals(r.direction) && peer.equals(r.deviceId) && r.sessionId != null && r.sessionId.equals(msg.get("sessionId")) && r.openedAt == 0) {
-                        r.openedAt = System.currentTimeMillis();
-                        any = true;
-                    }
-                }
-            }
+            boolean any = rows.opened(peer, String.valueOf(msg.get("sessionId")));
             if (any) {
                 if (settings.get().notifications) platform.notify(Tr.t("Opened"), Tr.t("{name} opened what you sent.", "name", aliasOf(peer)), null);
                 changed();

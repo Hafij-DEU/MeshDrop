@@ -8,6 +8,9 @@
 
 pub mod appfiles;
 pub mod books;
+pub mod book;
+pub mod drive;
+pub mod qrshare;
 pub mod bt;
 pub mod canonical;
 pub mod discovery;
@@ -1013,6 +1016,12 @@ pub fn dispatch(req: &Value) -> Result<Value> {
             }
         }
         "ping" => json!("pong"),
+        // The app's transfer rows and received history (book.rs)
+        "bookOpen" => book::open(req)?,
+        "book" => book::call(req)?,
+        // Android calls this from its own worker threads; the desktop uses callAsync
+        "qrshare" => runtime().block_on(qrshare::call(s(req, "method")?, req.get("args").unwrap_or(&Value::Null)))?,
+        "drive" => runtime().block_on(drive::call(s(req, "method")?, req.get("args").unwrap_or(&Value::Null)))?,
         // Guests: the plain-HTTP guest server with its book, uploads and room (guestCall)
         // Internet ingress (what a hub's tunnel points at): watch parties, then internet links
         "ingressServe" => {

@@ -2,6 +2,7 @@ package io.github.hafijbge.meshdrop;
 
 import android.content.Context;
 import android.os.Build;
+import io.github.hafijbge.meshdrop.engine.rust.RustCore;
 import io.github.hafijbge.meshdrop.engine.MeshEngine;
 import io.github.hafijbge.meshdrop.engine.EngineConfig;
 import io.github.hafijbge.meshdrop.engine.app.AppController;
@@ -34,9 +35,11 @@ public final class Core {
                 android.util.Log.w("MeshDrop", "cannot save the settings", e);
             }
         }
+        RustCore.choose(settings.get().rustEngine);
         HistoryStore history = new HistoryStore(new File(home, "desktop-history.json"));
         InboxSink sink = platform.inboxSink();
         this.controller = new AppController(settings, history, platform, s -> {
+            RustCore.choose(s.rustEngine);
             EngineConfig c = new EngineConfig(home, platform.keyVault(), sink);
             c.port = s.port;
             c.alias = s.alias;

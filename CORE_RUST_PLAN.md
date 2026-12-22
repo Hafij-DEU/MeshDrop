@@ -500,6 +500,17 @@ Each item is done when its vector file passes and a cross-check against the Type
 - **To try it:** `gradle -PtestApp :app:assembleDebug` builds `io.github.hafijbge.meshdrop.test`, which installs beside the real app with its own data. `DebugCommands` CALL runs any controller call over adb.
 - **Next:** try the rest of the list on a phone, then make Rust the default.
 
+**Status: app work moved to Rust (after session 6).**
+- **Transfer rows and received history** (`core-rs/src/book.rs`): the core reduces its own engine events into the rows both apps show, so progress no longer crosses into JavaScript or Java. The desktop uses it through `transfers.ts` and `history.ts`, Android through `TransferRows.java` and `HistoryStore.java`. The same `desktop-history.json` is used.
+- **Google Drive requests and transfers** (`core-rs/src/drive.rs`): listing, folders, Trash, checksums, and uploads and downloads that resume, for both apps. After a failed chunk it asks Google which byte it has. A download that gets `200` instead of `206` starts the file again (it was appended before), and Android now rejects a download with a wrong checksum.
+- **Phone commands of Android Desk** (`meshdrop-helper phone`, `phone_ops.rs`): calls, text messages, quick settings, dark mode. A text message with line breaks is no longer cut at the first line.
+- **Share to Xiaomi** (`core-rs/src/qrshare.rs`): both directions. Android joins or hosts the hotspot and stores the files.
+- **Removed:** the helper's `gdrive-hash`, `gdrive-api` and `gdrive-queue`, which the core replaces.
+- **Switches:** on Android all of this follows the "Rust engine" setting (`RustCore.chosen()`), still off by default. On the desktop it follows `MESHDROP_ENGINE`; the TypeScript code stays as the fallback.
+- **Already in Rust before this:** hotspot, Bluetooth, wireless ADB, phone setup, input injection and keyboard/mouse capture (`meshdrop-helper`).
+- **Still TypeScript or Java:** the actions of `controller.ts` and `AppController.java`, settings, the Drive queue's scheduling with accounts, live sync and the mounted Drive (`gdrive.ts`), the windows of Android Desk (`engines.ts`), and the keyboard/mouse session (`kvm.ts`).
+- **Not tried:** the Rust Drive code with a real Google account, and Share to Xiaomi with a real Xiaomi phone. Both were tested against servers on the same computer.
+
 ---
 
 ## Risks and how each is handled

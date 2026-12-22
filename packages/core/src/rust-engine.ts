@@ -92,6 +92,30 @@ export function rustCoreAvailable(): boolean {
   }
 }
 
+/** One quick call of the core (its value, or its error thrown). */
+export function coreCall<T>(op: string, args: Record<string, unknown>): T {
+  return unwrap<T>(rawCall(op, args));
+}
+
+/** A call that takes time; without `handle` it belongs to no engine (Google Drive). */
+export function coreAsync<T>(method: string, args: Record<string, unknown> = {}, handle?: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const call = nextCall++;
+    const done = (a: Answer): void => {
+      try {
+        resolve(unwrap<T>(a));
+      } catch (e) {
+        reject(e);
+      }
+    };
+    pending.set(call, done);
+    core().callAsync(JSON.stringify({ call, handle, method, args }), (text) => {
+      // empty: the answer came on the event stream; else it is the answer itself
+      if (text && pending.delete(call)) done(JSON.parse(text) as Answer);
+    });
+  });
+}
+
 let addon: Addon | null = null;
 const live = new Map<number, RustEngine>();
 /** Calls in flight: their answers come on the event stream, after the events they caused. */
@@ -387,21 +411,7 @@ export class RustEngine extends EventEmitter {
   }
 
   #async<T>(method: string, args: Record<string, unknown> = {}): Promise<T> {
-    return new Promise((resolve, reject) => {
-      const call = nextCall++;
-      const done = (a: Answer): void => {
-        try {
-          resolve(unwrap<T>(a));
-        } catch (e) {
-          reject(e);
-        }
-      };
-      pending.set(call, done);
-      core().callAsync(JSON.stringify({ call, handle: this.#handle, method, args }), (text) => {
-        // empty: the answer came on the event stream; else it is the answer itself
-        if (text && pending.delete(call)) done(JSON.parse(text) as Answer);
-      });
-    });
+    return coreAsync<T>(method, args, this.#handle);
   }
 
   #sync<T>(method: string, args: Record<string, unknown> = {}): T {
@@ -622,6 +632,24 @@ export class RustEngine extends EventEmitter {
   setAppHandler(h: ((peer: string, msg: unknown) => Promise<{ status: number; body: unknown }>) | null): void {
     this.#appHandler = h;
     this.#sync('setAppHandler', { on: h !== null });
+  }
+
+  /**
+   * Keeps this engine's transfers in the app's book (core-rs/src/book.rs): progress events stay in the
+   * core, and `{source: 'rows'}` events say when to read the rows again.
+   */
+  bindBook(book: number): void {
+    this.#sync('bindBook', { book });
+  }
+
+  /** Looks up the device names of the book's new rows. */
+  nameBookRows(): void {
+    this.#sync('nameBookRows');
+  }
+
+  /** The unfinished sends as the app shows them; the book's rows follow them. */
+  bookOutbox(): Record<string, unknown>[] {
+    return this.#sync('bookOutbox');
   }
 
   setStreamHandler(h: StreamHandler | null): void {

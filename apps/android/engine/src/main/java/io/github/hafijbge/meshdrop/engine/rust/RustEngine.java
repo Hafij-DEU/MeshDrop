@@ -283,7 +283,7 @@ public final class RustEngine implements MeshEngine {
         EngineEvent e = new EngineEvent(String.valueOf(data.remove("source")), String.valueOf(data.remove("type")), data);
         if ("mesh".equals(e.source)) loadMesh();
         if ("guest".equals(e.source) && "opened".equals(e.type)) e = new EngineEvent("guest", "claimed", data); // Engine.java's name
-        if ("receiver".equals(e.source) || "sender".equals(e.source) || "guest".equals(e.source) && ("received".equals(e.type) || "file".equals(e.type)) || "sync".equals(e.source)) touch();
+        if ("rows".equals(e.source) || "receiver".equals(e.source) || "sender".equals(e.source) || "guest".equals(e.source) && ("received".equals(e.type) || "file".equals(e.type)) || "sync".equals(e.source)) touch();
         for (EngineListener l : listeners) {
             try {
                 l.onEvent(e);
@@ -871,6 +871,25 @@ public final class RustEngine implements MeshEngine {
     public Map<String, Object> appSend(String deviceId, Map<String, Object> msg, int timeoutMs) throws IOException {
         touch(); // remote input is live: the locks keep Wi-Fi power save from delaying the next message
         return (Map<String, Object>) core.call("appSend", RustCore.args("deviceId", deviceId, "msg", msg, "timeoutMs", (long) timeoutMs));
+    }
+
+    // ---- the app's book ---------------------------------------------------------------------------
+
+    @Override
+    public boolean bindBook(long book) {
+        quick("bindBook", RustCore.args("book", book));
+        return true;
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public List<Map<String, Object>> bookOutbox() {
+        return (List<Map<String, Object>>) quick("bookOutbox", null);
+    }
+
+    @Override
+    public void nameBookRows() {
+        quick("nameBookRows", null);
     }
 
     // ---- device files ---------------------------------------------------------------------------

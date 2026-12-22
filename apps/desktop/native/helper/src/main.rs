@@ -33,6 +33,7 @@ mod kvm_capture;
 mod netman;
 mod pw_camera;
 mod phone_media;
+mod phone_ops;
 mod phone_setup;
 mod phone_sessions;
 mod remote_input;
@@ -51,18 +52,16 @@ fn main() {
         Some("phone-sessions") => phone_sessions::run(&args[1..]),
         Some("sound-sink") => sound_sink::run(&args[1..]),
         Some("android-desk") => android_desk::run_cli(&args[1..]),
+        Some("phone") => phone_ops::run_cli(&args[1..]),
         Some("gdrive-scan") => gdrive::run_scan(&args[1..]),
-        Some("gdrive-hash") => gdrive::run_hash(),
-        Some("gdrive-api") => gdrive::run_api(&args[1..]),
         Some("gdrive-watch") => gdrive::run_watch(&args[1..]),
-        Some("gdrive-queue") => gdrive::run_queue(&args[1..]),
         Some("fsdav") => fsdav::run(&args[1..]),
         Some("netman") => netman::run_cli(&args[1..]),
         Some("adpcm-send") => adpcm::run_send(&args[1..]),
         Some("adpcm-encode") => adpcm::run_encode(),
         Some("phone-setup") => phone_setup::run(&args[1..]),
         Some("wifi-adb") => wifi_adb::run(),
-        _ => Err(anyhow::anyhow!("usage: meshdrop-helper camera-sink|phone-media|adb-discovery|remote-input|bluetooth|kvm-capture|android-desk|sound-sink|phone-sessions|gdrive-scan|gdrive-hash|gdrive-api|gdrive-watch|gdrive-queue|fsdav|netman|adpcm-send|adpcm-encode|phone-setup|wifi-adb")),
+        _ => Err(anyhow::anyhow!("usage: meshdrop-helper camera-sink|phone-media|adb-discovery|remote-input|bluetooth|kvm-capture|android-desk|sound-sink|phone-sessions|gdrive-scan|gdrive-watch|fsdav|netman|adpcm-send|adpcm-encode|phone|phone-setup|wifi-adb")),
     };
     if let Err(error) = result {
         eprintln!("meshdrop-helper: {error:#}");

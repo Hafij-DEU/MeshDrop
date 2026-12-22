@@ -691,6 +691,7 @@ pub struct Engine {
     manual_file: PathBuf,
     sync_store: Arc<SyncStore>,
     sink: Mutex<Option<EventSink>>,
+    book: Mutex<Option<Arc<crate::book::Book>>>,
     running: Mutex<Option<Arc<Running>>>,
     life: tokio::sync::Mutex<()>,
     accepting: Arc<AtomicBool>,
@@ -770,6 +771,7 @@ impl Engine {
             trust,
             mesh,
             sink: Mutex::new(None),
+            book: Mutex::new(None),
             running: Mutex::new(None),
             life: tokio::sync::Mutex::new(()),
             accepting: Arc::new(AtomicBool::new(true)),
@@ -795,7 +797,39 @@ impl Engine {
         *self.sink.lock().unwrap() = sink;
     }
 
+    /// Keeps this engine's transfers in the app's book from now on.
+    pub fn bind_book(&self, b: Option<Arc<crate::book::Book>>) {
+        *self.book.lock().unwrap() = b;
+    }
+
+    /// The book's transfer rows, with the devices' names.
+    pub fn name_book_rows(&self) {
+        let Some(b) = self.book.lock().unwrap().clone() else { return };
+        b.name_rows(|_| {
+            let name = |d: Value| Some((d["deviceId"].as_str()?.to_string(), d["alias"].as_str()?.to_string()));
+            self.devices().into_iter().filter_map(name).collect()
+        });
+    }
+
+    /// The unfinished sends as the app shows them; the book's rows follow them.
+    pub fn book_outbox(&self) -> Result<Value> {
+        self.name_book_rows();
+        let b = self.book.lock().unwrap().clone().ok_or_else(|| anyhow!("no book"))?;
+        Ok(b.set_outbox(&self.list_outbox()))
+    }
+
     fn emit(&self, e: Value) {
+        let book = self.book.lock().unwrap().clone();
+        if let Some(b) = book {
+            let tick = || self.pass_on(json!({ "source": "rows", "type": "changed" }));
+            if !b.event(&e, tick) {
+                return;
+            }
+        }
+        self.pass_on(e);
+    }
+
+    fn pass_on(&self, e: Value) {
         let s = self.sink.lock().unwrap().clone();
         if let Some(s) = s {
             s(e);

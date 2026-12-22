@@ -197,10 +197,13 @@ pub fn create(req: &Value) -> Result<Value> {
 
 /// `engineCall`: one method of an engine, `{ handle, method, args }`.
 pub async fn call(req: Value) -> Result<Value> {
-    let e = engine(&req)?;
     let null = Value::Null;
     let a = req.get("args").unwrap_or(&null);
     let m = req.get("method").and_then(Value::as_str).context("missing method")?;
+    if m.starts_with("drive") {
+        return crate::drive::call(m, a).await;
+    }
+    let e = engine(&req)?;
     Ok(match m {
         "start" => {
             e.start().await?;
@@ -251,6 +254,15 @@ pub async fn call(req: Value) -> Result<Value> {
         "send" => results(e.send(ids_arg(a)?, items_arg(a)?, flags(a)).await?),
         "resumePending" => results(e.resume_pending().await?),
         "listOutbox" => e.list_outbox(),
+        "bindBook" => {
+            e.bind_book(a.get("book").and_then(Value::as_u64).map(crate::book::get).transpose()?);
+            Value::Null
+        }
+        "nameBookRows" => {
+            e.name_book_rows();
+            Value::Null
+        }
+        "bookOutbox" => e.book_outbox()?,
         "removeOutbox" => e.remove_outbox(str_arg(a, "sessionId")?).await?,
         "pairProbe" => e.pair_probe(str_arg(a, "host")?, a.get("port").and_then(Value::as_f64).unwrap_or(f64::NAN)).await?,
         "pairingCode" => json!(e.pairing_code(str_arg(a, "deviceId")?)),

@@ -8,6 +8,7 @@ import android.net.LinkProperties;
 import android.net.Network;
 import android.net.ConnectivityManager;
 import android.net.Uri;
+import io.github.hafijbge.meshdrop.engine.rust.RustCore;
 import java.io.File;
 import java.io.IOException;
 import java.net.Inet4Address;
@@ -48,7 +49,7 @@ final class QrShare {
     private long total;
     private Thread job;
     private QrShareJoin join;
-    private QrShareReceiver receiver;
+    private AutoCloseable receiver;
     private long generation;
 
     private QrShare(Context ctx, AndroidPlatform platform) {
@@ -150,11 +151,8 @@ final class QrShare {
             set(gen, "connecting", "Connecting to " + info.name + "…");
             InetAddress self = ipv4On(net);
             log("Joined " + info.ssid + (self != null ? " as " + self.getHostAddress() : ""));
-            QrShareSender sender = new QrShareSender(info, net, self, this::log, s -> set(gen, accepted(s) ? "transferring" : "waiting", s),
-                    (sent, all) -> progress(gen, sent, all));
-            try (QrShareFiles server = new QrShareFiles(ctx.getContentResolver(), self, this::log, sender::sent)) {
-                sender.send(server, batch);
-            }
+            if (RustCore.chosen()) sendInCore(gen, info, batch, net, self);
+            else sendInJava(gen, info, batch, net, self);
             synchronized (this) {
                 if (gen != generation) return;
                 done = total;
@@ -168,6 +166,165 @@ final class QrShare {
             synchronized (this) {
                 if (join == w) join = null;
             }
+        }
+    }
+
+    private void sendInJava(long gen, QrShareCode info, List<QrShareItem> batch, Network net, InetAddress self) throws IOException {
+        QrShareSender sender = new QrShareSender(info, net, self, this::log, s -> set(gen, accepted(s) ? "transferring" : "waiting", s),
+                (sent, all) -> progress(gen, sent, all));
+        try (QrShareFiles server = new QrShareFiles(ctx.getContentResolver(), self, this::log, sender::sent)) {
+            sender.send(server, batch);
+        }
+    }
+
+    // ---- in the Rust core (core-rs/src/qrshare.rs); the Java classes serve while the "Rust engine" setting is off
+
+    private static Object core(String method, Object... kv) throws IOException {
+        return RustCore.call("qrshare", RustCore.args("method", method, "args", RustCore.args(kv)));
+    }
+
+    private void sendInCore(long gen, QrShareCode info, List<QrShareItem> batch, Network net, InetAddress self) throws IOException {
+        List<File> copies = new ArrayList<>();
+        Object id = null;
+        try {
+            List<Object> list = new ArrayList<>();
+            for (QrShareItem s : batch) {
+                Map<String, Object> f = RustCore.args("name", s.name, "size", s.size, "mime", s.mime);
+                if ("file".equals(s.uri.getScheme())) f.put("path", s.uri.getPath());
+                else {
+                    android.os.ParcelFileDescriptor fd = ctx.getContentResolver().openFileDescriptor(s.uri, "r");
+                    if (fd == null) throw new IOException("cannot open " + s.name);
+                    if (seekable(fd)) f.put("fd", (long) fd.detachFd()); // the core closes it
+                    else f.put("path", copy(fd, copies).getPath());
+                }
+                list.add(f);
+            }
+            id = core("qrSend", "ip", info.ip, "port", (long) info.port, "name", info.name, "model", android.os.Build.MODEL,
+                    "self", self == null ? "" : self.getHostAddress(), "network", net.getNetworkHandle(), "files", list);
+            while (!Thread.currentThread().isInterrupted()) {
+                for (Object o : (List<?>) core("qrWait", "id", id, "ms", 500L)) {
+                    Map<?, ?> e = (Map<?, ?>) o;
+                    if ("finished".equals(e.get("type"))) {
+                        if (Boolean.TRUE.equals(e.get("ok"))) return;
+                        throw new IOException((String) e.get("why"));
+                    }
+                    onCoreEvent(gen, e);
+                }
+            }
+            throw new IOException("stopped");
+        } finally {
+            if (id != null) core("qrStop", "id", id);
+            for (File f : copies) f.delete();
+        }
+    }
+
+    /** The events both directions have. */
+    private void onCoreEvent(long gen, Map<?, ?> e) {
+        switch (String.valueOf(e.get("type"))) {
+            case "log":
+                log((String) e.get("text"));
+                break;
+            case "status":
+                String s = (String) e.get("text");
+                set(gen, accepted(s) || s.startsWith("Receiving") ? "transferring" : "waiting", s);
+                break;
+            case "progress":
+                progress(gen, ((Number) e.get("done")).longValue(), ((Number) e.get("total")).longValue());
+                break;
+            default:
+                break;
+        }
+    }
+
+    private static boolean seekable(android.os.ParcelFileDescriptor fd) {
+        try {
+            android.system.Os.lseek(fd.getFileDescriptor(), 0, android.system.OsConstants.SEEK_CUR);
+            return true;
+        } catch (android.system.ErrnoException e) {
+            return false;
+        }
+    }
+
+    /** A provider that streams its file: the other phone may ask for any part of it, so it needs a copy. */
+    private File copy(android.os.ParcelFileDescriptor fd, List<File> copies) throws IOException {
+        File f = File.createTempFile("qrsend", null, ctx.getCacheDir());
+        copies.add(f);
+        try (java.io.InputStream in = new android.os.ParcelFileDescriptor.AutoCloseInputStream(fd); java.io.OutputStream out = new java.io.FileOutputStream(f)) {
+            byte[] buf = new byte[256 * 1024];
+            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+        }
+        return f;
+    }
+
+    /** A receiver in the core; its events come on a thread of its own until it is closed. */
+    private final class CoreReceiver implements AutoCloseable {
+        private final Object id;
+        final String qr;
+        private volatile boolean closed;
+
+        CoreReceiver(long gen, String name, String ssid, String psk, String ip) throws IOException {
+            Map<?, ?> r = (Map<?, ?>) core("qrReceive", "name", name, "ssid", ssid, "psk", psk, "ip", ip, "model", android.os.Build.MODEL,
+                    "tmp", new File(ctx.getCacheDir(), "qrshare").getPath());
+            id = r.get("id");
+            qr = (String) r.get("qr");
+            QrShareReceiver.Listener to = listener(gen);
+            Thread t = new Thread(() -> follow(gen, to), "qrshare-events");
+            t.setDaemon(true);
+            t.start();
+        }
+
+        private void follow(long gen, QrShareReceiver.Listener to) {
+            while (!closed) {
+                try {
+                    for (Object o : (List<?>) core("qrWait", "id", id, "ms", 1000L)) handle(gen, to, (Map<?, ?>) o);
+                } catch (IOException e) {
+                    return; // closed
+                }
+            }
+        }
+
+        private void handle(long gen, QrShareReceiver.Listener to, Map<?, ?> e) throws IOException {
+            switch (String.valueOf(e.get("type"))) {
+                case "offered":
+                    List<String> names = new ArrayList<>();
+                    List<Long> sizes = new ArrayList<>();
+                    for (Object f : (List<?>) e.get("files")) {
+                        names.add((String) ((Map<?, ?>) f).get("name"));
+                        sizes.add(((Number) ((Map<?, ?>) f).get("size")).longValue());
+                    }
+                    to.offered((String) e.get("from"), names, sizes);
+                    break;
+                case "save":
+                    String name = (String) e.get("name");
+                    try {
+                        String located = store(name, new File((String) e.get("path")), QrShareItem.mimeOf(name));
+                        to.saved(((Number) e.get("index")).intValue(), located);
+                        core("qrSaved", "id", id);
+                    } catch (IOException | RuntimeException x) {
+                        core("qrSaved", "id", id, "error", String.valueOf(x.getMessage()));
+                    }
+                    break;
+                case "finished":
+                    to.finished(Boolean.TRUE.equals(e.get("ok")), (String) e.get("why"));
+                    break;
+                default:
+                    onCoreEvent(gen, e);
+                    break;
+            }
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+            // reset() holds the lock and may be on the main thread: ending takes a moment
+            Thread t = new Thread(() -> {
+                try {
+                    core("qrStop", "id", id);
+                } catch (IOException ignored) {
+                    // already ended
+                }
+            }, "qrshare-stop");
+            t.start();
         }
     }
 
@@ -206,10 +363,18 @@ final class QrShare {
             throw new IOException(text);
         }
         String name = android.os.Build.MODEL + " (MeshDrop)";
-        QrShareReceiver r = new QrShareReceiver(name, (String) hs.get("ssid"), (String) hs.get("psk"), ip,
-                new File(ctx.getCacheDir(), "qrshare"), this::store, listener(gen));
-        receiver = r;
-        qrSvg = io.github.hafijbge.meshdrop.engine.guest.GuestPage.qrSvg(r.qrText());
+        String code;
+        if (RustCore.chosen()) {
+            CoreReceiver r = new CoreReceiver(gen, name, (String) hs.get("ssid"), (String) hs.get("psk"), ip);
+            receiver = r;
+            code = r.qr;
+        } else {
+            QrShareReceiver r = new QrShareReceiver(name, (String) hs.get("ssid"), (String) hs.get("psk"), ip,
+                    new File(ctx.getCacheDir(), "qrshare"), this::store, listener(gen));
+            receiver = r;
+            code = r.qrText();
+        }
+        qrSvg = io.github.hafijbge.meshdrop.engine.guest.GuestPage.qrSvg(code);
         phase = "ready";
         text = "In ShareMe on the Xiaomi phone, tap Send, pick files, and scan this code.";
         log("Receiving on " + ip + " (hotspot " + hs.get("ssid") + ")");
@@ -315,10 +480,14 @@ final class QrShare {
         QrShareJoin w = join;
         join = null;
         if (w != null) w.close();
-        QrShareReceiver r = receiver;
+        AutoCloseable r = receiver;
         receiver = null;
         if (r != null) {
-            r.close();
+            try {
+                r.close();
+            } catch (Exception ignored) {
+                // already closed
+            }
             platform.hotspotStop();
         }
         mode = newMode;

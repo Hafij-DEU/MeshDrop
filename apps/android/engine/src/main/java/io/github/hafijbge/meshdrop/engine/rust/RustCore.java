@@ -35,6 +35,18 @@ public final class RustCore {
         return LOADED;
     }
 
+    private static volatile boolean chosen = System.getProperty("meshdrop.rustcore") != null;
+
+    /** The "Rust engine" setting: the app's own work (history, Google Drive, QR sharing) follows it too. */
+    public static void choose(boolean rust) {
+        chosen = rust;
+    }
+
+    /** Whether the app's own work runs in the core. */
+    public static boolean chosen() {
+        return LOADED && chosen;
+    }
+
     /** Whether the Java engine runs its Bluetooth links in the core: only in JVM tests, the app's Java engine is all Java. */
     public static boolean inJavaEngine() {
         return System.getProperty("meshdrop.rustcore") != null && LOADED;

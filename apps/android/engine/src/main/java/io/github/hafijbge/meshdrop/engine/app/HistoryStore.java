@@ -1,5 +1,6 @@
 package io.github.hafijbge.meshdrop.engine.app;
 
+import io.github.hafijbge.meshdrop.engine.rust.RustCore;
 import io.github.hafijbge.meshdrop.engine.util.Atomic;
 import io.github.hafijbge.meshdrop.engine.util.Json;
 import io.github.hafijbge.meshdrop.engine.util.Io;
@@ -25,6 +26,45 @@ public final class HistoryStore {
     public HistoryStore(File file, int cap) {
         this.file = file;
         this.cap = cap;
+    }
+
+    private long book = -1;
+
+    /** The core's book (core-rs/src/book.rs), which keeps this history and the transfer rows; 0 without the core. Decided once per run. */
+    public synchronized long book() {
+        if (book < 0) {
+            try {
+                book = RustCore.chosen() ? (Long) RustCore.call("bookOpen", RustCore.args("file", file.getPath(), "cap", (long) cap)) : 0;
+            } catch (IOException e) {
+                book = 0;
+            }
+        }
+        return book;
+    }
+
+    /** One change in the core's book: what it hit. {@code records} holds the core's records as last read. */
+    private List<?> change(String change, Object... kv) throws IOException {
+        Map<String, Object> args = RustCore.args(kv);
+        args.put("book", book);
+        args.put("change", change);
+        Map<?, ?> r = (Map<?, ?>) RustCore.call("book", args);
+        if (r.get("records") instanceof List) {
+            loaded = true;
+            records.clear();
+            for (Object o : (List<?>) r.get("records")) records.add(record(o));
+        }
+        return (List<?>) r.get("hit");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> record(Object o) {
+        return (Map<String, Object>) o;
+    }
+
+    private static List<String> files(List<?> l) {
+        List<String> out = new ArrayList<>();
+        for (Object f : l) out.add(String.valueOf(f));
+        return out;
     }
 
     private boolean loaded;
@@ -61,6 +101,11 @@ public final class HistoryStore {
 
     /** M11: the first open of `ref` (the records it was in, with their changes), or none. */
     public synchronized List<Map<String, Object>> opened(String ref, long now, long burnAfterMs) throws IOException {
+        if (book() > 0) {
+            List<Map<String, Object>> out = new ArrayList<>();
+            for (Object o : change("opened", "file", ref, "now", now, "burnAfterMs", burnAfterMs)) out.add(record(o));
+            return out;
+        }
         ensureLoaded();
         List<Map<String, Object>> hit = new ArrayList<>();
         for (Map<String, Object> r : records) {
@@ -76,6 +121,7 @@ public final class HistoryStore {
     /** M11: burn-after-reading records whose time came; they are marked burned and their files returned. */
     @SuppressWarnings("unchecked")
     public synchronized List<String> burnDue(long now, long unopenedMs) throws IOException {
+        if (book() > 0) return files(change("burnDue", "now", now, "unopenedMs", unopenedMs));
         ensureLoaded();
         List<String> out = new ArrayList<>();
         for (Map<String, Object> r : records) {
@@ -93,7 +139,6 @@ public final class HistoryStore {
     }
 
     public synchronized void addReceived(long at, String from, String alias, List<String> files, String text, boolean clipboard, String sessionId, boolean burn) throws IOException {
-        ensureLoaded();
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("at", at);
         r.put("from", from);
@@ -103,6 +148,11 @@ public final class HistoryStore {
         if (clipboard) r.put("clipboard", true);
         if (sessionId != null) r.put("sessionId", sessionId);
         if (burn) r.put("burn", true);
+        if (book() > 0) {
+            change("add", "record", r);
+            return;
+        }
+        ensureLoaded();
         records.add(0, r);
         while (records.size() > cap) records.remove(records.size() - 1);
         Atomic.write(file, Json.stringify(records).getBytes(StandardCharsets.UTF_8));
@@ -114,6 +164,10 @@ public final class HistoryStore {
 
     /** Pins (or unpins) a record: it stays on top and Clear history keeps it. */
     public synchronized void pin(long at, String from, boolean pinned) throws IOException {
+        if (book() > 0) {
+            change("pin", "at", at, "from", from, "pinned", pinned);
+            return;
+        }
         ensureLoaded();
         boolean hit = false;
         for (Map<String, Object> r : records) {
@@ -128,6 +182,11 @@ public final class HistoryStore {
     /** Removes a record; returns the files it listed (the caller deletes them when asked). */
     @SuppressWarnings("unchecked")
     public synchronized List<String> remove(long at, String from) throws IOException {
+        if (book() > 0) {
+            List<String> gone = new ArrayList<>();
+            for (Object o : change("remove", "at", at, "from", from)) gone.addAll(files((List<?>) record(o).get("files")));
+            return gone;
+        }
         ensureLoaded();
         List<String> files = new ArrayList<>();
         boolean hit = false;
@@ -144,12 +203,23 @@ public final class HistoryStore {
 
     /** Clear history: drops every unpinned record (the files stay). */
     public synchronized void clear() throws IOException {
+        if (book() > 0) {
+            change("clear");
+            return;
+        }
         ensureLoaded();
         if (records.removeIf(r -> !Boolean.TRUE.equals(r.get("pinned")))) Atomic.write(file, Json.stringify(records).getBytes(StandardCharsets.UTF_8));
     }
 
     public synchronized List<Map<String, Object>> received() {
-        ensureLoaded();
+        if (book() > 0 && !loaded) {
+            try {
+                change("list");
+            } catch (IOException e) {
+                return new ArrayList<>();
+            }
+        }
+        if (book() == 0) ensureLoaded();
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : records) out.add(new LinkedHashMap<>(r));
         return out;

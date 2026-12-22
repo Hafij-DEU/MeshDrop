@@ -12,7 +12,6 @@ import { createServer } from 'node:net';
 import { homedir, networkInterfaces } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import QRCode from 'qrcode';
-import { CHUNK_SIZE } from '@meshdrop/core/src/chunk.ts';
 import { liveListener, type Engine, type EngineEvent, type EngineOptions, type SendItem } from '@meshdrop/core/src/engine.ts';
 import { createEngine } from '@meshdrop/core/src/engine-select.ts';
 import { loadOrCreateIdentity } from '@meshdrop/core/src/identity.ts';
@@ -26,6 +25,7 @@ import { cleanHandoff, handoffUrl, type HandoffState } from '@meshdrop/core/src/
 import type { AppState, CameraLook, NoWifiView, StreamKind, DeviceStatus, ReceivedRecord, DeviceView, PhoneNote, RemoteEvent, ScheduledView, SendOptions, GuestView, LinkCreateInput, LinkView, ReachInput, ReachView, SendItemInput, Settings, SyncView, TransferView } from '../shared/api.ts';
 import { PassThrough } from 'node:stream';
 import type { HistoryStore } from './history.ts';
+import { transferRows, type TransferRows } from './transfers.ts';
 import { SettingsError, type SettingsStore } from './settings.ts';
 import { liveAudio, liveRtp } from './liveaudio.ts';
 import { adpcmEncoderFor, adpcmSender } from './adpcm.ts';
@@ -189,8 +189,6 @@ const linkPolicy = (s: Settings): LinkPolicy => ({ bluetooth: s.bluetooth, allBl
 
 /** Minimum gap between two 'state' events (so at most 10 progress updates per second). */
 const STATE_INTERVAL_MS = 100;
-const MAX_TRANSFERS = 100;
-const RATE_WINDOW_MS = 500;
 /** Shared clipboard: how often the clipboard is checked, and the most text it sends. */
 const CLIP_POLL_MS = 1000;
 /** Phone webcam / microphone switch: how often it checks the chosen phone, and waits before asking it again. */
@@ -205,18 +203,6 @@ type ClipNow = { sig: string } & ({ kind: 'text'; text: string } | { kind: 'file
 const MAX_RECOVERY_BYTES = 1024 * 1024;
 /** Settings the engine is created with: changing one restarts it. */
 const ENGINE_KEYS = ['alias', 'inbox', 'port', 'discovery', 'bluetooth'] as const;
-
-interface Transfer extends TransferView {
-  /** Per-file bytes done (out: plaintext bytes; in: estimated from chunks). */
-  done: Map<number, number>;
-  sizes: Map<number, number>;
-  /** Out: the send()'s tag (`deviceId\0tag`) and the engine session, once known. */
-  tagKey?: string;
-  sessionId?: string;
-  /** Start of the current speed window and the bytes done at that time. */
-  rateAt?: number;
-  rateSent?: number;
-}
 
 const CLIENT_ONLY = 'Receiving is handled by the MeshDrop background service on this PC. Stop it first (systemctl --user stop meshdrop).';
 /** How often client-only mode checks that the background service is still there. */
@@ -287,10 +273,8 @@ export class AppController extends EventEmitter {
   #engine: Engine | null = null;
   #mode: AppState['mode'] = 'serving';
   #ownsPid = false;
-  readonly #transfers = new Map<string, Transfer>();
-  /** `deviceId\0tag` of a send() → its row; engine sessionId → its row. */
-  readonly #byTag = new Map<string, string>();
-  readonly #bySession = new Map<string, string>();
+  /** The transfer rows of the UI. */
+  readonly #rows: TransferRows;
   /** Why this device is not receiving although it should (e.g. its port is taken). */
   #error: string | undefined;
   #deviceId = '';
@@ -337,6 +321,7 @@ export class AppController extends EventEmitter {
     this.#home = opts.home;
     this.#settings = opts.settings;
     this.#history = opts.history;
+    this.#rows = transferRows(opts.history.book, (id) => this.#aliasOf(id));
     this.#platform = opts.platform;
     this.#engineOptions = opts.engineOptions ?? {};
     this.#bt = opts.bt;
@@ -479,6 +464,7 @@ export class AppController extends EventEmitter {
     e.on('event', (ev: EngineEvent) => this.#onEvent(ev));
     e.setAppHandler((peer, msg) => this.#onApp(peer, msg));
     e.setStreamHandler((s) => this.#onStream(s));
+    this.#rows.bind(e);
     // the Rust engine answers {kind: 'fs'} messages in its core
     if ('setFsShare' in e) (e as unknown as CoreFs).setFsShare(() => ({ on: this.#settings.get().shareFiles !== false, roots: 'home' }));
     if (!this.#statusTimer) {
@@ -610,7 +596,7 @@ export class AppController extends EventEmitter {
       hub: { role: st.role, online: st.online, version: st.version, members: st.members, urls: st.urls, ingressPort: e.hubIngressPort, linkedTo: st.linkedTo ?? null, relayHub: st.relayHub === true },
       relays: e.relays(),
       devices: e.devices().map(({ lastSeen: _seen, ...d }): DeviceView => ({ ...d, self: false })), // lastSeen ticks with every announce; the UI shows none of it
-      transfers: [...this.#transfers.values()].reverse().map(({ done: _d, sizes: _s, rateAt: _a, rateSent: _r, ...t }) => t),
+      transfers: this.#rows.view(),
       outbox: this.#outbox.map((o) => ({ ...o })),
       received: this.#history.received(),
       settings: this.#settings.get(),
@@ -702,25 +688,9 @@ export class AppController extends EventEmitter {
     const e = this.#engine;
     if (!e) return;
     try {
-      this.#outbox = (await e.listOutbox()).map((o) => ({
-        sessionId: o.sessionId, deviceId: o.deviceId, ...(o.alias !== undefined ? { alias: o.alias } : {}), files: o.files, bytes: o.bytes,
-        waiting: o.waiting, ...(o.lastError !== undefined && !o.waiting ? { error: o.lastError } : {}),
-      }));
+      this.#outbox = await this.#rows.outbox(e);
     } catch {
       return;
-    }
-    // A failed send the engine kept for auto-resume because the device was away (not one the device
-    // answered, e.g. 'http-503 paused') is waiting, not failed. One the owner cancelled stops waiting.
-    const waiting = new Set(this.#outbox.filter((o) => o.waiting).map((o) => o.sessionId));
-    for (const t of this.#transfers.values()) {
-      if (t.direction !== 'out' || t.sessionId === undefined) continue;
-      if (t.status === 'failed' && waiting.has(t.sessionId) && !/^http-/.test(t.error ?? '')) {
-        t.status = 'waiting';
-        t.error = `${t.alias} is not reachable now. It gets this when it is back online (or cancel it under Unfinished sends).`;
-      } else if (t.status === 'waiting' && !this.#outbox.some((o) => o.sessionId === t.sessionId)) {
-        t.status = 'failed';
-        t.error = 'Send cancelled.';
-      }
     }
     this.#changed();
   }
@@ -729,41 +699,23 @@ export class AppController extends EventEmitter {
     return this.#engine?.devices().find((d) => d.deviceId === id)?.alias ?? id.slice(0, 8);
   }
 
-  #addTransfer(t: Omit<Transfer, 'done' | 'sizes'>, sizes = new Map<number, number>()): Transfer {
-    const x: Transfer = { ...t, done: new Map(), sizes };
-    this.#transfers.delete(x.key);
-    this.#transfers.set(x.key, x);
-    while (this.#transfers.size > MAX_TRANSFERS) {
-      const old = this.#transfers.get(this.#transfers.keys().next().value!)!;
-      this.#transfers.delete(old.key);
-      if (old.tagKey !== undefined) this.#byTag.delete(old.tagKey);
-      if (old.sessionId !== undefined) this.#bySession.delete(old.sessionId);
-    }
-    return x;
+  /** One 'preparing' row per target, tied to this send by `tag`. */
+  #startRows(ids: string[], tag: string, files: number, bytes: number): void {
+    this.#rows.start(ids, tag, files, bytes);
+    this.#changed();
   }
 
-  #sum(t: Transfer): void {
-    let n = 0;
-    for (const v of t.done.values()) n += v;
-    t.sent = Math.min(n, t.bytes || n);
-    // Speed: bytes over windows of at least RATE_WINDOW_MS, smoothed so the time left does not jump.
-    const now = Date.now();
-    if (t.rateAt === undefined) {
-      t.rateAt = now;
-      t.rateSent = t.sent;
-    } else if (now - t.rateAt >= RATE_WINDOW_MS) {
-      const r = ((t.sent - (t.rateSent ?? 0)) * 1000) / (now - t.rateAt);
-      t.bytesPerSec = t.bytesPerSec === undefined ? r : 0.7 * t.bytesPerSec + 0.3 * r;
-      t.rateAt = now;
-      t.rateSent = t.sent;
-    }
+  #failRows(tag: string, x: unknown): void {
+    this.#rows.fail(tag, x instanceof Error ? x.message : String(x));
+    this.#changed();
   }
 
   // ---- engine events ----------------------------------------------------------------------------
 
   #onEvent(ev: EngineEvent): void {
-    if (ev.source === 'sender') this.#onSender(ev);
-    else if (ev.source === 'receiver') this.#onReceiver(ev);
+    this.#rows.event(ev);
+    if (ev.source === 'sender' && ev.type !== 'progress') void this.#refreshOutbox();
+    if (ev.source === 'receiver' && ev.type === 'received') void this.#receivedAsync(ev);
     if (ev.source === 'mesh') this.#onMesh(ev);
     if (ev.source === 'guest') this.#onGuest(ev);
     if (ev.source === 'pair') {
@@ -803,108 +755,6 @@ export class AppController extends EventEmitter {
     if (ev.type === 'held-delivered') this.#platform.notify(t('Delivered'), t('The hub delivered your files to {name}.', { name: to }));
     else if (ev.type === 'held-failed') this.#platform.notify(t('Delivery failed'), ev.error ? t('The hub could not deliver your files to {name} ({error}).', { name: to, error: ev.error }) : t('The hub could not deliver your files to {name}.', { name: to }));
     else if (ev.type === 'revoked') this.#platform.notify(t('Removed from the mesh'), t('The hub removed this device from the mesh.'));
-  }
-
-  /**
-   * The outgoing row an engine event belongs to: by the send()'s tag, else by session (a resume).
-   * A resume gets a row on its first progress; a result for a session that never started (e.g.
-   * "Resume all" for a device that is away) gets none.
-   */
-  #outRow(ev: { deviceId: string; sessionId: string; tag?: string }, create: boolean): Transfer | undefined {
-    let key = ev.tag !== undefined ? this.#byTag.get(`${ev.deviceId}\0${ev.tag}`) : undefined;
-    key ??= ev.sessionId ? this.#bySession.get(ev.sessionId) : undefined;
-    let t = key !== undefined ? this.#transfers.get(key) : undefined;
-    if (!t && create && ev.sessionId) {
-      const ob = this.#outbox.find((o) => o.sessionId === ev.sessionId);
-      t = this.#addTransfer({
-        key: `${ev.deviceId}:${ev.sessionId}`, direction: 'out', deviceId: ev.deviceId, alias: this.#aliasOf(ev.deviceId),
-        files: ob?.files ?? 0, bytes: ob?.bytes ?? 0, sent: 0, status: 'sending', startedAt: Date.now(),
-      });
-    }
-    if (t && ev.sessionId && t.sessionId !== ev.sessionId) {
-      t.sessionId = ev.sessionId;
-      this.#bySession.set(ev.sessionId, t.key);
-    }
-    return t;
-  }
-
-  #onSender(ev: Extract<EngineEvent, { source: 'sender' }>): void {
-    if (ev.type === 'progress') {
-      const t = this.#outRow(ev, true)!;
-      t.status = 'sending';
-      t.done.set(ev.fileId, ev.sent);
-      this.#sum(t);
-      return;
-    }
-    const t = this.#outRow(ev, false);
-    if (t) {
-      t.status = ev.status;
-      if (ev.status === 'done') t.sent = t.bytes;
-      if (ev.error !== undefined) t.error = ev.error;
-      else delete t.error;
-    }
-    void this.#refreshOutbox();
-  }
-
-  #failRows(rows: Transfer[], x: unknown): void {
-    for (const t of rows) {
-      if (t.status !== 'preparing' && t.status !== 'sending') continue;
-      t.status = 'failed';
-      t.error = x instanceof Error ? x.message : String(x);
-    }
-    this.#changed();
-  }
-
-  /** One 'preparing' row per target, tied to this send by `tag`. */
-  #startRows(ids: string[], tag: string, files: number, bytes: number): Transfer[] {
-    const startedAt = Date.now();
-    const rows = ids.map((id) => {
-      const tagKey = `${id}\0${tag}`;
-      const t = this.#addTransfer({ key: `${id}:${tag}`, direction: 'out', deviceId: id, alias: this.#aliasOf(id), files, bytes, sent: 0, status: 'preparing', startedAt, tagKey });
-      this.#byTag.set(tagKey, t.key);
-      return t;
-    });
-    this.#changed();
-    return rows;
-  }
-
-  #onReceiver(ev: Extract<EngineEvent, { source: 'receiver' }>): void {
-    const key = `${ev.from}:${ev.sessionId}`;
-    if (ev.type === 'offer') {
-      const sizes = new Map(ev.manifest.files.map((f) => [f.fileId, f.size]));
-      let bytes = 0;
-      for (const v of sizes.values()) bytes += v;
-      if (ev.manifest.text !== undefined) bytes += Buffer.byteLength(ev.manifest.text);
-      this.#addTransfer({
-        key, direction: 'in', deviceId: ev.from, alias: this.#aliasOf(ev.from),
-        files: ev.manifest.files.length, bytes, sent: 0, status: 'receiving', startedAt: Date.now(),
-      }, sizes);
-      return;
-    }
-    const t = this.#transfers.get(key);
-    if (ev.type === 'progress' && t) {
-      const size = t.sizes.get(ev.fileId) ?? 0;
-      t.done.set(ev.fileId, ev.total > 0 ? Math.min(size, ev.chunks * CHUNK_SIZE) : size);
-      this.#sum(t);
-    } else if (ev.type === 'file' && t) {
-      t.done.set(ev.fileId, t.sizes.get(ev.fileId) ?? 0);
-      this.#sum(t);
-    } else if (ev.type === 'error' && t) {
-      t.status = 'failed';
-      t.error = ev.code;
-    } else if (ev.type === 'cancelled' && t) {
-      t.status = 'cancelled';
-    } else if (ev.type === 'received') {
-      if (t) {
-        t.status = 'done';
-        t.sent = t.bytes;
-      }
-      this.#received(ev);
-    }
-  }
-
-  #received(ev: Extract<EngineEvent, { source: 'receiver'; type: 'received' }>): void {
-    void this.#receivedAsync(ev);
   }
 
   async #receivedAsync(ev: Extract<EngineEvent, { source: 'receiver'; type: 'received' }>): Promise<void> {
@@ -1046,9 +896,9 @@ export class AppController extends EventEmitter {
     }
     const { files, bytes } = await measure(items);
     const tag = randomUUID();
-    const rows = this.#startRows(ids, tag, files, bytes);
+    this.#startRows(ids, tag, files, bytes);
     const coreItems: SendItem[] = items.map((it) => (it.kind === 'text' ? { kind: 'text', text: it.text! } : { kind: it.kind, srcPath: it.path! }));
-    this.#e.send(ids, coreItems, { tag, ...(opts.burn ? { burn: true } : {}), ...(opts.print ? { print: true } : {}) }).catch((x: unknown) => this.#failRows(rows, x));
+    this.#e.send(ids, coreItems, { tag, ...(opts.burn ? { burn: true } : {}), ...(opts.print ? { print: true } : {}) }).catch((x: unknown) => this.#failRows(tag, x));
   }
 
   /** What is on the clipboard: copied files first, then an image, then text (null: nothing readable). */
@@ -1089,15 +939,15 @@ export class AppController extends EventEmitter {
     const ids = this.#targets(targets);
     const tag = randomUUID();
     if (now.kind === 'text') {
-      const rows = this.#startRows(ids, tag, 0, Buffer.byteLength(now.text));
-      this.#e.sendClipboard(ids, now.text, { tag }).catch((x: unknown) => this.#failRows(rows, x));
+      this.#startRows(ids, tag, 0, Buffer.byteLength(now.text));
+      this.#e.sendClipboard(ids, now.text, { tag }).catch((x: unknown) => this.#failRows(tag, x));
       return;
     }
     const files = now.kind === 'files' ? now.files : [this.#imageFile(await now.png())];
     let bytes = 0;
     for (const f of files) bytes += statSync(f).size;
-    const rows = this.#startRows(ids, tag, files.length, bytes);
-    this.#e.sendClipboardFiles(ids, files, { tag }).catch((x: unknown) => this.#failRows(rows, x));
+    this.#startRows(ids, tag, files.length, bytes);
+    this.#e.sendClipboardFiles(ids, files, { tag }).catch((x: unknown) => this.#failRows(tag, x));
   }
 
   async resumeOutbox(): Promise<void> {
@@ -1470,13 +1320,7 @@ export class AppController extends EventEmitter {
       }
       case 'opened': {
         // M11 read receipt: the device opened what this one sent
-        let any = false;
-        for (const t of this.#transfers.values()) {
-          if (t.direction === 'out' && t.deviceId === peer && t.sessionId === msg.sessionId && t.openedAt === undefined) {
-            t.openedAt = Date.now();
-            any = true;
-          }
-        }
+        const any = this.#rows.opened(peer, String(msg.sessionId ?? ''));
         if (any) {
           if (s.notifications) p.notify(t('Opened'), t('{name} opened what you sent.', { name: alias() ?? t('The device') }));
           this.#changed();
@@ -2108,12 +1952,12 @@ export class AppController extends EventEmitter {
   }
 
   receivedPin(at: number, from: string, pinned: boolean): void {
-    this.#history.update((r) => r.at === at && r.from === from, () => ({ pinned: pinned || undefined }));
+    this.#history.pin(at, from, pinned);
     this.#changed();
   }
 
   receivedDelete(at: number, from: string, files: boolean): void {
-    const gone = this.#history.remove((r) => r.at === at && r.from === from);
+    const gone = this.#history.remove(at, from);
     // only files inside the inbox or the backup folder: a record never points elsewhere, but check anyway
     if (files) for (const r of gone) for (const f of r.files) {
       try {
@@ -2126,7 +1970,7 @@ export class AppController extends EventEmitter {
   }
 
   receivedClear(): void {
-    this.#history.remove((r) => !r.pinned);
+    this.#history.clear();
     this.#changed();
   }
 
@@ -2236,10 +2080,7 @@ export class AppController extends EventEmitter {
   /** M11: the first open sends a read receipt and starts the burn-after-reading clock. */
   #opened(p: string): void {
     const now = Date.now();
-    const hit = this.#history.update(
-      (r) => r.files.includes(p) && r.openedAt === undefined,
-      (r) => ({ openedAt: now, ...(r.burn ? { burnAt: now + (this.#timing.burnAfterOpenMs ?? BURN_AFTER_OPEN_MS) } : {}) }),
-    );
+    const hit = this.#history.opened(p, now, this.#timing.burnAfterOpenMs ?? BURN_AFTER_OPEN_MS);
     for (const r of hit) {
       if (this.#settings.get().sendReceipts && r.sessionId && /^[0-9a-f]{64}$/.test(r.from)) {
         void this.#e.appSend(r.from, { kind: 'opened', sessionId: r.sessionId }).catch(() => {});
@@ -2254,21 +2095,13 @@ export class AppController extends EventEmitter {
     // smart inbox clean-up (Settings): files received more than N days ago go (the record stays, marked)
     const days = this.#settings.get().cleanupDays;
     if (days > 0) {
-      const old = (r: ReceivedRecord) => !r.burned && !r.cleaned && r.files.length > 0 && r.at + days * 86_400_000 <= now;
-      const gone = this.#history.received().filter(old);
-      for (const r of gone) for (const f of r.files) rmSync(f, { recursive: true, force: true });
-      if (gone.length) {
-        this.#history.update(old, () => ({ cleaned: true, files: [] }));
-        this.#changed();
-      }
+      const gone = this.#history.cleanOld(now - days * 86_400_000);
+      for (const f of gone) rmSync(f, { recursive: true, force: true });
+      if (gone.length) this.#changed();
     }
-    const isDue = (r: { burn?: boolean; burned?: boolean; burnAt?: number; at: number }) => r.burn === true && !r.burned && ((r.burnAt !== undefined && r.burnAt <= now) || r.at + BURN_UNOPENED_MS <= now);
-    const due = this.#history.received().filter(isDue);
-    for (const r of due) for (const f of r.files) rmSync(f, { force: true });
-    if (due.length) {
-      this.#history.update(isDue, () => ({ burned: true, files: [], text: undefined }));
-      this.#changed();
-    }
+    const due = this.#history.burnDue(now, BURN_UNOPENED_MS);
+    for (const f of due) rmSync(f, { force: true });
+    if (due.length) this.#changed();
     for (const job of this.#scheduled.filter((j) => j.at <= now)) {
       this.#scheduled = this.#scheduled.filter((j) => j !== job);
       this.#saveScheduled();

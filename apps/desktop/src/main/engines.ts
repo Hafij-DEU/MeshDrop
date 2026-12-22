@@ -30,9 +30,15 @@ export function setDeskHelper(path: string | undefined): void {
   deskHelper = path && existsSync(path) ? path : undefined;
 }
 
-async function viaHelper<T>(args: string[], timeout: number, env?: NodeJS.ProcessEnv): Promise<T> {
+/** A phone command (meshdrop-helper phone ...); `input` goes to its stdin. */
+const phoneOp = <T>(args: string[], timeout: number, input?: string): Promise<T> => viaHelper<T>(args, timeout, undefined, 'phone', input);
+
+async function viaHelper<T>(args: string[], timeout: number, env?: NodeJS.ProcessEnv, group = 'android-desk', input?: string): Promise<T> {
   try {
-    const { stdout } = await execAsync(deskHelper!, ['android-desk', ...args], { timeout, maxBuffer: 8 * 1024 * 1024, ...(env ? { env } : {}) });
+    const run = execAsync(deskHelper!, [group, ...args], { timeout, maxBuffer: 8 * 1024 * 1024, ...(env ? { env } : {}) });
+    run.child.stdin?.on('error', () => {}); // it ended without reading
+    run.child.stdin?.end(input);
+    const { stdout } = await run;
     return JSON.parse(stdout) as T;
   } catch (e) {
     const stderr = (e as { stderr?: string }).stderr?.trim().split('\n').pop()?.replace(/^meshdrop-helper: /, '');
@@ -716,6 +722,7 @@ function parseContentRows(out: string): Record<string, string>[] {
 
 /** Reads recent call log entries from an ADB-connected phone. */
 export async function phoneCalls(serial: string): Promise<{ number: string; name?: string; date: number; type: number; duration: number }[]> {
+  if (deskHelper) return phoneOp(['calls', serial], 9000).catch(() => []) as ReturnType<typeof phoneCalls>;
   try {
     const { stdout } = await execAsync(
       'adb',
@@ -739,6 +746,7 @@ export async function phoneCalls(serial: string): Promise<{ number: string; name
 
 /** Places a phone call on an ADB-connected phone (falls back to dialer if CALL is restricted). */
 export async function phoneDial(serial: string, number: string): Promise<void> {
+  if (deskHelper) return void (await phoneOp(['dial', serial, number], 14_000));
   const clean = number.replace(/[^\d+*#]/g, '');
   if (!clean) throw new Error('Enter a phone number.');
   const uri = `tel:${encodeURIComponent(clean)}`;
@@ -754,6 +762,7 @@ export async function phoneDial(serial: string, number: string): Promise<void> {
 
 /** Reads recent SMS messages from an ADB-connected phone. */
 export async function phoneSms(serial: string): Promise<{ address: string; body: string; date: number; type: number }[]> {
+  if (deskHelper) return phoneOp(['sms', serial], 9000).catch(() => []) as ReturnType<typeof phoneSms>;
   try {
     const { stdout } = await execAsync(
       'adb',
@@ -776,6 +785,7 @@ export async function phoneSms(serial: string): Promise<{ address: string; body:
 
 /** Opens the phone's SMS composer pre-filled with recipient and message text via ADB. */
 export async function phoneSendSms(serial: string, address: string, body: string): Promise<void> {
+  if (deskHelper) return void (await phoneOp(['compose', serial, address], 7000, body));
   const clean = address.replace(/[^\d+*#]/g, '');
   if (!clean) throw new Error('Enter a phone number.');
   await execAsync(
@@ -787,6 +797,7 @@ export async function phoneSendSms(serial: string, address: string, body: string
 
 /** Runs a quick phone setting action over ADB (Wi-Fi, Bluetooth, DND, ringer, brightness, volume, screen). */
 export async function phoneQuickSetting(serial: string, action: string): Promise<void> {
+  if (deskHelper) return void (await phoneOp(['set', serial, action], 32_000));
   const map: Record<string, string[]> = {
     'wifi-on': ['svc', 'wifi', 'enable'],
     'wifi-off': ['svc', 'wifi', 'disable'],
@@ -855,6 +866,7 @@ async function setRingerOverBinder(serial: string, mode: keyof typeof RINGER_MOD
 
 /** The phone's quick settings now (Wi-Fi, Bluetooth, Do Not Disturb, ringer, brightness), for the switches. */
 export async function phoneQuickState(serial: string): Promise<PhoneQuickState> {
+  if (deskHelper) return phoneOp<PhoneQuickState>(['state', serial], 13_000);
   const { stdout } = await execAsync(
     'adb',
     ['-s', serial, 'shell', 'settings get global wifi_on; settings get global bluetooth_on; settings get global zen_mode; settings get global mode_ringer; settings get system screen_brightness; settings get system screen_brightness_mode; getprop gsm.sim.state; getprop ro.build.version.sdk'],
@@ -900,6 +912,7 @@ const themeOperations = new Map<string, Promise<boolean>>();
 const pcNightMode = (): AndroidNightMode => nativeTheme.shouldUseDarkColors ? 'yes' : 'no';
 
 async function phoneNightMode(serial: string, set?: AndroidNightMode): Promise<AndroidNightMode> {
+  if (deskHelper) return (await phoneOp<{ mode: AndroidNightMode }>(['night', serial, ...(set ? [set] : [])], 8000)).mode;
   const { stdout } = await execAsync('adb', ['-s', serial, 'shell', 'cmd', 'uimode', 'night', ...(set ? [set] : [])], { timeout: 3500 });
   const mode = /Night mode:\s*(yes|no|auto|custom(?:_schedule|_bedtime)?)\s*$/m.exec(stdout)?.[1] as AndroidNightMode | undefined;
   const actual = mode ?? (set ? await phoneNightMode(serial) : undefined);

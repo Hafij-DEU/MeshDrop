@@ -251,6 +251,24 @@ public interface MeshEngine extends Closeable {
     /** Drops an unfinished send (unique session id prefix) and tells its receiver to discard it. */
     boolean removeOutbox(String prefix) throws IOException;
 
+    // ---- the app's book ---------------------------------------------------------------------------
+
+    /**
+     * Keeps this engine's transfers in the core's book `book` (HistoryStore.book): progress then stays in
+     * the core, and "rows" events say when to read the rows again. False: this engine cannot.
+     */
+    default boolean bindBook(long book) {
+        return false;
+    }
+
+    /** The unfinished sends as the app shows them; the rows of the bound book follow them. */
+    default List<Map<String, Object>> bookOutbox() {
+        throw new UnsupportedOperationException();
+    }
+
+    /** Looks up the device names of the bound book's new rows. */
+    default void nameBookRows() {}
+
     // ---- device files -------------------------------------------------------------------------------
 
     /**

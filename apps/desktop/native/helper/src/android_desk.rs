@@ -32,12 +32,22 @@ pub(crate) fn is_pkg(s: &str) -> bool {
     s.len() <= 200 && ok_part(head, true) && !rest.is_empty() && rest.iter().all(|p| ok_part(p, false))
 }
 
-fn is_serial(s: &str) -> bool {
+pub(crate) fn is_serial(s: &str) -> bool {
     !s.is_empty() && s.len() <= 80 && s.chars().all(|c| c.is_ascii_alphanumeric() || "_.:[]-".contains(c))
 }
 
 /// Runs a command, killed after `timeout`; its stdout, or an error with its stderr.
-fn run(program: &str, args: &[&str], timeout: Duration) -> Result<Vec<u8>> {
+pub(crate) fn run(program: &str, args: &[&str], timeout: Duration) -> Result<Vec<u8>> {
+    Ok(both(program, args, timeout)?.0)
+}
+
+/// Like `run`: stdout and stderr as text (adb shell reports many errors only there).
+pub(crate) fn output(program: &str, args: &[&str], timeout: Duration) -> Result<(String, String)> {
+    let (out, err) = both(program, args, timeout)?;
+    Ok((String::from_utf8_lossy(&out).into_owned(), String::from_utf8_lossy(&err).into_owned()))
+}
+
+fn both(program: &str, args: &[&str], timeout: Duration) -> Result<(Vec<u8>, Vec<u8>)> {
     let mut child = Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().with_context(|| format!("start {program}"))?;
     let mut stdout = child.stdout.take().unwrap();
     let mut stderr = child.stderr.take().unwrap();
@@ -65,7 +75,7 @@ fn run(program: &str, args: &[&str], timeout: Duration) -> Result<Vec<u8>> {
     };
     let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
     ensure!(status.success(), "{}", String::from_utf8_lossy(&err).trim().lines().last().unwrap_or("adb failed").to_string());
-    Ok(out)
+    Ok((out, err))
 }
 
 /// A readable name for a package without a label: "com.spotify.music" -> "Music".
