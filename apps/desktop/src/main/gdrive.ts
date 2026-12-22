@@ -25,6 +25,8 @@ import { lstat, open as fsOpen, readFile, readdir, realpath, stat } from 'node:f
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, join, relative, sep } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { finished } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { DriveQueue, type ChangeArgs } from './gdrive-queue.ts';
@@ -136,6 +138,7 @@ function pruneMountedCut(directory: string, root: string): void {
 function removeMountedCutSource(transfer: GDriveTransfer): boolean {
   const cut = transfer.mountedCut;
   if (!cut) return false;
+  if (inCore) return coreCall<boolean>('drive', { method: 'driveCutRemove', args: { path: transfer.localPath, ...cut } });
   try {
     const info = lstatSync(transfer.localPath);
     if (!info.isFile() || sourceSignature(info) !== cut.signature
@@ -242,6 +245,32 @@ interface SyncEnd {
   finished?: boolean;
   clearPending?: boolean;
   pendingDelete?: Omit<GDrivePendingDeleteWarning, 'detectedAt'>;
+}
+
+/** How a paste into the mounted Drive, or a change there, ended. */
+interface MountEnd {
+  conflict?: { name: string; canMerge: boolean };
+}
+
+/** A file pasted into the mounted Drive. */
+interface PastedFile {
+  path: string;
+  size: number;
+  parentId: string;
+  label: string;
+  fileName: string;
+  /** For a Cut: what tells whether the file is still the same, and the pasted folder it is in. */
+  signature?: string;
+  root?: string | null;
+  verified?: 'sha256' | 'md5';
+  verifiedHash?: string;
+}
+
+interface Pasted {
+  uploads: PastedFile[];
+  /** On Drive already. */
+  there: PastedFile[];
+  emptyDirs: Array<{ path: string; root: string }>;
 }
 
 /** A folder here compared with the one on Drive. */
@@ -487,6 +516,8 @@ export class GDriveManager {
   private pumpTask: NodeJS.Immediate | null = null;
   private retryTimer: NodeJS.Timeout | null = null;
   private folderRetryTimer?: NodeJS.Timeout;
+  /** The core's clock (core-rs/src/drive_clock.rs): it watches the Live Sync folders and says what is due. */
+  private clock?: Promise<number>;
   private meteredCheck?: { expiresAt: number; result: Promise<boolean> };
   private stopped = false;
   private readonly store: DriveQueue;
@@ -743,7 +774,7 @@ export class GDriveManager {
   }
 
   public async start(): Promise<void> {
-    if (this.periodicTimer) return;
+    if (this.periodicTimer || this.clock) return;
     this.stopped = false;
     this.startLocalHttpServer();
     try {
@@ -756,6 +787,10 @@ export class GDriveManager {
       void this.restoreQueue().catch((error: unknown) => console.error('Could not restore the Google Drive queue:', error));
     });
 
+    if (inCore) {
+      void this.runClock().catch((error: unknown) => console.error('The Google Drive clock stopped:', error));
+      return;
+    }
     this.periodicTimer = setInterval(() => {
       if (!this.isAuthenticated()) return;
       this.pumpQueue();
@@ -767,6 +802,34 @@ export class GDriveManager {
         }
       }
     }, 120_000);
+  }
+
+  private async runClock(): Promise<void> {
+    const clock = this.clock = coreAsync<number>('driveClockStart', {});
+    const id = await clock;
+    while (this.clock === clock) {
+      const due = await coreAsync<{ stopped?: boolean; sync: string[]; folder: string | null; queue: boolean }>('driveClockWait', { id });
+      if (due.stopped || this.clock !== clock) return;
+      if (!this.isAuthenticated()) continue;
+      if (due.queue) this.pumpQueue();
+      const plan = this.state.folderUploads.find((item) => item.batchId === due.folder);
+      if (plan) void this.prepareSavedFolder(plan).catch((error: unknown) => console.error('Could not prepare Drive folder:', error));
+      for (const rule of due.sync) void this.runLiveSync(rule).catch(() => {});
+      if (due.queue) this.setClock();
+    }
+  }
+
+  /** Tells the clock which folders to watch and which folder uploads wait. */
+  private setClock(): void {
+    const ready = this.isAuthenticated();
+    const preparing = new Set(this.preparingFolders.values());
+    const args = {
+      rules: ready ? this.state.liveRules.filter((rule) => rule.enabled).map((rule) => ({ id: rule.id, path: rule.localPath })) : [],
+      retries: ready ? this.state.folderUploads.filter((plan) => !plan.paused && !plan.error && !preparing.has(plan.batchId)).map(({ batchId, retryAt }) => ({ batchId, retryAt })) : [],
+    };
+    void this.clock?.then((id) => coreAsync('driveClockSet', { id, ...args })).catch((error: unknown) => {
+      if (!this.stopped) console.error('Google Drive clock:', error);
+    });
   }
 
   private async restoreQueue(): Promise<void> {
@@ -798,6 +861,8 @@ export class GDriveManager {
     this.stopMountPaste?.();
     this.stopMountPaste = undefined;
     if (this.periodicTimer) clearInterval(this.periodicTimer);
+    void this.clock?.then((id) => coreAsync('driveClockStop', { id })).catch(() => {});
+    this.clock = undefined;
     if (this.startupTask) clearImmediate(this.startupTask);
     if (this.pumpTask) clearImmediate(this.pumpTask);
     if (this.retryTimer) clearTimeout(this.retryTimer);
@@ -847,7 +912,7 @@ export class GDriveManager {
     this.store.write([], [], { ...this.metadata(), config: c });
     const slotsChanged = current.smallConcurrency !== c.smallConcurrency || current.largeConcurrency !== c.largeConcurrency;
     Object.assign(current, c);
-    if (slotsChanged && this.periodicTimer && this.isAuthenticated()) this.pumpQueue();
+    if (slotsChanged && (this.periodicTimer || this.clock) && this.isAuthenticated()) this.pumpQueue();
     return this.getPublicState(mode);
   }
 
@@ -1338,6 +1403,7 @@ export class GDriveManager {
   public async manageMountedDrive(action: MountedDriveAction): Promise<string> {
     if (action.port !== this.state.config.webdavPort) throw new Error('This Drive mount belongs to a different MeshDrop session.');
     if (!this.isAuthenticated()) throw new Error('Connect Google Drive in MeshDrop first.');
+    if (inCore) return (await this.mountJob<{ message: string }>('driveMountManage', { ...action })).message;
     const sources = 'sources' in action
       ? await Promise.all(action.sources.map((path) => this.resolveMountedDrivePath(path)))
       : [];
@@ -1431,10 +1497,56 @@ export class GDriveManager {
     if (port !== this.state.config.webdavPort) throw new Error('This Drive mount belongs to a different MeshDrop session.');
     if (!this.isAuthenticated()) throw new Error('Connect Google Drive in MeshDrop first.');
 
+    const queued = this.state.transfers
+      .filter((t) => t.direction === 'upload' && (t.status === 'active' || t.status === 'paused'))
+      .map((t): [string, string] => [t.driveId, t.fileName]);
+    const pasted = inCore
+      ? await this.mountJob<Pasted>('driveMountPaste', { destination, paths, cut, conflict, active: queued })
+      : await this.comparePaste({ destination, paths, cut, conflict }, queued);
+    if (this.stopped) throw new Error('MeshDrop quit before the paste was queued.');
+
     const batchId = randomUUID();
     const batchName = paths.length === 1 ? basename(paths[0]!) : `${paths.length} items from Harbor Files`;
-    const uploads: GDriveTransfer[] = [];
-    const matches: GDriveTransfer[] = [];
+    const upload = (f: PastedFile) => this.newFileUpload({
+      localPath: f.path, totalBytes: f.size, driveId: f.parentId, driveFolderName: f.label,
+      batchId, batchName, fileName: f.fileName, deleteLocalAfter: cut,
+      mountedCut: f.signature === undefined ? undefined : { signature: f.signature, root: f.root ?? undefined },
+    });
+    const uploads = pasted.uploads.map(upload);
+    const matches = pasted.there.map((f): GDriveTransfer => ({
+      ...upload(f), verified: f.verified, verifiedHash: f.verifiedHash, status: 'completed', doneBytes: f.size, message: 'Already available on Google Drive',
+    }));
+    this.addTransfers(uploads.concat(cut ? matches : []));
+    if (cut) {
+      for (const transfer of matches) {
+        if (removeMountedCutSource(transfer)) {
+          transfer.deletedLocal = true;
+          this.state.totalFreedBytes += transfer.totalBytes;
+          transfer.message += ' · Source moved';
+        } else {
+          transfer.message += ' · Source kept';
+        }
+      }
+      this.saveTransfers(matches, { metadata: matches.some((item) => item.deletedLocal) });
+      if (inCore) coreCall('drive', { method: 'driveCutPrune', args: { dirs: pasted.emptyDirs } });
+      else for (const dir of pasted.emptyDirs) pruneMountedCut(dir.path, dir.root);
+    }
+    this.pumpQueue();
+    if (uploads.length) return `Queued ${uploads.length.toLocaleString()} file(s) in MeshDrop.`;
+    return matches.length ? 'Already available on Google Drive.' : 'Folder created on Google Drive.';
+  }
+
+  /** Runs a job of the mounted Drive (core-rs/src/drive_mount.rs). */
+  private async mountJob<End>(method: string, args: Record<string, unknown>): Promise<End> {
+    const end = await this.coreJob<End & MountEnd>(method, args, () => this.stopped);
+    if (!end) throw new Error('MeshDrop quit before the paste was queued.');
+    if (end.conflict) throw new MountedDriveConflict(end.conflict.name, end.conflict.canMerge);
+    return end;
+  }
+
+  private async comparePaste({ destination, paths, cut, conflict }: Omit<MountedPaste, 'port'>, queued: Array<[string, string]>): Promise<Pasted> {
+    const uploads: PastedFile[] = [];
+    const there: PastedFile[] = [];
     const emptyDirs: Array<{ path: string; root: string }> = [];
     const listings = new Map<string, Map<string, GDriveFile[]>>();
     const listing = async (parent: string) => {
@@ -1457,8 +1569,7 @@ export class GDriveManager {
 
     let parent = 'root';
     for (const segment of destination) parent = await folder(parent, segment, false);
-    const active = new Set(this.state.transfers.filter((t) => t.direction === 'upload'
-      && (t.status === 'active' || t.status === 'paused')).map((t) => JSON.stringify([t.driveId, t.fileName])));
+    const active = new Set(queued.map((q) => JSON.stringify(q)));
     const roots = new Set<string>();
     const rootListings = await listing(parent);
     const taken = (dir: string, names: Map<string, GDriveFile[]>, name: string) =>
@@ -1524,36 +1635,14 @@ export class GDriveManager {
         const key = JSON.stringify([parent, fileName]);
         if (active.has(key)) throw new Error(`An upload for “${fileName}” is already queued in that destination.`);
         active.add(key);
-        const mountedCut = cut ? { signature: sourceSignature(info), root: cutRoot } : undefined;
-        const transfer = this.newFileUpload({
-          localPath: path, totalBytes: info.size, driveId: parent, driveFolderName: label,
-          batchId, batchName, fileName, deleteLocalAfter: cut, mountedCut,
-        });
-        if (!match) uploads.push(transfer);
-        else matches.push({
-          ...transfer, ...match, status: 'completed', doneBytes: info.size, message: 'Already available on Google Drive',
-        });
+        const file: PastedFile = { path, size: info.size, parentId: parent, label, fileName };
+        if (cut) Object.assign(file, { signature: sourceSignature(info), root: cutRoot });
+        if (match) there.push({ ...file, ...match });
+        else uploads.push(file);
       }
     }
 
-    if (this.stopped) throw new Error('MeshDrop quit before the paste was queued.');
-    this.addTransfers(uploads.concat(cut ? matches : []));
-    if (cut) {
-      for (const transfer of matches) {
-        if (removeMountedCutSource(transfer)) {
-          transfer.deletedLocal = true;
-          this.state.totalFreedBytes += transfer.totalBytes;
-          transfer.message += ' · Source moved';
-        } else {
-          transfer.message += ' · Source kept';
-        }
-      }
-      this.saveTransfers(matches, { metadata: matches.some((item) => item.deletedLocal) });
-      for (const dir of emptyDirs) pruneMountedCut(dir.path, dir.root);
-    }
-    this.pumpQueue();
-    if (uploads.length) return `Queued ${uploads.length.toLocaleString()} file(s) in MeshDrop.`;
-    return matches.length ? 'Already available on Google Drive.' : 'Folder created on Google Drive.';
+    return { uploads, there, emptyDirs };
   }
 
   public async uploadSelectedFiles(
@@ -1677,6 +1766,7 @@ export class GDriveManager {
   }
 
   private scheduleFolderRetries(): void {
+    if (inCore) return this.setClock();
     if (this.folderRetryTimer) clearTimeout(this.folderRetryTimer);
     this.folderRetryTimer = undefined;
     if (this.stopped || !this.isAuthenticated() || !this.periodicTimer) return;
@@ -2798,10 +2888,12 @@ export class GDriveManager {
     this.debounceTimers.delete(id);
     this.state.liveRules = this.state.liveRules.filter((r) => r.id !== id);
     this.save();
+    if (inCore) this.setClock();
     return this.getPublicState();
   }
 
   private async attachWatcher(rule: GDriveLiveRule): Promise<void> {
+    if (inCore) return this.setClock();
     if (this.watchers.has(rule.id)) return;
     try {
       if (!(await stat(rule.localPath)).isDirectory()) return;
@@ -3365,6 +3457,16 @@ export class GDriveManager {
       return;
     }
 
+    if (inCore) {
+      // the top folder answers without an account too
+      const token = await this.getAccessToken().catch((error: unknown) => { if (relRaw) throw error; return 'none'; });
+      const answer = await coreAsync<{ status: number; headers: Record<string, string>; body?: string; file?: { id: string; mimeType: string } }>(
+        'driveDav', { token, method, path: relRaw, depth: req.headers.depth });
+      if (answer.file) await this.sendDriveFile(req, res, answer.file);
+      else res.writeHead(answer.status, answer.headers).end(answer.body);
+      return;
+    }
+
     const segments = relRaw.split('/').filter(Boolean).map((s) => decodeURIComponent(s));
 
     if (method === 'MKCOL') {
@@ -3444,34 +3546,29 @@ export class GDriveManager {
         res.end();
         return;
       }
-      const token = await this.getAccessToken();
-      const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
-      if (typeof req.headers.range === 'string') headers.Range = req.headers.range;
-      const upstream = await fetch(`${DRIVE_API}/files/${encodeURIComponent(cur.id)}?alt=media`, { headers });
-      const outHeaders: Record<string, string> = {
-        'Content-Type': cur.mimeType || 'application/octet-stream',
-        'Accept-Ranges': 'bytes',
-      };
-      const cl = upstream.headers.get('content-length');
-      const cr = upstream.headers.get('content-range');
-      if (cl) outHeaders['Content-Length'] = cl;
-      if (cr) outHeaders['Content-Range'] = cr;
-      res.writeHead(upstream.status, outHeaders);
-      if (!upstream.body) {
-        res.end();
-        return;
-      }
-      const reader = upstream.body.getReader();
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) res.write(value);
-      }
-      res.end();
+      await this.sendDriveFile(req, res, cur);
       return;
     }
 
     res.writeHead(405);
     res.end('Method Not Allowed');
+  }
+
+  private async sendDriveFile(req: IncomingMessage, res: ServerResponse, file: { id: string; mimeType: string }): Promise<void> {
+    const headers: Record<string, string> = { Authorization: `Bearer ${await this.getAccessToken()}` };
+    if (typeof req.headers.range === 'string') headers.Range = req.headers.range;
+    const upstream = await fetch(`${DRIVE_API}/files/${encodeURIComponent(file.id)}?alt=media`, { headers });
+    const outHeaders: Record<string, string> = { 'Content-Type': file.mimeType || 'application/octet-stream', 'Accept-Ranges': 'bytes' };
+    const length = upstream.headers.get('content-length');
+    const range = upstream.headers.get('content-range');
+    if (length) outHeaders['Content-Length'] = length;
+    if (range) outHeaders['Content-Range'] = range;
+    res.writeHead(upstream.status, outHeaders);
+    if (!upstream.body) {
+      res.end();
+      return;
+    }
+    // as fast as the reader takes it; when either side breaks off, so does the other
+    await pipeline(Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]), res).catch(() => res.destroy());
   }
 }

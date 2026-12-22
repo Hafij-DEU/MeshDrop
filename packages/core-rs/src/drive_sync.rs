@@ -20,7 +20,7 @@ use tokio::sync::Notify;
 
 use crate::drive::{digest, folder, list, need, text, trash};
 
-type Listing = HashMap<String, Vec<Value>>;
+pub(crate) type Listing = HashMap<String, Vec<Value>>;
 
 fn plural(n: usize) -> &'static str {
     if n == 1 {
@@ -101,6 +101,10 @@ pub(crate) struct Remote<'a> {
 impl<'a> Remote<'a> {
     pub fn new(root: &str, token: &'a (dyn Fn() -> String + Sync)) -> Remote<'a> {
         Remote { token, root: root.into(), listings: HashMap::new(), dirs: HashMap::new() }
+    }
+
+    pub fn token(&self) -> String {
+        (self.token)()
     }
 
     pub async fn listing(&mut self, id: &str) -> Result<&mut Listing> {
@@ -185,12 +189,12 @@ pub(crate) async fn on_drive(path: &Path, size: u64, same_name: &[Value]) -> Res
 }
 
 /// `name (2).ext`, or the next number that is free.
-fn numbered(name: &str, listing: &Listing) -> String {
+pub(crate) fn numbered(name: &str, folder: bool, taken: impl Fn(&str) -> bool) -> String {
     let (stem, ext) = match name.rfind('.') {
-        Some(dot) if dot > 0 => name.split_at(dot),
+        Some(dot) if dot > 0 && !folder => name.split_at(dot),
         _ => (name, ""),
     };
-    (2..).map(|n| format!("{stem} ({n}){ext}")).find(|n| !listing.contains_key(n)).expect("a free number")
+    (2..).map(|n| format!("{stem} ({n}){ext}")).find(|n| !taken(n)).expect("a free number")
 }
 
 // ---- one round ------------------------------------------------------------------------------------
@@ -300,7 +304,7 @@ async fn round(j: &Job, r: Rule) -> Result<Option<Value>> {
         let mut up = json!({ "rel": f.rel, "signature": f.signature, "path": path, "parentId": parent });
         if let Some(old) = same_name.first() {
             if r.mode == "keep-all-numbered" {
-                let free = numbered(name, listing);
+                let free = numbered(name, false, |n| listing.contains_key(n));
                 up["fileName"] = json!(free);
                 listing.insert(free, vec![json!({ "id": "pending", "isFolder": false, "size": f.size })]);
             } else {
@@ -472,7 +476,7 @@ mod tests {
     #[test]
     fn numbers_names() {
         let l: Listing = [("a (2).txt", vec![]), ("x (2)", vec![])].map(|(k, v)| (k.into(), v)).into();
-        assert_eq!((numbered("a.txt", &l), numbered("x", &l), numbered(".env", &l), numbered("a.tar.gz", &l)), ("a (3).txt".into(), "x (3)".into(), ".env (2)".into(), "a.tar (2).gz".into()));
+        assert_eq!((numbered("a.txt", false, |n| l.contains_key(n)), numbered("x", false, |n| l.contains_key(n)), numbered(".env", false, |n| l.contains_key(n)), numbered("a.tar.gz", false, |n| l.contains_key(n))), ("a (3).txt".into(), "x (3)".into(), ".env (2)".into(), "a.tar (2).gz".into()));
     }
 
     #[test]

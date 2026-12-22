@@ -106,4 +106,30 @@ describe.skipIf(engineKind() !== 'rust')('Live Sync in the core', () => {
     expect(rule.pendingDelete).toBeUndefined();
     expect(Object.keys(server.onDrive())).toHaveLength(3);
   });
+
+  it('watches the folder while the app runs, and tries a waiting folder upload again', async () => {
+    const inner = drive as unknown as { isAuthenticated: () => boolean; state: { config: { webdavPort: number }; folderUploads: object[] } };
+    inner.isAuthenticated = () => true;
+    inner.state.config.webdavPort = 0;
+    const other = join(dir, 'Other');
+    mkdirSync(other);
+    writeFileSync(join(other, 'later.txt'), 'later');
+    const wait = async (path: string) => {
+      for (let i = 0; i < 200 && !(path in server.onDrive()); i++) await new Promise((r) => setTimeout(r, 50));
+      expect(server.onDrive()).toHaveProperty([path]);
+    };
+    put('a.txt', 'one');
+    inner.state.folderUploads.push({ batchId: 'b', localDir: other, destination: 'top', name: 'Top', expected: 1, deleteLocalAfter: false, retryAt: Date.now() + 1500 });
+    await drive.start();
+    await wait('a.txt'); // the round at the start
+    await wait('Other/later.txt');
+    expect(inner.state.folderUploads).toEqual([]);
+    mkdirSync(join(local, 'new'));
+    put('new/b.txt', 'two');
+    await wait('new/b.txt');
+    drive.removeLiveRule('r');
+    put('c.txt', 'three');
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(server.onDrive()).not.toHaveProperty(['c.txt']);
+  });
 });

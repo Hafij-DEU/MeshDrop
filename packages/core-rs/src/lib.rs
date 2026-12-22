@@ -11,7 +11,9 @@ pub mod books;
 pub mod book;
 pub mod drive;
 pub mod drive_auth;
+pub mod drive_clock;
 pub mod drive_folder;
+pub mod drive_mount;
 pub mod drive_sync;
 #[cfg(feature = "node")]
 pub mod drive_queue;

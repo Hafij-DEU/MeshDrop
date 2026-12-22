@@ -38,7 +38,7 @@ pub(crate) fn base() -> &'static Mutex<String> {
     B.get_or_init(|| Mutex::new("https://www.googleapis.com".into()))
 }
 
-fn api(path: &str) -> String {
+pub(crate) fn api(path: &str) -> String {
     format!("{}/drive/v3/{path}", base().lock().unwrap())
 }
 
@@ -836,6 +836,10 @@ fn quoted(text: &str) -> String {
 
 /// A request without a job, tried again while Drive is busy.
 pub(crate) async fn ask(method: &str, url: &str, token: &str, body: Option<Value>, what: &str) -> Result<Value, Fail> {
+    ask_times(4, method, url, token, body, what).await
+}
+
+pub(crate) async fn ask_times(times: u32, method: &str, url: &str, token: &str, body: Option<Value>, what: &str) -> Result<Value, Fail> {
     let auth = format!("Bearer {token}");
     let mut h = vec![("authorization", auth.as_str())];
     if body.is_some() {
@@ -850,7 +854,7 @@ pub(crate) async fn ask(method: &str, url: &str, token: &str, body: Option<Value
             return Ok(serde_json::from_slice(&t).unwrap_or(Value::Null));
         }
         attempt += 1;
-        if !(r.status == 429 || r.status >= 500) || attempt >= 4 {
+        if !(r.status == 429 || r.status >= 500) || attempt >= times {
             let mut e = http(what, r.status);
             if let Some(m) = serde_json::from_slice::<Value>(&t).ok().as_ref().and_then(|v| v["error"]["message"].as_str()) {
                 e.message = format!("{}: {m}", e.message);
@@ -904,6 +908,10 @@ pub(crate) async fn folder(a: &Value) -> Result<Value> {
     Ok(ask("POST", &api("files?fields=id,name&supportsAllDrives=true"), need(a, "token")?, Some(body), "Create folder failed").await?)
 }
 
+pub(crate) async fn trash_one(token: &str, id: &str) -> Result<(), Fail> {
+    ask("PATCH", &api(&format!("files/{}?supportsAllDrives=true", enc(id))), token, Some(json!({ "trashed": true })), "Trash failed").await.map(|_| ())
+}
+
 /// `{token, ids}`: moves them to Trash, eight at a time.
 pub(crate) async fn trash(a: &Value) -> Result<Value> {
     let token = need(a, "token")?.to_owned();
@@ -911,7 +919,7 @@ pub(crate) async fn trash(a: &Value) -> Result<Value> {
     let all = ids.len();
     let ok = futures_util::stream::iter(ids.into_iter().map(|id| {
         let token = token.clone();
-        async move { ask("PATCH", &api(&format!("files/{}?supportsAllDrives=true", enc(&id))), &token, Some(json!({ "trashed": true })), "Trash failed").await.is_ok() }
+        async move { trash_one(&token, &id).await.is_ok() }
     }))
     .buffer_unordered(8)
     .filter(|ok| std::future::ready(*ok))
@@ -949,6 +957,12 @@ pub async fn call(m: &str, a: &Value) -> Result<Value> {
         return r;
     }
     if let Some(r) = crate::drive_folder::call(m, a) {
+        return r;
+    }
+    if let Some(r) = crate::drive_mount::call(m, a).await {
+        return r;
+    }
+    if let Some(r) = crate::drive_clock::call(m, a).await {
         return r;
     }
     match m {
