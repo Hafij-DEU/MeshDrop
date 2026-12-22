@@ -316,6 +316,19 @@ pub async fn call(req: Value) -> Result<Value> {
         }
         "appSend" => e.app_send(str_arg(a, "deviceId")?, a.get("msg").unwrap_or(&Value::Null), std::time::Duration::from_millis(a.get("timeoutMs").and_then(Value::as_u64).unwrap_or(10_000))).await?,
         "streamPost" => json!(e.stream_post(str_arg(a, "deviceId")?, str_arg(a, "path")?, str_arg(a, "contentType")?, str_arg(a, "token")?).await?),
+        "setFsShare" => {
+            e.set_fs_share(a.get("on") == Some(&json!(true)));
+            Value::Null
+        }
+        "fsDownload" => {
+            e.fs_download(str_arg(a, "deviceId")?, str_arg(a, "path")?, std::path::Path::new(str_arg(a, "dest")?)).await?;
+            Value::Null
+        }
+        "fsUpload" => json!(e.fs_upload(str_arg(a, "deviceId")?, items_arg(a)?.first().context("missing items")?, str_arg(a, "dir")?).await?),
+        "fsdavNames" => {
+            use crate::fsdav::Backend;
+            json!(EngineDav(Arc::downgrade(&e)).names())
+        }
         "streamOpen" => e.stream_open(str_arg(a, "deviceId")?, str_arg(a, "path")?, a.get("contentType").and_then(Value::as_str)).await?,
         "restartBluetooth" => {
             e.restart_bluetooth().await;

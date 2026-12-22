@@ -106,7 +106,7 @@ public final class BtLink implements Closeable {
         this.pingMs = pingMs;
         this.listener = listener;
         this.nextId = dialer ? 1 : 2;
-        this.rust = io.github.hafijbge.meshdrop.engine.rust.RustCore.available() ? new RustBtLink(in, out, conn, dialer, selfId, meshPort, pingMs, this, listener) : null;
+        this.rust = io.github.hafijbge.meshdrop.engine.rust.RustCore.inJavaEngine() ? new RustBtLink(in, out, conn, dialer, selfId, meshPort, pingMs, this, listener) : null;
     }
 
     /** Whether the Rust core runs this link. */

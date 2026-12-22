@@ -3,6 +3,7 @@ package io.github.hafijbge.meshdrop.engine.app;
 import io.github.hafijbge.meshdrop.engine.Engine;
 import io.github.hafijbge.meshdrop.engine.EngineDevice;
 import io.github.hafijbge.meshdrop.engine.EngineEvent;
+import io.github.hafijbge.meshdrop.engine.MeshEngine;
 import io.github.hafijbge.meshdrop.engine.EngineListener;
 import io.github.hafijbge.meshdrop.engine.hub.HubClient;
 import io.github.hafijbge.meshdrop.engine.mesh.Membership;
@@ -42,7 +43,7 @@ public final class AppController {
     private static final String NO_MESH = "Creating or managing a mesh is not available on Android: do it on the PC. This phone can join a mesh with an invite.";
 
     public interface EngineFactory {
-        Engine create(Settings s) throws IOException;
+        MeshEngine create(Settings s) throws IOException;
     }
 
     public interface StateListener {
@@ -119,7 +120,7 @@ public final class AppController {
         return t;
     });
     private final EngineListener engineListener = this::onEvent;
-    private volatile Engine engine;
+    private volatile MeshEngine engine;
     private volatile String error;
     private volatile boolean paused;
     private volatile List<Map<String, Object>> outbox = new ArrayList<>();
@@ -207,11 +208,11 @@ public final class AppController {
     private void boot() throws IOException {
         error = null;
         Settings s = settings.get();
-        Engine e = factory.create(s);
+        MeshEngine e = factory.create(s);
         try {
             e.start();
         } catch (BindException x) {
-            e.stop();
+            e.close();
             error = "Port " + s.port + " is in use by another app, so this phone is not receiving. Choose another port in Settings.";
             Settings any = s.copy();
             any.port = 0;
@@ -222,17 +223,18 @@ public final class AppController {
         e.setIdle(idle);
         e.addListener(engineListener);
         e.setAppHandler(this::onApp);
+        e.setFsShare(fsAccess);
         engine = e;
         refreshOutbox();
         changed();
     }
 
     private void halt() {
-        Engine e = engine;
+        MeshEngine e = engine;
         engine = null;
         if (e != null) {
             e.removeListener(engineListener);
-            e.stop();
+            e.close();
         }
     }
 
@@ -241,15 +243,15 @@ public final class AppController {
         boot();
     }
 
-    private Engine e() {
-        Engine x = engine;
+    private MeshEngine e() {
+        MeshEngine x = engine;
         if (x == null) throw new IllegalStateException("MeshDrop is not running");
         return x;
     }
 
     /** Re-announce and re-probe after a Wi-Fi change. */
     public void networkChanged() {
-        Engine x = engine;
+        MeshEngine x = engine;
         if (x != null) x.restartNetworking();
     }
 
@@ -260,14 +262,14 @@ public final class AppController {
 
     /** Bluetooth turned on or off, or the app was allowed to use it. */
     public void bluetoothChanged() {
-        Engine x = engine;
+        MeshEngine x = engine;
         if (x != null) x.restartBluetooth();
     }
 
     // ---- state ----------------------------------------------------------------------------------
 
     public Map<String, Object> state() {
-        Engine x = e();
+        MeshEngine x = e();
         Settings s = settings.get();
         Map<String, Object> m = new LinkedHashMap<>();
         Map<String, Object> self = new LinkedHashMap<>();
@@ -441,7 +443,7 @@ public final class AppController {
     }
 
     private void refreshOutbox() {
-        Engine x = engine;
+        MeshEngine x = engine;
         if (x == null) return;
         List<Map<String, Object>> out = new ArrayList<>();
         for (Engine.OutboxItem o : x.listOutbox()) {
@@ -480,7 +482,7 @@ public final class AppController {
     }
 
     private String aliasOf(String id) {
-        Engine x = engine;
+        MeshEngine x = engine;
         if (x != null) for (EngineDevice d : x.devices()) if (d.deviceId.equals(id)) return d.alias;
         return id.substring(0, Math.min(8, id.length()));
     }
@@ -716,7 +718,7 @@ public final class AppController {
     // ---- actions --------------------------------------------------------------------------------
 
     private List<String> targets(Object targets) {
-        Engine x = e();
+        MeshEngine x = e();
         List<String> ids = new ArrayList<>();
         if ("all".equals(targets)) {
             for (EngineDevice d : x.devices()) if (d.trusted && !d.reach.equals("offline")) ids.add(d.deviceId);
@@ -874,7 +876,7 @@ public final class AppController {
     public void setIdle(boolean on) {
         idle = on;
         if (!on) lastIdleBackup = 0;
-        Engine x = engine;
+        MeshEngine x = engine;
         if (x != null) x.setIdle(on);
     }
 
@@ -884,7 +886,7 @@ public final class AppController {
      * MeshDrop is open (the clipboard tile and notification button work any time).
      */
     private void clipTick() {
-        Engine x = engine;
+        MeshEngine x = engine;
         if (x == null || stopped) return;
         String text;
         try {
@@ -949,7 +951,7 @@ public final class AppController {
      */
     private boolean backupPass() {
         Settings s = settings.get();
-        Engine x = engine;
+        MeshEngine x = engine;
         if (x == null || stopped || s.backupTarget.isEmpty()) return false;
         if (!platform.mediaPermission()) {
             backupError = "MeshDrop needs permission to read your photos and videos.";
@@ -1064,7 +1066,7 @@ public final class AppController {
         changed();
     }
 
-    public int scanSubnet() throws InterruptedException {
+    public int scanSubnet() throws IOException, InterruptedException {
         int n = e().scanSubnet(null, null, 400, 32);
         changed();
         return n;
@@ -1077,7 +1079,7 @@ public final class AppController {
     /** Pause receiving: offers are refused (senders keep them to resume); everything else keeps running. */
     public void setReceiving(boolean on) {
         paused = !on;
-        Engine x = engine;
+        MeshEngine x = engine;
         if (x != null) x.setReceiving(on && error == null);
         changed();
     }
@@ -1093,14 +1095,14 @@ public final class AppController {
     public synchronized Map<String, Object> setSettings(Map<String, Object> patch) throws IOException {
         Settings prev = settings.get();
         Settings next = settings.preview(patch);
-        boolean restart = !next.alias.equals(prev.alias) || next.port != prev.port || next.discovery != prev.discovery || next.bluetooth != prev.bluetooth;
-        Engine x = engine;
+        boolean restart = !next.alias.equals(prev.alias) || next.port != prev.port || next.discovery != prev.discovery || next.bluetooth != prev.bluetooth || next.rustEngine != prev.rustEngine;
+        MeshEngine x = engine;
         if (restart && next.port != prev.port && next.port != 0 && (x == null || next.port != x.port()) && !portFree(next.port)) {
             throw new SettingsStore.SettingsError("Port " + next.port + " is in use by another program.");
         }
         boolean hadError = error != null;
         settings.set(patch);
-        Engine live = engine;
+        MeshEngine live = engine;
         if (live != null) live.setLinkPolicy(linkPolicy(settings.get()));
         if (restart) {
             Exception failure = null;
@@ -1274,11 +1276,42 @@ public final class AppController {
 
     private FsDav dav;
 
+    /** What a paired device may open on this phone (the route already checked it is trusted). */
+    private final FsShare.Access fsAccess = new FsShare.Access() {
+        @Override
+        public boolean on() {
+            return settings.get().shareFiles;
+        }
+
+        @Override
+        public List<FsShare.Root> roots(String peer) {
+            List<FsShare.Root> roots = platform.fsRoots();
+            if (roots == null && on()) platform.fsAskPermission(aliasOf(peer));
+            return roots;
+        }
+    };
+
     /**
      * The local WebDAV address (127.0.0.1) of a paired device's folders, or of all of them without an id.
      * Harbor Files opens it; the token in the path stays the same across restarts.
      */
     public synchronized String fsDavUrl(String deviceId) throws IOException {
+        String base = e().fsDav(history.dir());
+        Map<String, String> names = base == null ? null : e().fsDavNames();
+        if (base == null) {
+            base = javaDav();
+            names = dav.names();
+        }
+        if (deviceId != null) {
+            for (Map.Entry<String, String> n : names.entrySet()) {
+                if (n.getValue().equals(deviceId)) return base + java.net.URLEncoder.encode(n.getKey(), "UTF-8").replace("+", "%20") + "/";
+            }
+        }
+        return base;
+    }
+
+    /** The Java engine's own WebDAV server. */
+    private String javaDav() throws IOException {
         if (dav == null) {
             File tf = new File(history.dir(), "fsdav-token");
             String tok = null;
@@ -1289,26 +1322,21 @@ public final class AppController {
             }
             dav = new FsDav((id, m, ms) -> e().appSend(id, m, ms), () -> {
                 List<FsDav.Device> out = new ArrayList<>();
-                Engine x = engine;
+                MeshEngine x = engine;
                 if (x != null) for (EngineDevice d : x.devices()) if (d.trusted && !"localsend".equals(d.role)) out.add(new FsDav.Device(d.deviceId, d.alias));
                 return out;
             }, tok);
             if (!dav.token().equals(tok)) java.nio.file.Files.write(tf.toPath(), dav.token().getBytes(StandardCharsets.UTF_8));
         }
-        String base = "http://127.0.0.1:" + dav.start() + "/" + dav.token() + "/";
-        if (deviceId != null) {
-            for (Map.Entry<String, String> n : dav.names().entrySet()) {
-                if (n.getValue().equals(deviceId)) return base + java.net.URLEncoder.encode(n.getKey(), "UTF-8").replace("+", "%20") + "/";
-            }
-        }
-        return base;
+        return "http://127.0.0.1:" + dav.start() + "/" + dav.token() + "/";
     }
 
     /** Folder name → address, for an app that asks (Harbor Files) which devices it can open. */
     public synchronized Map<String, String> fsDavDevices() throws IOException {
         String base = fsDavUrl(null);
         Map<String, String> out = new LinkedHashMap<>();
-        for (String n : dav.names().keySet()) out.put(n, base + java.net.URLEncoder.encode(n, "UTF-8").replace("+", "%20") + "/");
+        MeshEngine x = e();
+        for (String n : (dav == null ? x.fsDavNames() : dav.names()).keySet()) out.put(n, base + java.net.URLEncoder.encode(n, "UTF-8").replace("+", "%20") + "/");
         return out;
     }
 
@@ -1408,9 +1436,7 @@ public final class AppController {
             }
         } else if ("fs".equals(kind)) {
             // a paired device opens this phone's files (the route already checked it is trusted)
-            List<FsShare.Root> roots = platform.fsRoots();
-            if (roots == null && settings.get().shareFiles) platform.fsAskPermission(aliasOf(peer));
-            status = FsShare.reply(settings.get().shareFiles, roots, msg, body);
+            status = FsShare.reply(fsAccess.on(), fsAccess.roots(peer), msg, body);
         } else if ("mesh-invite".equals(kind)) {
             // A paired PC adds this phone to its mesh (its Connection page). Only an invite made by that
             // same PC is taken (the sender is authenticated by TLS), and only while this phone is in no mesh.
@@ -1650,7 +1676,7 @@ public final class AppController {
 
     /** Starts a hotspot here and shares it with the devices linked over Bluetooth. */
     private void hotspotStart() throws IOException {
-        Engine x = e();
+        MeshEngine x = e();
         Map<String, Object> h = platform.hotspotHost();
         String ssid = String.valueOf(h.get("ssid"));
         String psk = String.valueOf(h.get("psk"));
@@ -1711,7 +1737,7 @@ public final class AppController {
         hotspot = hs;
         changed();
         // multicast may be isolated on a hotspot: try the addresses it sent as well
-        Engine x = e();
+        MeshEngine x = e();
         for (String h : tryHosts) {
             int i = h.lastIndexOf(':');
             if (i <= 0) continue;
@@ -2358,7 +2384,7 @@ public final class AppController {
                 String[] bits = vpath.split("/");
                 String name = bits.length == 0 || bits[bits.length - 1].isEmpty() ? "file" : bits[bits.length - 1];
                 File tmp = new File(new File(history.dir(), "fs-get"), UUID.randomUUID() + "-" + name);
-                FsShare.download(e()::appSend, str(a0), vpath, tmp);
+                e().fsDownload(str(a0), vpath, tmp);
                 try {
                     return platform.fsPublish(tmp, name);
                 } finally {
@@ -2369,7 +2395,7 @@ public final class AppController {
                 for (Object p : (List<Object>) args.get(2)) {
                     SendItem it = platform.item("file", str(p));
                     if (it.source == null) throw new IllegalArgumentException("Pick files, not folders.");
-                    FsShare.upload(e()::appSend, str(a0), it.source, str(args.get(1)));
+                    e().fsUpload(str(a0), it.source, str(args.get(1)));
                 }
                 return null;
             }

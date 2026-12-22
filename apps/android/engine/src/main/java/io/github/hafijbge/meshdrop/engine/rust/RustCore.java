@@ -8,7 +8,7 @@ import java.util.Map;
 /**
  * The MeshDrop core in Rust (packages/core-rs, the engine the desktop app uses), reached through JNI.
  * Every request is the same JSON the desktop addon takes ({op, ...args}). On Android the library is
- * libmeshdrop_native.so (apps/android/rust-core, which does not link the core in yet); JVM tests point the system property
+ * libmeshdrop_native.so (apps/android/rust-core); JVM tests point the system property
  * meshdrop.rustcore at a host build. Without the library, or with -Dmeshdrop.rust=off, callers fall back
  * to the Java engine.
  */
@@ -33,6 +33,11 @@ public final class RustCore {
     /** Whether the Rust core is here (else the Java engine serves). */
     public static boolean available() {
         return LOADED;
+    }
+
+    /** Whether the Java engine runs its Bluetooth links in the core: only in JVM tests, the app's Java engine is all Java. */
+    public static boolean inJavaEngine() {
+        return System.getProperty("meshdrop.rustcore") != null && LOADED;
     }
 
     private static native String call(String request);

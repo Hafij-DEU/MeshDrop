@@ -1,3 +1,15 @@
+# MeshDrop v0.13.3-nightly.20261222.3 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261222.3` · Base: `nightly-0.13.3-nightly.20261222.2`
+
+## New (Android): the Rust engine, behind a switch
+
+- New: Settings › Network › Engine turns on the new Rust engine, the one the PC app uses. It is experimental and off by default. If it crashes twice in a row, the phone goes back to the old engine by itself (Android 11 and later).
+
+## Improved (Ubuntu desktop): Device files
+
+- Improved: Opening, downloading and uploading another device's files runs in the Rust engine, several pieces at a time.
+
 # MeshDrop v0.13.3-nightly.20261222.2 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261222.2` · Base: `nightly-0.13.3-nightly.20261222.1`

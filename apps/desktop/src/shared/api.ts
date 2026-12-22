@@ -167,6 +167,8 @@ export interface Settings {
   audioTransport?: 'classic' | 'udp-opus' | 'adpcm' | 'ultra' | 'pcm';
   /** Tag UDP audio packets with DSCP EF (46 / Wi-Fi WMM Voice priority) so routers & Wi-Fi cards prioritize audio. */
   audioQos?: boolean;
+  /** Android: the Rust engine (the desktop's) runs instead of the Java one. */
+  rustEngine?: boolean;
   /** Android: the devices this phone forwards its notifications to. */
   notifyTo?: string[];
 }

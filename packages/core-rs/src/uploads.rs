@@ -25,9 +25,9 @@ pub fn ensure_dir(root: &Path, parts: &[&str]) -> Result<PathBuf> {
     Ok(cur)
 }
 
-fn no_hardlink(e: &std::io::Error) -> bool {
-    // EPERM, ENOTSUP/EOPNOTSUPP, ENOSYS, EMLINK
-    matches!(e.raw_os_error(), Some(1 | 95 | 38 | 31))
+/// No hard links here: EPERM, EACCES (Android's SELinux refuses them to every app), ENOTSUP, ENOSYS, EMLINK.
+pub(crate) fn no_hardlink(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(1 | 13 | 95 | 38 | 31))
 }
 
 /// Moves `part` into `dir` as `base` or the next free "name (n)": never over an existing file.

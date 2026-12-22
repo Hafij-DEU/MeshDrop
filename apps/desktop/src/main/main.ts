@@ -423,7 +423,7 @@ const sendOpts = (x: unknown): { burn?: boolean; print?: boolean; at?: number } 
 const SETTING_TYPES: Record<keyof Settings, 'string' | 'number' | 'boolean' | 'string[]' | 'links' | 'kvm' | null> = {
   alias: 'string', inbox: 'string', port: 'number', discovery: 'boolean', autostart: 'boolean',
   startHidden: 'boolean', closeToTray: 'boolean', clipboardReceive: 'boolean', clipboardSync: 'boolean', notifications: 'boolean',
-  guestMinutes: 'number', remoteFrom: 'string[]', openLinks: 'boolean', shareFiles: 'boolean', phoneNotifications: 'boolean', notifyTo: null,
+  guestMinutes: 'number', remoteFrom: 'string[]', openLinks: 'boolean', shareFiles: 'boolean', phoneNotifications: 'boolean', notifyTo: null, rustEngine: null,
   printFromDevices: 'boolean', sortInbox: 'boolean', sendReceipts: 'boolean', cleanupDays: 'number',
   bluetooth: 'boolean', allBluetooth: 'boolean', deviceLinks: 'links', tetherNoData: 'boolean', btSoundKbps: 'number', audioTransport: 'string', audioQos: 'boolean', kvm: 'kvm',
   webcam: 'kvm', phoneMic: 'kvm', phoneMusic: 'boolean',

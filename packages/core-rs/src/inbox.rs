@@ -331,12 +331,6 @@ fn hash_file(path: &Path, size: u64) -> io::Result<String> {
     Ok(crate::identity::hex(h.finish().as_ref()))
 }
 
-/// `link` failures that mean "this filesystem has no hard links": fall back to rename.
-fn no_hardlink(e: &io::Error) -> bool {
-    // EPERM, ENOTSUP/EOPNOTSUPP, ENOSYS, EXDEV, EMLINK, EACCES (Linux numbers)
-    e.raw_os_error().is_some_and(|n| [1, 95, 38, 18, 31, 13].contains(&n))
-}
-
 impl Inbox {
     pub fn new(root: impl Into<PathBuf>) -> Inbox {
         Inbox { root: root.into(), sink: None, sessions: Mutex::new(HashMap::new()) }
@@ -790,7 +784,7 @@ impl Inbox {
             let linked = match fs::hard_link(&part, &final_path) {
                 Ok(()) => true,
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-                Err(e) if no_hardlink(&e) => {
+                Err(e) if crate::uploads::no_hardlink(&e) || e.raw_os_error() == Some(18) /* EXDEV: also between directories with different quotas */ => {
                     fs::rename(&part, &final_path)?;
                     false
                 }

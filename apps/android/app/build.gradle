@@ -32,8 +32,8 @@ android {
         applicationId 'io.github.hafijbge.meshdrop'
         minSdk 29
         targetSdk 35
-        versionCode 98
-        versionName '0.13.3-nightly.20261214.2'
+        versionCode 99
+        versionName '0.13.3-nightly.20261222.3'
         buildConfigField 'String', 'GDRIVE_CLIENT_ID', "\"${gdClientId.replace('"', '\\"')}\""
         buildConfigField 'String', 'GDRIVE_CLIENT_SECRET', "\"${gdClientSecret.replace('"', '\\"')}\""
     }
@@ -50,6 +50,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            // -PtestApp: a second app beside the installed one, with its own data (for tries on a phone)
+            if (project.hasProperty('testApp')) applicationIdSuffix '.test'
+        }
         release {
             // R8: shrink, optimize and obfuscate code, drop unused resources (keep rules: proguard-rules.pro)
             minifyEnabled true

@@ -1368,5 +1368,8 @@
   "Your PC": "Tu PC",
   "{name} wants to show your SMS": "{name} quiere mostrar tus SMS",
   "{name} wants to show your calls": "{name} quiere mostrar tus llamadas",
-  "Tap to allow it once. No USB debugging needed.": "Toca para permitirlo una vez. No hace falta depuración USB."
+  "Tap to allow it once. No USB debugging needed.": "Toca para permitirlo una vez. No hace falta depuración USB.",
+  "Engine": "Motor",
+  "Use the new Rust engine (experimental)": "Usar el nuevo motor en Rust (experimental)",
+  "The engine of the desktop app. Turn it off if something stops working.": "El motor de la aplicación de escritorio. Desactívalo si algo deja de funcionar."
 }

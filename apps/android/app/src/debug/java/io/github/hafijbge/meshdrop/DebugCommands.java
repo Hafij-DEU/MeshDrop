@@ -19,7 +19,7 @@ import java.util.Map;
 
 /**
  * Debug builds only (src/debug): `adb shell am broadcast -n io.github.hafijbge.meshdrop/.DebugCommands
- * -a io.github.hafijbge.meshdrop.debug.PAIR|SEND|JOIN|STATE …`. Results are appended to
+ * -a io.github.hafijbge.meshdrop.debug.PAIR|SEND|JOIN|CALL|STATE …`. Results are appended to
  * <external files>/debug.log, which the e2e script reads.
  */
 public final class DebugCommands extends BroadcastReceiver {
@@ -50,6 +50,10 @@ public final class DebugCommands extends BroadcastReceiver {
                     Object link = core.controller.state().get("joinLink");
                     if (link == null) throw new IllegalStateException("no meshdrop://join link pending");
                     log(ctx, "join " + core.controller.join((String) link));
+                } else if (a.endsWith(".CALL")) {
+                    // any call the page can make: --es method fsCall --es args '["<id>",{"op":"roots"}]'
+                    Object args = io.github.hafijbge.meshdrop.engine.util.Json.parse(intent.getStringExtra("args"));
+                    log(ctx, "called " + io.github.hafijbge.meshdrop.engine.util.Json.stringify(core.controller.call(intent.getStringExtra("method"), new ArrayList<Object>((List<?>) args))));
                 } else if (a.endsWith(".STATE")) {
                     log(ctx, core.controller.stateJson());
                 }

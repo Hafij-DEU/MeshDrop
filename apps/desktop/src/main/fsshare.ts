@@ -187,8 +187,12 @@ export async function fsCall(send: FsSend, deviceId: string, msg: Record<string,
   const r = await send(deviceId, { kind: 'fs', ...msg }, timeoutMs);
   const body = (r.body ?? {}) as Record<string, unknown>;
   if (r.status === 200) return body;
-  const code = typeof body.error === 'string' ? body.error : '';
-  throw new Error(
+  throw fsRefused(r.status, typeof body.error === 'string' ? body.error : '');
+}
+
+/** What the UI shows when a device says no: its HTTP status and its error code. */
+export function fsRefused(status: number, code: string): Error {
+  return new Error(
     code === 'off'
       ? t('That device does not share its files. Turn on "Let my devices open my files" there.')
       : code === 'not-found'
@@ -197,10 +201,27 @@ export async function fsCall(send: FsSend, deviceId: string, msg: Record<string,
           ? t('Something with that name is already there.')
           : code === 'denied'
             ? t('That device does not allow this.')
-            : r.status === 400 || code === 'bad-message' || code === 'unknown'
+            : status === 400 || code === 'bad-message' || code === 'unknown'
               ? t('Update MeshDrop on that device to open its files.')
-              : t('The device answered {status}.', { status: `${r.status}${code ? ` (${code})` : ''}` }),
+              : t('The device answered {status}.', { status: `${status}${code ? ` (${code})` : ''}` }),
   );
+}
+
+/** The Rust engine copies device files itself (RustEngine.fsDownload / fsUpload). */
+export interface CoreFs {
+  setFsShare(h: (peer: string) => { on: boolean; roots: 'home' }): void;
+  fsDownload(deviceId: string, path: string, dest: string): Promise<void>;
+  fsUpload(deviceId: string, srcPath: string, dir: string): Promise<string>;
+}
+
+/** Runs one of its copies, with a device's refusal in words. */
+export async function coreFs<T>(copy: Promise<T>): Promise<T> {
+  try {
+    return await copy;
+  } catch (e) {
+    const x = e as Error & { data?: { status: number; code: string } };
+    throw x.name === 'FsError' && x.data ? fsRefused(x.data.status, x.data.code) : e;
+  }
 }
 
 /** Copies a file from a paired device to a local path, piece by piece; `progress` gets 0..1. */

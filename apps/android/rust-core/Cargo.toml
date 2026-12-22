@@ -15,10 +15,13 @@ ndk-sys = "0.6"
 sha2 = "0.10"
 hmac = "0.12"
 md-5 = "0.10"
+# MeshDrop's engine, the one the desktop app uses (RustCore.java)
+meshdrop-core = { path = "../../../packages/core-rs", default-features = false, features = ["jni"] }
 
 [profile.release]
 opt-level = 3
 lto = true
 codegen-units = 1
 strip = "symbols"
-panic = "abort"
+# the engine answers a panic as an error instead of ending the app
+panic = "unwind"

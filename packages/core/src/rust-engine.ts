@@ -149,7 +149,9 @@ function unwrap<T>(a: Answer): T {
     const matches = (a.error ?? '').match(/\(([^)]*)\)$/)?.[1]?.split(', ') ?? [];
     throw new UnknownOutboxEntryError(a.data?.query ?? '', (a.data?.reason ?? 'unknown') as 'unknown' | 'ambiguous', matches);
   }
-  throw new Error(a.error);
+  const e = new Error(a.error);
+  if (a.name === 'FsError') Object.assign(e, { name: a.name, data: a.data }); // {status, code}
+  throw e;
 }
 
 /** A request from the core to the app (see core-rs/src/jsbridge.rs). */
@@ -279,6 +281,7 @@ export class RustEngine extends EventEmitter {
   #port: number;
   #lanAddrs: (() => LanAddr[]) | null = null;
   #appHandler: ((peer: string, msg: unknown) => Promise<{ status: number; body: unknown }>) | null = null;
+  #fsShare: ((peer: string) => { on: boolean; roots: 'home' | { name: string; dir: string }[] }) | null = null;
   #streamHandler: StreamHandler | null = null;
   /** The options create() got (the radio, add-ons and seams live here). */
   private opts: EngineOptions = {};
@@ -350,6 +353,7 @@ export class RustEngine extends EventEmitter {
         if (!this.#appHandler) return void reply({ value: { status: 404, body: { error: 'not-found' } } });
         return void reply({ value: await this.#appHandler(q.peer as string, q.msg) });
       }
+      if (q.op === 'fsRoots') return void reply({ value: this.#fsShare?.(q.peer as string) ?? { on: false, roots: null } });
       if (q.op === 'stream') {
         const h = this.#streamHandler;
         if (!h) return void reply({ value: false });
@@ -726,6 +730,25 @@ export class RustEngine extends EventEmitter {
    */
   fsdavStart(o: { dir: string; port: number; window: number; read: number; write: number }): Promise<{ port: number; token: string; url: string }> {
     return this.#async('fsdavStart', o);
+  }
+
+  /**
+   * Device files: the core answers paired devices' `{kind:'fs'}` messages itself and asks `h` only what is
+   * shared ('home': the home folder and the mounted drives). Null: they go to the app handler again.
+   */
+  setFsShare(h: ((peer: string) => { on: boolean; roots: 'home' | { name: string; dir: string }[] }) | null): void {
+    this.#fsShare = h;
+    this.#sync('setFsShare', { on: h !== null });
+  }
+
+  /** Copies a paired device's file to `dest`; an FsError {status, code} when it says no. */
+  async fsDownload(deviceId: string, path: string, dest: string): Promise<void> {
+    await this.#async('fsDownload', { deviceId, path, dest });
+  }
+
+  /** Copies a local file into a folder of a paired device under a free name; the path it got there. */
+  fsUpload(deviceId: string, srcPath: string, dir: string): Promise<string> {
+    return this.#async('fsUpload', { deviceId, items: [{ kind: 'file', srcPath }], dir });
   }
 
   /** Stops the WebDAV bridge. */

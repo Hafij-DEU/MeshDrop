@@ -1368,5 +1368,8 @@
   "Your PC": "PC'niz",
   "{name} wants to show your SMS": "{name} SMS'lerinizi göstermek istiyor",
   "{name} wants to show your calls": "{name} aramalarınızı göstermek istiyor",
-  "Tap to allow it once. No USB debugging needed.": "Bir kez izin vermek için dokunun. USB hata ayıklama gerekmez."
+  "Tap to allow it once. No USB debugging needed.": "Bir kez izin vermek için dokunun. USB hata ayıklama gerekmez.",
+  "Engine": "Motor",
+  "Use the new Rust engine (experimental)": "Yeni Rust motorunu kullan (deneysel)",
+  "The engine of the desktop app. Turn it off if something stops working.": "Masaüstü uygulamasının motoru. Bir şey çalışmazsa kapat."
 }

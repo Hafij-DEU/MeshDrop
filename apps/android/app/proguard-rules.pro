@@ -50,3 +50,8 @@
 -keep class io.github.hafijbge.meshdrop.NativeEngine {
     native <methods>;
 }
+# The core finds this class and its onCore by name.
+-keep class io.github.hafijbge.meshdrop.engine.rust.RustCore {
+    native <methods>;
+    static void onCore(java.lang.String);
+}

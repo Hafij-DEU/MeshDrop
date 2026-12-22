@@ -23,6 +23,13 @@ function atOrBefore(a: string, b: string): boolean {
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.3-nightly.20261222.3',
+    changes: [
+      { page: 'Network', kind: 'new', on: 'phone', text: 'Engine: try the new Rust engine, the one the PC app uses. It is off until you turn it on.' },
+      { page: 'Device files', kind: 'modified', text: 'Copying a device\'s files both ways runs in the Rust engine, several pieces at a time.' },
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261222.2',
     changes: [
       { page: 'Keyboard and mouse', kind: 'modified', text: 'The pointer and keys now travel to the phone from the Rust engine.' },
@@ -511,6 +518,13 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.3-nightly.20261222.3',
+    items: [
+      ['New', 'Phone: Settings › Network › Engine turns on the new Rust engine, the one the PC app uses. It is experimental and off by default; if it crashes twice in a row, the phone goes back to the old engine by itself.'],
+      ['Improved', 'PC: opening, downloading and uploading another device\'s files runs in the Rust engine, several pieces at a time.'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261222.2',
     items: [

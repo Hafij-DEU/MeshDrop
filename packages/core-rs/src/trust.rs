@@ -150,8 +150,15 @@ pub fn write_file_atomic(file: &Path, data: &[u8], no_clobber: bool) -> Result<(
         drop(f);
         fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
         if no_clobber {
-            fs::hard_link(&tmp, file)?;
-            fs::remove_file(&tmp)
+            match fs::hard_link(&tmp, file) {
+                Ok(()) => fs::remove_file(&tmp),
+                // tiny window: the name is checked just before the rename
+                Err(e) if crate::uploads::no_hardlink(&e) => match file.symlink_metadata() {
+                    Ok(_) => Err(std::io::ErrorKind::AlreadyExists.into()),
+                    Err(_) => fs::rename(&tmp, file),
+                },
+                Err(e) => Err(e),
+            }
         } else {
             fs::rename(&tmp, file)
         }

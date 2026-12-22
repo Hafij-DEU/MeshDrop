@@ -531,6 +531,11 @@ export function NetworkPage({ state, run, value, set }: PageProps & { value: S; 
           </select>
         </Row>
       </Group>
+      {state.platform === 'android' && (
+        <Group title={mark('Engine')}>
+          <SettingSwitch k="rustEngine" label={mark('Use the new Rust engine (experimental)')} hint={t('The engine of the desktop app. Turn it off if something stops working.')} value={value} set={set} />
+        </Group>
+      )}
       {window.meshdrop.qrShareSetEnabled && (
         <section className="sgroup" data-find="Share to Xiaomi">
           <div className="sgroup-card sgroup-pad">

@@ -3,13 +3,15 @@ package io.github.hafijbge.meshdrop.engine.app;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
 import static org.junit.Assert.fail;
 
-import io.github.hafijbge.meshdrop.engine.Engine;
+import io.github.hafijbge.meshdrop.engine.MeshEngine;
 import io.github.hafijbge.meshdrop.engine.EngineConfig;
 import io.github.hafijbge.meshdrop.engine.identity.PlainKeyVault;
 import io.github.hafijbge.meshdrop.engine.recv.DirectorySink;
 import io.github.hafijbge.meshdrop.engine.send.PathSource;
+import io.github.hafijbge.meshdrop.engine.rust.RustCore;
 import io.github.hafijbge.meshdrop.engine.send.SendItem;
 import io.github.hafijbge.meshdrop.engine.util.Json;
 import java.io.File;
@@ -27,9 +29,25 @@ import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.junit.runner.RunWith;
+import org.junit.runners.Parameterized;
 
 /** Ports apps/desktop/test/controller.test.ts (the cases that apply without a mesh). */
+@RunWith(Parameterized.class)
 public class AppControllerTest {
+    /** Everything here runs on the Java engine and on the Rust one. */
+    @Parameterized.Parameters(name = "{0}")
+    public static Object[] engines() {
+        return new Object[] {"java", "rust"};
+    }
+
+    private final boolean rust;
+
+    public AppControllerTest(String engine) {
+        rust = engine.equals("rust");
+        assumeTrue("needs the Rust core (cargo build --features jni)", !rust || RustCore.available());
+    }
+
     @Rule public TemporaryFolder tmp = new TemporaryFolder();
     final List<AppController> ctls = new ArrayList<>();
 
@@ -111,6 +129,28 @@ public class AppControllerTest {
             return true;
         }
 
+        volatile File shared;
+        final List<String> asked = Collections.synchronizedList(new ArrayList<>());
+
+        @Override
+        public List<FsShare.Root> fsRoots() {
+            return shared == null ? null : List.of(new FsShare.Root("Phone", shared));
+        }
+
+        @Override
+        public void fsAskPermission(String alias) {
+            asked.add(alias);
+        }
+
+        @Override
+        public String fsPublish(File file, String name) throws java.io.IOException {
+            File to = new File(published, name);
+            Files.copy(file.toPath(), to.toPath());
+            return to.getPath();
+        }
+
+        final File published = new File(System.getProperty("java.io.tmpdir"), "published-" + java.util.UUID.randomUUID());
+
         final List<String> hotspotCalls = Collections.synchronizedList(new ArrayList<>());
         volatile String joinFails;
 
@@ -144,6 +184,10 @@ public class AppControllerTest {
     }
 
     Node make(String alias, Map<String, Object> over) throws Exception {
+        return make(alias, over, rust);
+    }
+
+    Node make(String alias, Map<String, Object> over, boolean rust) throws Exception {
         Node n = new Node();
         n.home = tmp.newFolder();
         n.inbox = new File(n.home, "inbox");
@@ -160,7 +204,7 @@ public class AppControllerTest {
             cfg.port = s.port;
             cfg.alias = s.alias;
             cfg.discovery = s.discovery;
-            return Engine.create(cfg);
+            return MeshEngine.create(cfg, rust);
         });
         ctls.add(n.c);
         n.c.start();
@@ -230,6 +274,59 @@ public class AppControllerTest {
         assertEquals(1, b.p.notes.size());
     }
 
+    private static String http(String method, String url) throws java.io.IOException {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setRequestMethod(method);
+        if (c.getResponseCode() != 200) return String.valueOf(c.getResponseCode());
+        return new String(c.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    }
+
+    /** `a` runs the engine under test, `b` the other one: both ends of the protocol meet. */
+    @Test
+    public void opensAPairedDevicesFiles() throws Exception {
+        boolean other = !rust && RustCore.available();
+        Node a = make("alpha", null), b = make("beta", null, other);
+        pair(a.c, b.c);
+        String bId = selfId(b.c);
+        assertTrue(a.p.published.mkdirs());
+        // b has not allowed it yet: it asks there, and the caller hears why
+        Exception no = org.junit.Assert.assertThrows(Exception.class, () -> a.c.call("fsCall", List.of(bId, Map.of("op", "roots"))));
+        assertTrue(no.getMessage(), no.getMessage().startsWith("Allow MeshDrop to open files on that phone first"));
+        assertEquals(List.of("ay"), b.p.asked);
+        b.p.shared = tmp.newFolder("shared");
+        assertEquals(Map.of("roots", List.of(Map.of("name", "Phone", "path", "/Phone"))), a.c.call("fsCall", List.of(bId, Map.of("op", "roots"))));
+
+        byte[] big = new byte[FsShare.READ * 9 + 99];
+        new java.util.Random(4).nextBytes(big);
+        Files.write(new File(b.p.shared, "big ü.bin").toPath(), big);
+        Files.write(new File(b.p.shared, "empty").toPath(), new byte[0]);
+        String got = (String) a.c.call("fsGet", List.of(bId, "/Phone/big ü.bin"));
+        org.junit.Assert.assertArrayEquals(big, Files.readAllBytes(Path.of(got)));
+        assertEquals(0, Files.size(Path.of((String) a.c.call("fsGet", List.of(bId, "/Phone/empty")))));
+        no = org.junit.Assert.assertThrows(Exception.class, () -> a.c.call("fsGet", List.of(bId, "/Phone/gone")));
+        assertEquals("That file or folder is not there any more.", no.getMessage());
+        assertEquals("no half copies stay", 0, new File(a.home, "fs-get").list().length);
+
+        a.c.call("fsPut", List.of(bId, "/Phone/", List.of(got, a.p.published + "/empty")));
+        org.junit.Assert.assertArrayEquals(big, Files.readAllBytes(new File(b.p.shared, "big ü (2).bin").toPath()));
+        assertEquals(0, new File(b.p.shared, "empty (2)").length());
+        assertEquals("no parts stay", 4, b.p.shared.list().length);
+        a.c.call("fsCall", List.of(bId, Map.of("op", "delete", "path", "/Phone/empty (2)")));
+        assertEquals(3, b.p.shared.list().length);
+
+        // the address for other apps on this phone
+        assertTrue(a.c.fsDavDevices().toString(), a.c.fsDavDevices().containsKey("bee"));
+        String url = (String) a.c.call("fsDavUrl", List.of(bId));
+        assertTrue(url, url.startsWith("http://127.0.0.1:") && url.endsWith("/bee/"));
+        Files.write(new File(b.p.shared, "note.txt").toPath(), "over dav".getBytes(StandardCharsets.UTF_8));
+        assertEquals("over dav", http("GET", url + "Phone/note.txt"));
+        assertEquals("404", http("GET", url + "Phone/nope.txt"));
+
+        b.c.setSettings(Map.of("shareFiles", false));
+        no = org.junit.Assert.assertThrows(Exception.class, () -> a.c.call("fsCall", List.of(bId, Map.of("op", "roots"))));
+        assertTrue(no.getMessage(), no.getMessage().startsWith("That device does not share its files."));
+    }
+
     /** A phone with a camera roll: files in a folder, MediaStore ids 1, 2, 3… */
     static final class CameraPlatform extends FakePlatform {
         final List<File> roll = Collections.synchronizedList(new ArrayList<>());
@@ -278,7 +375,7 @@ public class AppControllerTest {
                 cfg.alias = s.alias;
                 cfg.discovery = false;
                 cfg.guestPort = -1;
-                return Engine.create(cfg);
+                return MeshEngine.create(cfg, rust);
             });
             ctls.add(c);
             c.start();

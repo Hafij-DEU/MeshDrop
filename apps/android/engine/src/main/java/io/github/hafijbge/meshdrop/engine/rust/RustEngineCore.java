@@ -1,8 +1,11 @@
 package io.github.hafijbge.meshdrop.engine.rust;
 
+import io.github.hafijbge.meshdrop.engine.app.FsShare;
 import java.io.Closeable;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -37,6 +40,7 @@ public final class RustEngineCore implements Closeable {
     private volatile AppHandler appHandler;
     private volatile Files files;
     private volatile Files radio;
+    private volatile FsShare.Access fsShare;
     private volatile boolean closed;
 
     private static Thread daemon(Runnable r, String name) {
@@ -81,6 +85,11 @@ public final class RustEngineCore implements Closeable {
 
     void setFiles(Files f) {
         files = f;
+    }
+
+    void setFsShare(FsShare.Access a) throws IOException {
+        fsShare = a;
+        call("setFsShare", RustCore.args("on", a != null));
     }
 
     void setRadio(Files f) {
@@ -132,6 +141,11 @@ public final class RustEngineCore implements Closeable {
                 reply.put("value", h == null ? notFound : h.handle((String) q.get("peer"), q.get("msg")));
             } else if (files != null && (op.startsWith("inbox") || op.startsWith("src") || op.startsWith("sync"))) {
                 reply.put("value", files.answer(op, q));
+            } else if ("fsRoots".equals(op) && fsShare != null) {
+                List<FsShare.Root> roots = fsShare.roots((String) q.get("peer"));
+                List<Object> out = roots == null ? null : new ArrayList<>();
+                if (roots != null) for (FsShare.Root r : roots) out.add(RustCore.args("name", r.name, "dir", r.dir.getPath()));
+                reply.put("value", RustCore.args("on", fsShare.on(), "roots", out));
             } else if (radio != null && op.startsWith("bt")) {
                 reply.put("value", radio.answer(op, q));
             } else throw new IOException("not supported on Android yet: " + op);

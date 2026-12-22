@@ -50,7 +50,7 @@ import javax.net.ssl.SSLSocket;
  * This device's engine on the LAN: receiver server, discovery, manual pairing, sends with an outbox
  * and auto-resume. The Java counterpart of packages/core/src/engine.ts without the mesh (M4b).
  */
-public final class Engine {
+public final class Engine implements MeshEngine {
     private static final int PAIR_TIMEOUT_MS = 5000;
     private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
     private static final int REPROBE_TIMEOUT_MS = 2000;
@@ -170,6 +170,7 @@ public final class Engine {
         return new Engine(cfg, Identity.loadOrCreate(cfg.home, cfg.vault));
     }
 
+    @Override
     public Identity identity() {
         return identity;
     }
@@ -179,23 +180,27 @@ public final class Engine {
     }
 
     /** This device's mesh state, or null if it is in none. */
+    @Override
     public MembershipStore mesh() {
         return mesh;
     }
 
     /** The hub link's state ("idle" without a mesh). */
+    @Override
     public HubClient.State hubState() {
         HubClient h = hub;
         return h == null ? HubClient.State.IDLE : h.state();
     }
 
     /** The verified relay list for this mesh (null: none). */
+    @Override
     public io.github.hafijbge.meshdrop.engine.mesh.Relays.ListView relayList() {
         MembershipStore m = mesh;
         return m == null ? null : relayStore.list(m.anchor, m.list().mesh);
     }
 
     /** "main", "relay" (linked to a relay hub while the main one is away), or null when offline. */
+    @Override
     public String linkedTo() {
         HubClient h = hub;
         MembershipStore m = mesh;
@@ -210,23 +215,28 @@ public final class Engine {
         return h == null ? java.util.Collections.<HubClient.DirectoryEntry>emptyList() : h.directory();
     }
 
+    @Override
     public String alias() {
         return cfg.alias;
     }
 
     /** The bound port once started, else the configured one. */
+    @Override
     public int port() {
         return port;
     }
 
+    @Override
     public boolean started() {
         return server != null;
     }
 
+    @Override
     public void addListener(EngineListener l) {
         listeners.add(l);
     }
 
+    @Override
     public void removeListener(EngineListener l) {
         listeners.remove(l);
     }
@@ -244,6 +254,7 @@ public final class Engine {
 
     // ---- lifecycle ------------------------------------------------------------------------------
 
+    @Override
     public synchronized void start() throws IOException {
         if (server != null) return;
         exec = Executors.newCachedThreadPool(r -> {
@@ -420,6 +431,7 @@ public final class Engine {
      * Redeems a QR invite ("member", or "provisional": the inviter has the hub sign this device in
      * later, and the engine finishes the join by itself once it has).
      */
+    @Override
     public String join(String uri, String alias) throws IOException {
         if (mesh != null) throw new IOException("join: this device is already in a mesh");
         String status = Join.join(identity, uri, alias, cfg.home, trust);
@@ -428,6 +440,7 @@ public final class Engine {
     }
 
     /** True while a provisional join waits for the hub to sign this device in. */
+    @Override
     public boolean joinPending() {
         return mesh == null && Join.pending(cfg.home);
     }
@@ -617,7 +630,14 @@ public final class Engine {
         return b.toString();
     }
 
+    /** The Java engine holds nothing once it has stopped. */
+    @Override
+    public void close() {
+        stop();
+    }
+
     /** Closes the server and discovery; in-flight sends end 'cancelled' and stay in the outbox. Idempotent. */
+    @Override
     public synchronized void stop() {
         MeshServer s = server;
         server = null;
@@ -653,6 +673,7 @@ public final class Engine {
     }
 
     /** After a network change: re-bind discovery on the current interfaces, re-probe manual peers, re-check auto-resume. */
+    @Override
     public void restartNetworking() {
         Discovery d = discovery;
         if (d == null || exec == null) return;
@@ -681,6 +702,7 @@ public final class Engine {
      * down to save battery. Incoming sends, the hub link and LAN discovery keep working as before; a
      * device that shows up, a partner's poke or "Sync now" still sync at once.
      */
+    @Override
     public void setIdle(boolean on) {
         idle = on;
         if (!on) {
@@ -690,6 +712,7 @@ public final class Engine {
         }
     }
 
+    @Override
     public boolean idle() {
         return idle;
     }
@@ -731,6 +754,7 @@ public final class Engine {
         return null;
     }
 
+    @Override
     public List<io.github.hafijbge.meshdrop.engine.sync.SyncState.FolderConfig> syncFolders() {
         return syncState.folders();
     }
@@ -739,6 +763,7 @@ public final class Engine {
      * Adds or changes a synced folder (a path, or on Android a picked folder's URI). `name` matches it
      * with the partners' folders (null/empty: the folder's own name); `previousName` renames that entry.
      */
+    @Override
     public synchronized io.github.hafijbge.meshdrop.engine.sync.SyncState.FolderConfig syncPut(String name, String folder, List<String> partners, String previousName) throws IOException {
         String f = folder == null ? "" : folder.trim();
         if (f.isEmpty()) throw new IllegalArgumentException("Choose a folder.");
@@ -784,6 +809,7 @@ public final class Engine {
     }
 
     /** Stops syncing a folder (its files stay). */
+    @Override
     public synchronized void syncRemove(String name) throws IOException {
         List<io.github.hafijbge.meshdrop.engine.sync.SyncState.FolderConfig> next = new ArrayList<>();
         for (io.github.hafijbge.meshdrop.engine.sync.SyncState.FolderConfig c : syncState.folders()) if (!c.name.equals(name)) next.add(c);
@@ -793,6 +819,7 @@ public final class Engine {
     }
 
     /** {folders:[{name, folder, partners:[{deviceId, alias?, present, syncing, last?}]}]} as the desktop's. */
+    @Override
     public Map<String, Object> syncStatus() {
         Discovery d = discovery;
         List<Object> fs = new ArrayList<>();
@@ -821,6 +848,7 @@ public final class Engine {
     }
 
     /** Runs a round now with every partner on the LAN, for one folder (or null: all), and waits for them. */
+    @Override
     public void syncNow(String name) {
         Discovery d = requireRunning();
         for (io.github.hafijbge.meshdrop.engine.sync.SyncState.FolderConfig c : syncState.folders()) {
@@ -963,6 +991,7 @@ public final class Engine {
      * as a QR code: {url, qrSvg, expiresAt}. The guest can send to this device (after guestAccept) and
      * download what guestShare offers. `ttlMs` > 0 overrides `minutes` (tests).
      */
+    @Override
     public Map<String, Object> guestStart(int minutes, long ttlMs) {
         requireRunning();
         if (guestServer == null) throw new IllegalStateException("Guest links are not available: port " + cfg.guestPort + " is used by another app.");
@@ -984,6 +1013,7 @@ public final class Engine {
     }
 
     /** Ends the guest session: the link stops working, unfinished uploads are deleted, shares are cleared. */
+    @Override
     public void guestEnd() {
         endGuest(true);
     }
@@ -1010,6 +1040,7 @@ public final class Engine {
     }
 
     /** Offers files to the guest; returns the new entries [{id, name, size}]. */
+    @Override
     public List<Map<String, Object>> guestShare(List<io.github.hafijbge.meshdrop.engine.send.Source> sources) throws IOException {
         if (guestBook.current() == null) throw new IllegalStateException("No guest session: show a guest QR code first.");
         List<io.github.hafijbge.meshdrop.engine.guest.GuestServer.SharedFile> added = new ArrayList<>();
@@ -1031,6 +1062,7 @@ public final class Engine {
         return out;
     }
 
+    @Override
     public void guestUnshare(String id) {
         List<io.github.hafijbge.meshdrop.engine.guest.GuestServer.SharedFile> all = new ArrayList<>(guestShared);
         all.removeIf(f -> f.id.equals(id));
@@ -1043,6 +1075,7 @@ public final class Engine {
         return u;
     }
 
+    @Override
     public void guestAccept(String id) throws IOException {
         try {
             uploadsOf(id).accept(id);
@@ -1051,6 +1084,7 @@ public final class Engine {
         }
     }
 
+    @Override
     public void guestReject(String id) {
         try {
             uploadsOf(id).reject(id);
@@ -1060,6 +1094,7 @@ public final class Engine {
     }
 
     /** {active, available, url?, expiresAt?, claimed?, shared:[{id,name,size}], offers:[{id, files, text?}]} */
+    @Override
     public Map<String, Object> guestState() {
         Map<String, Object> m = new LinkedHashMap<>();
         io.github.hafijbge.meshdrop.engine.guest.GuestBook.Current cur = guestBook.current();
@@ -1091,11 +1126,13 @@ public final class Engine {
 
     // ---- receiving ------------------------------------------------------------------------------
 
+    @Override
     public boolean receiving() {
         return accepting;
     }
 
     /** Pauses or resumes receiving: offers get 503 'paused'; the server and discovery keep running. */
+    @Override
     public void setReceiving(boolean on) {
         accepting = on;
     }
@@ -1178,6 +1215,7 @@ public final class Engine {
      * Trusts the device at host:port by the certificate it presents (trust on first use; the other side
      * must pair back). The address is kept in manual-peers.json and re-probed on every start.
      */
+    @Override
     public TrustStore.Device pairManual(String host, int port, String alias) throws IOException {
         return pairManual(host, port, alias, null);
     }
@@ -1199,6 +1237,7 @@ public final class Engine {
      * Looks at the device at host:port without trusting it: its id, its name, and the pairing code to
      * compare with what that device shows (both compute it from the two ids).
      */
+    @Override
     public PairProbe pairProbe(String host, int port) throws IOException {
         Discovery d = requireRunning();
         if (port < 1 || port > 65535) throw new IOException("pair: invalid port " + port);
@@ -1221,6 +1260,7 @@ public final class Engine {
     }
 
     /** The pairing code with a device (the same number that device shows for this one). */
+    @Override
     public String pairingCode(String deviceId) {
         return TrustStore.pairingCode(identity.deviceId(), deviceId);
     }
@@ -1229,6 +1269,7 @@ public final class Engine {
      * Redeems a PC's QR pair link (meshdrop://pair?…): proves the link's secret over TLS pinned to that
      * PC, which then trusts this phone, and trusts the PC in turn. A direct pairing: no mesh.
      */
+    @Override
     public TrustStore.Device pairByLink(String uri, String alias) throws IOException {
         requireRunning();
         io.github.hafijbge.meshdrop.engine.mesh.PairLink link;
@@ -1246,6 +1287,7 @@ public final class Engine {
      * Same, and {@code expectDeviceId} (may be null) is the device whose pairing code the user checked
      * (pairProbe): a different certificate answering now is refused.
      */
+    @Override
     public TrustStore.Device pairManual(String host, int port, String alias, String expectDeviceId) throws IOException {
         Discovery d = requireRunning();
         if (port < 1 || port > 65535) throw new IOException("pair: invalid port " + port);
@@ -1284,6 +1326,7 @@ public final class Engine {
     }
 
     /** Looks for a MeshDrop device at host:port (nearby until paired); a known device that answers may auto-resume. */
+    @Override
     public void addNearby(String host, int port) throws IOException {
         Discovery.PeerInfo p = requireRunning().probe(host, port, PAIR_TIMEOUT_MS);
         maybeAutoResume(p.deviceId);
@@ -1293,6 +1336,7 @@ public final class Engine {
      * Unpairs a manually paired device: no longer trusted, its saved address and unfinished sends are
      * dropped; on the LAN it shows as nearby again (Pair re-pairs it). Mesh members are revoked on the hub.
      */
+    @Override
     public void unpair(String query) throws IOException {
         String id = resolveDeviceId(query);
         MembershipStore m = mesh;
@@ -1312,12 +1356,14 @@ public final class Engine {
         if (changed) syncState.setFolders(fs);
     }
 
+    @Override
     public void forgetPeer(String deviceId) {
         Discovery d = discovery;
         if (d != null) d.forget(deviceId);
     }
 
     /** Mesh members, paired devices (on the LAN, through the hub, or offline) and untrusted LAN peers; never this device. */
+    @Override
     public List<EngineDevice> devices() {
         Discovery d = discovery;
         Map<String, Discovery.PeerInfo> peers = new LinkedHashMap<>();
@@ -1362,6 +1408,7 @@ public final class Engine {
      * Probes every address of this device's /24 networks (or `cidrs`, at most 512 addresses) on the
      * given ports and returns how many devices it found that were not known before.
      */
+    @Override
     public int scanSubnet(List<String> cidrs, List<Integer> ports, int timeoutMs, int concurrency) throws InterruptedException {
         Discovery d = requireRunning();
         List<String> hosts = new ArrayList<>();
@@ -1425,6 +1472,7 @@ public final class Engine {
     // ---- sending --------------------------------------------------------------------------------
 
     /** Resolves a unique prefix (at least 4 hex characters) of a trusted device id. */
+    @Override
     public String resolveDeviceId(String query) {
         String q = query.toLowerCase(java.util.Locale.ROOT);
         if (!PREFIX.matcher(q).matches()) throw new UnknownDevice(query, "invalid");
@@ -1539,6 +1587,7 @@ public final class Engine {
     }
 
     /** Bluetooth turned on or off, or the app may now use it: drops the links and starts them again. */
+    @Override
     public synchronized void restartBluetooth() {
         io.github.hafijbge.meshdrop.engine.bt.BtLinks bl = btLinks;
         btLinks = null;
@@ -1547,29 +1596,34 @@ public final class Engine {
     }
 
     /** The link policy (No Wi-Fi settings): Bluetooth on/off, everything over Bluetooth, per-device mode. */
+    @Override
     public void setLinkPolicy(LinkPolicy p) {
         btPolicy = p;
         io.github.hafijbge.meshdrop.engine.bt.BtLinks bl = btLinks;
         if (bl != null) bl.setPolicy(p);
     }
 
+    @Override
     public LinkPolicy linkPolicy() {
         LinkPolicy p = btPolicy;
         return p != null ? p : cfg.btPolicy;
     }
 
     /** How a device may be reached: "wifi" whenever this engine has no Bluetooth. */
+    @Override
     public String linkMode(String deviceId) {
         io.github.hafijbge.meshdrop.engine.bt.BtLinks bl = btLinks;
         return bl == null ? LinkPolicy.WIFI : bl.mode(deviceId);
     }
 
     /** Whether the device is reached over Bluetooth right now (live sound picks Opus then). May dial. */
+    @Override
     public boolean viaBluetooth(String deviceId) {
         return route(resolveDeviceId(deviceId)).bt;
     }
 
     /** The Bluetooth address last used for a device, or null. */
+    @Override
     public String btAddress(String deviceId) {
         io.github.hafijbge.meshdrop.engine.bt.BtLinks bl = btLinks;
         return bl == null ? null : bl.addressOf(deviceId);
@@ -1580,6 +1634,7 @@ public final class Engine {
      * resolveDeviceId gives it) has not taken yet, or -1 when the stream does not go over a Bluetooth link
      * to it. Cheap enough to ask for every sound frame.
      */
+    @Override
     public long btBacklog(String deviceId, int localPort) {
         io.github.hafijbge.meshdrop.engine.bt.BtLinks bl = btLinks;
         io.github.hafijbge.meshdrop.engine.bt.BtLink l = bl == null ? null : bl.link(deviceId);
@@ -1587,6 +1642,7 @@ public final class Engine {
     }
 
     /** Devices with a Bluetooth link up now. */
+    @Override
     public List<String> btLinked() {
         io.github.hafijbge.meshdrop.engine.bt.BtLinks bl = btLinks;
         return bl == null ? java.util.Collections.<String>emptyList() : bl.linked();
@@ -1641,6 +1697,7 @@ public final class Engine {
     }
 
     /** GET /mesh/v1/stream/<path>: the body as it comes (HTTP/1.0, so it is never chunked). */
+    @Override
     public Stream streamFrom(String deviceId, String path) throws IOException {
         javax.net.ssl.SSLSocket s = streamSocket(deviceId, path);
         try {
@@ -1662,6 +1719,7 @@ public final class Engine {
     }
 
     /** POST /mesh/v1/stream/<path>: what is written to `out` goes as chunks until close(). */
+    @Override
     public Stream streamTo(String deviceId, String path, String contentType) throws IOException {
         javax.net.ssl.SSLSocket s = streamSocket(deviceId, path);
         s.setSoTimeout(0);
@@ -1717,11 +1775,13 @@ public final class Engine {
 
     private volatile MeshServer.AppHandler appHandler;
 
+    @Override
     public void setAppHandler(MeshServer.AppHandler h) {
         appHandler = h;
     }
 
     /** {status, body} of an app message to a paired device: LAN when it is there, else through the hub. */
+    @Override
     public Map<String, Object> appSend(String deviceId, Map<String, Object> msg, int timeoutMs) throws IOException {
         Route r = route(deviceId);
         Sender.Target t = target(deviceId, r);
@@ -1848,6 +1908,7 @@ public final class Engine {
     }
 
     /** Seals the files here and uploads only ciphertext to the hub (or relay hub) this device is linked to. */
+    @Override
     public io.github.hafijbge.meshdrop.engine.links.MemberLinks.Made linkCreate(List<io.github.hafijbge.meshdrop.engine.send.Source> files, String text, long expiresInMs, String password, int maxDownloads) throws IOException {
         if (mesh == null) throw new IOException("Internet links need a mesh with a hub.");
         io.github.hafijbge.meshdrop.engine.links.MemberLinks.Made m = io.github.hafijbge.meshdrop.engine.links.MemberLinks.create(hubTransport(), files, text, expiresInMs, password, maxDownloads);
@@ -1858,6 +1919,7 @@ public final class Engine {
     }
 
     /** This device's links on its hub, each with its full URL (key included) when it was made here. */
+    @Override
     public List<Map<String, Object>> linkList() throws IOException {
         List<Map<String, Object>> out = io.github.hafijbge.meshdrop.engine.links.MemberLinks.list(hubTransport());
         Map<String, Object> urls = memberLinkUrls();
@@ -1865,6 +1927,7 @@ public final class Engine {
         return out;
     }
 
+    @Override
     public void linkRevoke(String id) throws IOException {
         io.github.hafijbge.meshdrop.engine.links.MemberLinks.revoke(hubTransport(), id);
         Map<String, Object> urls = memberLinkUrls();
@@ -1928,21 +1991,25 @@ public final class Engine {
      * `ids` is null ("all"). Bad prefixes throw UnknownDevice before anything is sent. A trusted
      * device that is not present fails 'offline'. Progress and result events carry `tag`.
      */
+    @Override
     public CompletableFuture<List<SendResult>> send(List<String> ids, List<SendItem> items, String tag) {
         return send(ids, items, tag, false);
     }
 
     /** `backup`: a photo backup (the receiver files it in its backup folder). */
+    @Override
     public CompletableFuture<List<SendResult>> send(List<String> ids, List<SendItem> items, String tag, boolean backup) {
         return send(ids, items, tag, backup, false);
     }
 
     /** Copied files or an image: the receiver puts them on its clipboard. */
+    @Override
     public CompletableFuture<List<SendResult>> sendClipboardFiles(List<String> ids, List<SendItem> items, String tag) {
         return send(ids, items, tag, false, true);
     }
 
     /** M11: with burn after reading and/or print on the receiver. */
+    @Override
     public CompletableFuture<List<SendResult>> sendWith(List<String> ids, List<SendItem> items, String tag, boolean burn, boolean print) {
         return send(ids, items, tag, false, false, burn, print);
     }
@@ -2037,11 +2104,13 @@ public final class Engine {
         return f;
     }
 
+    @Override
     public CompletableFuture<List<SendResult>> sendClipboard(List<String> ids, String text, String tag) {
         return send(ids, java.util.Arrays.asList(SendItem.clipboard(text)), tag);
     }
 
     /** Resumes every unfinished send whose device is trusted and present. */
+    @Override
     public CompletableFuture<List<SendResult>> resumePending() {
         requireRunning();
         Sender.Control control = new Sender.Control();
@@ -2068,6 +2137,7 @@ public final class Engine {
         return f;
     }
 
+    @Override
     public List<OutboxItem> listOutbox() {
         List<OutboxItem> out = new ArrayList<>();
         for (Outbox.Entry e : outbox.list()) {
@@ -2078,6 +2148,7 @@ public final class Engine {
     }
 
     /** Drops an unfinished send (unique session id prefix) and tells its receiver to discard it. */
+    @Override
     public boolean removeOutbox(String prefix) throws IOException {
         List<Outbox.Entry> hits = new ArrayList<>();
         for (Outbox.Entry e : outbox.list()) {

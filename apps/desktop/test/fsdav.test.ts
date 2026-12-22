@@ -44,7 +44,7 @@ async function coreBridge(roots: { name: string; dir: string }[], alias: string)
   const b = await mk('bee');
   await a.pairManual('127.0.0.1', b.port, alias);
   await b.pairManual('127.0.0.1', a.port, 'ay');
-  b.setAppHandler(async (_peer, msg) => fsReply(true, roots, msg as Record<string, unknown>));
+  (b as unknown as RustEngine).setFsShare(() => ({ on: true, roots }));
   const dav = new FsDav(async () => { throw new Error('the core must not ask the app'); }, () => [], tmp(), 0, undefined, a as unknown as RustEngine);
   daves.push(dav);
   return dav;

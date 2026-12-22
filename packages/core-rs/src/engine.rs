@@ -670,6 +670,8 @@ pub struct Engine {
     /// Sends requests to the app (`jsbridge::ask`); None: no app answers (app messages get 404).
     requester: Mutex<Option<crate::jsbridge::Emit>>,
     app_on: AtomicBool,
+    /// Device files: the core answers `{kind:'fs'}` messages itself and asks the app only which folders.
+    fs_on: AtomicBool,
     stream_on: AtomicBool,
     /// LAN addresses the app set (its `lanAddrs` option, re-read on start); overrides the options.
     lan_set: RwLock<Option<Vec<Addr>>>,
@@ -747,6 +749,7 @@ impl Engine {
             last_pull: Mutex::new(HashMap::new()),
             requester: Mutex::new(None),
             app_on: AtomicBool::new(false),
+            fs_on: AtomicBool::new(false),
             stream_on: AtomicBool::new(false),
             lan_set: RwLock::new(None),
             idle: AtomicBool::new(false),
@@ -4080,6 +4083,9 @@ impl Engine {
 // ---- app messages and live streams (M10, M10b) ------------------------------------------------
 
 const MAX_STREAM_HEAD: usize = 64 * 1024;
+const FS_PIECE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Pieces of a device file under way at once.
+const FS_WINDOW: usize = 4;
 
 impl Engine {
     /// Where requests to the app go (engine_api sets it).
@@ -4112,7 +4118,127 @@ impl Engine {
         self.stream_on.store(on, Ordering::SeqCst);
     }
 
+    pub fn set_fs_share(&self, on: bool) {
+        self.fs_on.store(on, Ordering::SeqCst);
+    }
+
+    async fn on_fs(&self, ask: &crate::jsbridge::Emit, peer: &str, msg: Value) -> (u16, Value) {
+        // {on, roots: "home" | [{name, dir}] | null: not allowed to share yet}
+        let Ok(v) = crate::jsbridge::ask(ask, json!({ "op": "fsRoots", "peer": peer }), Duration::from_secs(30)).await else { return (500, json!({ "error": "internal" })) };
+        let answer = tokio::task::spawn_blocking(move || {
+            let roots = match &v["roots"] {
+                Value::String(s) if s == "home" => Some(crate::fsshare::home_roots()),
+                Value::Array(a) => Some(a.iter().filter_map(|r| Some(crate::fsshare::Root { name: r["name"].as_str()?.into(), dir: r["dir"].as_str()?.into() })).collect()),
+                _ => None,
+            };
+            crate::fsshare::reply(v["on"] == true, roots.as_deref(), &msg)
+        });
+        answer.await.unwrap_or_else(|_| (500, json!({ "error": "internal" })))
+    }
+
+    /// One device files request to a paired device; an `FsError` {status, code} when it says no.
+    pub async fn fs_call(&self, id: &str, mut msg: Value, timeout: Duration) -> Result<Value> {
+        msg["kind"] = json!("fs");
+        let r = self.app_send(id, &msg, timeout).await?;
+        if r["status"] == 200 {
+            return Ok(r["body"].clone());
+        }
+        let code = r["body"]["error"].as_str().unwrap_or_default();
+        Err(NamedError { name: "FsError", message: format!("the device answered {} {code}", r["status"]), data: json!({ "status": r["status"], "code": code }) }.into())
+    }
+
+    /// Copies a paired device's file to `dest` (through "<dest>.meshdrop-part"), some pieces at a time.
+    pub async fn fs_download(&self, id: &str, vpath: &str, dest: &Path) -> Result<()> {
+        use crate::fsshare::{B64, READ};
+        use base64::Engine as _;
+        use futures_util::StreamExt;
+        use std::os::unix::fs::FileExt;
+        if let Some(d) = dest.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        let mut part = dest.as_os_str().to_os_string();
+        part.push(".meshdrop-part");
+        let part = PathBuf::from(part);
+        let piece = |off: u64| async move {
+            let r = self.fs_call(id, json!({ "op": "read", "path": vpath, "off": off, "len": READ }), FS_PIECE_TIMEOUT).await?;
+            let data = B64.decode(r["data"].as_str().unwrap_or_default())?;
+            Ok::<_, anyhow::Error>((off, data, r["eof"] == true, r["size"].as_u64().unwrap_or(0)))
+        };
+        let run = async {
+            let f = std::fs::File::create(&part)?;
+            let (_, data, mut eof, size) = piece(0).await?;
+            f.write_all_at(&data, 0)?;
+            let mut at = data.len() as u64;
+            if !eof && at == READ {
+                let mut rest = futures_util::stream::iter((1..size.div_ceil(READ)).map(|i| piece(i * READ))).buffered(FS_WINDOW);
+                while let Some(r) = rest.next().await {
+                    let (off, data, end, _) = r?;
+                    if off != at {
+                        break; // the file got shorter: the pieces after it are not its content
+                    }
+                    f.write_all_at(&data, off)?;
+                    at += data.len() as u64;
+                    eof = end;
+                }
+            }
+            // it grew meanwhile, or that device gives smaller pieces
+            while !eof {
+                let (off, data, end, _) = piece(at).await?;
+                f.write_all_at(&data, off)?;
+                at += data.len() as u64;
+                eof = end || data.is_empty();
+            }
+            std::fs::rename(&part, dest)?;
+            Ok(())
+        };
+        let r = run.await;
+        if r.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        r
+    }
+
+    /// Copies a file into a folder of a paired device under a free name; the path it got there.
+    pub async fn fs_upload(&self, id: &str, item: &SendItem, vdir: &str) -> Result<String> {
+        use crate::fsshare::{B64, WRITE};
+        use base64::Engine as _;
+        use futures_util::TryStreamExt;
+        use std::os::unix::fs::FileExt;
+        let (source, name) = match item {
+            SendItem::File(p) => (p.to_string_lossy().into_owned(), p.file_name().unwrap_or_default().to_string_lossy().into_owned()),
+            SendItem::Ref(r) => (r.reference.clone(), r.name.clone()),
+            _ => bail!("pick files, not folders"),
+        };
+        let listed = self.fs_call(id, json!({ "op": "list", "path": vdir }), Duration::from_secs(20)).await?;
+        let taken = listed["entries"].as_array().map(|a| a.iter().filter_map(|e| Some(e["name"].as_str()?.to_string())).collect()).unwrap_or_default();
+        let target = format!("{}/{}", vdir.trim_end_matches('/'), crate::fsshare::free_name(&name, &taken));
+        let opener = self.ref_opener();
+        let (f, size) = sender::open_source(&source, 0, opener.as_deref()).map_err(|_| anyhow!("cannot read {name}"))?;
+        let write = |off: u64| {
+            let (f, target) = (&f, &target);
+            async move {
+                let mut buf = vec![0u8; (size - off).min(WRITE as u64) as usize];
+                f.0.read_exact_at(&mut buf, off).map_err(|_| anyhow!("the file changed while it was read"))?;
+                let done = off + buf.len() as u64 >= size;
+                self.fs_call(id, json!({ "op": "write", "path": target, "off": off, "data": B64.encode(&buf), "done": done }), FS_PIECE_TIMEOUT).await.map(|_| ())
+            }
+        };
+        // the first piece clears what an earlier try left, and the last one puts the file in place
+        let last = size.div_ceil(WRITE as u64).saturating_sub(1);
+        write(0).await?;
+        futures_util::stream::iter((1..last).map(|i| Ok(i * WRITE as u64))).try_for_each_concurrent(FS_WINDOW, write).await?;
+        if last > 0 {
+            write(last * WRITE as u64).await?;
+        }
+        Ok(target)
+    }
+
     async fn on_app(&self, peer: &str, msg: Value) -> (u16, Value) {
+        if msg["kind"] == "fs" && self.fs_on.load(Ordering::SeqCst) {
+            if let Some(ask) = self.requester() {
+                return self.on_fs(&ask, peer, msg).await;
+            }
+        }
         let Some(ask) = self.requester().filter(|_| self.app_on.load(Ordering::SeqCst)) else { return (404, json!({ "error": "not-found" })) };
         match crate::jsbridge::ask(&ask, json!({ "op": "app", "peer": peer, "msg": msg }), Duration::from_secs(120)).await {
             Ok(v) => (v["status"].as_u64().filter(|s| (100..=599).contains(s)).unwrap_or(500) as u16, v.get("body").cloned().unwrap_or(Value::Null)),

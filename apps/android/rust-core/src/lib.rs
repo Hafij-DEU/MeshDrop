@@ -1,3 +1,6 @@
+// The engine's JNI entries (RustCore.call and RustCore.listen) come from this crate.
+extern crate meshdrop_core;
+
 mod media;
 mod pdf;
 mod scrypt;

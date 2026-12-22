@@ -13,6 +13,9 @@ import io.github.hafijbge.meshdrop.engine.EngineDevice;
 import io.github.hafijbge.meshdrop.engine.bt.LinkPolicy;
 import io.github.hafijbge.meshdrop.engine.identity.KeyVault;
 import io.github.hafijbge.meshdrop.engine.recv.DirectorySink;
+import io.github.hafijbge.meshdrop.engine.recv.MeshServer;
+import io.github.hafijbge.meshdrop.engine.util.Json;
+import java.nio.charset.StandardCharsets;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -76,7 +79,7 @@ public class RustEngineTest {
             assertEquals("lan", d.reach);
             assertTrue(d.trusted);
 
-            rust.setAppHandler((peer, msg) -> RustCore.args("status", 200L, "body", RustCore.args("peer", peer, "echo", msg)));
+            rust.setAppHandler((peer, msg) -> new MeshServer.Reply(200, Json.stringify(RustCore.args("peer", peer, "echo", msg)).getBytes(StandardCharsets.UTF_8)));
             Map<String, Object> r = java.appSend(rust.identity().deviceId(), RustCore.args("kind", "hello"), 5000);
             assertEquals(200L, ((Number) r.get("status")).longValue());
             assertEquals(java.identity().deviceId(), ((Map<?, ?>) r.get("body")).get("peer"));

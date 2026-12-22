@@ -46,6 +46,15 @@ public final class FsShare {
         }
     }
 
+    /** What a paired device may open here, asked for each of its requests. */
+    public interface Access {
+        /** Whether this device shares its files at all. */
+        boolean on();
+
+        /** The shared folders for `peer`, or null while this device may not share files yet. */
+        List<Root> roots(String peer);
+    }
+
     private FsShare() {}
 
     private static String[] parts(Object vpath) throws FsException {
@@ -245,7 +254,11 @@ public final class FsShare {
         Map<String, Object> body = r.get("body") instanceof Map ? (Map<String, Object>) r.get("body") : new LinkedHashMap<>();
         long status = st instanceof Number ? ((Number) st).longValue() : 0;
         if (status == 200) return body;
-        String code = body.get("error") instanceof String ? (String) body.get("error") : "";
+        throw refused(status, body.get("error") instanceof String ? (String) body.get("error") : "");
+    }
+
+    /** What the UI shows when a device says no: its HTTP status and its error code. */
+    public static IOException refused(long status, String code) {
         String text;
         switch (code) {
             case "off":
@@ -268,7 +281,7 @@ public final class FsShare {
                         ? "Update MeshDrop on that device to open its files."
                         : "The device answered " + status + (code.isEmpty() ? "" : " (" + code + ")") + ".";
         }
-        throw new IOException(Tr.t(text));
+        return new IOException(Tr.t(text));
     }
 
     /** Copies a paired device's file into `dest` (via "<dest>.meshdrop-part"). */

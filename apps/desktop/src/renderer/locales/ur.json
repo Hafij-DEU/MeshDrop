@@ -1368,5 +1368,8 @@
   "Your PC": "آپ کا PC",
   "{name} wants to show your SMS": "{name} آپ کے SMS دکھانا چاہتا ہے",
   "{name} wants to show your calls": "{name} آپ کی کالز دکھانا چاہتا ہے",
-  "Tap to allow it once. No USB debugging needed.": "ایک بار اجازت دینے کے لیے ٹیپ کریں۔ USB ڈیبگنگ کی ضرورت نہیں۔"
+  "Tap to allow it once. No USB debugging needed.": "ایک بار اجازت دینے کے لیے ٹیپ کریں۔ USB ڈیبگنگ کی ضرورت نہیں۔",
+  "Engine": "انجن",
+  "Use the new Rust engine (experimental)": "نیا Rust انجن استعمال کریں (تجرباتی)",
+  "The engine of the desktop app. Turn it off if something stops working.": "ڈیسک ٹاپ ایپ کا انجن۔ کچھ کام کرنا بند کر دے تو اسے بند کریں۔"
 }

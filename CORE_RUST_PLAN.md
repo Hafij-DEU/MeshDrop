@@ -479,7 +479,26 @@ Each item is done when its vector file passes and a cross-check against the Type
 - **Small pipe buffers (8 KB) for RFCOMM, on the core's side for the desktop too:** a loopback socket holds up to 3.8 MB by default. On a 200 KB/s radio that is about 20 s of file data ahead of live sound. With small buffers a stream starts and ends in about 0.5 s beside a running file.
 - **Tests:** `RustEngineLiveTest`, against Node and Java engines with a faked radio.
 - **Not tested yet:** a real RFCOMM socket and real sound need the phone.
-- **Next:** the app logic (`engine/app`), which needs one interface that both engines fit.
+
+**Status: Phase 7 Android, session 5 (the app logic on either engine; device files).** The app still runs the Java engine.
+- **One interface:** `engine/MeshEngine.java` holds every engine call the app makes. `Engine` and `RustEngine` implement it, `AppController` uses only it, and `MeshEngine.create(cfg, rust)` picks one. A taken port is a `BindException` on both.
+- **Tests:** `AppControllerTest` runs every case on the Java engine and on the Rust one.
+- **Device files moved to the core for both apps** (`core-rs/src/fsshare.rs`, a port of `fsshare.ts` and `FsShare.java`): the core answers `{kind:'fs'}` messages itself and asks the app only which folders are shared (`fsRoots`). `fsDownload` and `fsUpload` copy four pieces at a time. On the desktop, a 10 MB file on loopback took 43 ms, against 132 ms with the TypeScript copy.
+- **WebDAV:** on the Rust engine Android uses the core's `fsdav.rs` (with its read-ahead) and no longer needs `FsDav.java`.
+- **Stricter than before:** an upload piece never goes through a link left at the `.meshdrop-part` name.
+- **Still Java:** `AppController` itself (state, events, actions), settings, history. The desktop's `controller.ts` does the same work, so both are best moved together.
+- **Next:** link the core into the APK behind a switch and test it on a phone. The controller works on both engines now, so this can come before the controller's own move.
+
+**Status: Phase 7 Android, session 6 (the Rust engine in the APK, behind a switch).** The Java engine stays the default.
+- **Library:** `apps/android/rust-core` links `meshdrop-core` (feature `jni`); `libmeshdrop_native.so` grows from 0.35 MB to 8.6 MB. It now unwinds on a panic, so the core can answer it as an error.
+- **Switch:** Settings › Network › Engine, "Use the new Rust engine (experimental)" (`rustEngine`, off by default). It changes the engine while the app runs and keeps the identity, trust and history. After two native crashes in a row (Android 11 and later) the app goes back to the Java engine by itself.
+- **Bluetooth links of the Java engine stay Java** in the app (`RustCore.inJavaEngine()`): only JVM tests mix the two.
+- **Fixed for Android:** SELinux refuses hard links to every app (`EACCES`). `trust.rs` and `uploads.rs` now fall back to a rename, as `inbox.rs` did already.
+- **R8** keeps `RustCore`, its native methods and `onCore`: the core finds them by name.
+- **Tried on a phone** (TECNO LG7n, Android 12, debug build): start, pairing, files and folders both ways with equal SHA-256, device files, app messages, discovery, switching the engine while it runs.
+- **Not tried on a phone:** Bluetooth links, mesh and hub, guests, folder sync on a picked folder, live sound and camera, a long time with the screen off, the signed release build.
+- **To try it:** `gradle -PtestApp :app:assembleDebug` builds `io.github.hafijbge.meshdrop.test`, which installs beside the real app with its own data. `DebugCommands` CALL runs any controller call over adb.
+- **Next:** try the rest of the list on a phone, then make Rust the default.
 
 ---
 
@@ -496,4 +515,4 @@ Each item is done when its vector file passes and a cross-check against the Type
 3. Phase 2 TLS and the receive side.
 
 To start, say:
-> **"Do Phase 7 session 5 in `CORE_RUST_PLAN.md`: the Android app logic"**
+> **"Do Phase 7 session 7 in `CORE_RUST_PLAN.md`: try the Rust engine on a phone, then make it the default"**

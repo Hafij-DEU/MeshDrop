@@ -32,7 +32,7 @@ import { adpcmEncoderFor, adpcmSender } from './adpcm.ts';
 import { streamOpusOverUdp } from './udp-audio.ts';
 import { opusChannels, opusDecoder, opusEncoder, opusLiveBytes, opusType, opusUdpSender } from './opus.ts';
 import { t } from './i18n.ts';
-import { freeLocalName, fsCall, fsDownload, fsReply, fsUpload, homeRoots, type FsSend } from './fsshare.ts';
+import { coreFs, type CoreFs, freeLocalName, fsCall, fsDownload, fsReply, fsUpload, homeRoots, type FsSend } from './fsshare.ts';
 import { type CoreDav, DAV_PORT, FsDav } from './fsdav.ts';
 import { HOTSPOT_HOST_IP, validHotspot, wifiQr, type NetMan } from './netman.ts';
 
@@ -479,6 +479,8 @@ export class AppController extends EventEmitter {
     e.on('event', (ev: EngineEvent) => this.#onEvent(ev));
     e.setAppHandler((peer, msg) => this.#onApp(peer, msg));
     e.setStreamHandler((s) => this.#onStream(s));
+    // the Rust engine answers {kind: 'fs'} messages in its core
+    if ('setFsShare' in e) (e as unknown as CoreFs).setFsShare(() => ({ on: this.#settings.get().shareFiles !== false, roots: 'home' }));
     if (!this.#statusTimer) {
       this.#statusTimer = setInterval(() => void this.#pollStatus(), STATUS_CHECK_MS);
       this.#statusTimer.unref();
@@ -1221,12 +1223,16 @@ export class AppController extends EventEmitter {
   /** Copies a paired device's file here: into `dir` (the inbox when absent) under a free name; the local path. */
   async fsGet(deviceId: string, vpath: string, dir?: string): Promise<string> {
     const name = vpath.split('/').filter(Boolean).pop() ?? 'file';
-    return fsDownload(this.#fsSend, deviceId, vpath, freeLocalName(dir ?? this.#settings.get().inbox, name));
+    const dest = freeLocalName(dir ?? this.#settings.get().inbox, name);
+    if (!('fsDownload' in this.#e)) return fsDownload(this.#fsSend, deviceId, vpath, dest);
+    await coreFs((this.#e as unknown as CoreFs).fsDownload(deviceId, vpath, dest));
+    return dest;
   }
 
   /** Copies local files into a folder of a paired device. */
   async fsPut(deviceId: string, vdir: string, paths: string[]): Promise<void> {
-    for (const p of paths) await fsUpload(this.#fsSend, deviceId, p, vdir);
+    const core = 'fsUpload' in this.#e ? (this.#e as unknown as CoreFs) : null;
+    for (const p of paths) await (core ? coreFs(core.fsUpload(deviceId, p, vdir)) : fsUpload(this.#fsSend, deviceId, p, vdir));
   }
 
   #fsSend: FsSend = (id, msg, ms) => this.#e.appSend(id, msg, ms);

@@ -1368,5 +1368,8 @@
   "Your PC": "আপনার PC",
   "{name} wants to show your SMS": "{name} আপনার SMS দেখাতে চায়",
   "{name} wants to show your calls": "{name} আপনার কল দেখাতে চায়",
-  "Tap to allow it once. No USB debugging needed.": "একবার অনুমতি দিতে ট্যাপ করুন। USB ডিবাগিং লাগবে না।"
+  "Tap to allow it once. No USB debugging needed.": "একবার অনুমতি দিতে ট্যাপ করুন। USB ডিবাগিং লাগবে না।",
+  "Engine": "ইঞ্জিন",
+  "Use the new Rust engine (experimental)": "নতুন Rust ইঞ্জিন ব্যবহার করুন (পরীক্ষামূলক)",
+  "The engine of the desktop app. Turn it off if something stops working.": "ডেস্কটপ অ্যাপের ইঞ্জিন। কিছু কাজ না করলে এটি বন্ধ করুন।"
 }

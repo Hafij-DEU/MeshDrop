@@ -48,6 +48,9 @@ public final class Settings implements Cloneable {
     /** Wi-Fi PC-to-phone audio transport: "classic" (HTTP/PCM) or "udp-opus" (UDP + 96 kbps Opus). */
     public String audioTransport = "classic";
 
+    /** Android: the Rust engine (the desktop's) runs instead of the Java one. */
+    public boolean rustEngine = false;
+
     public static Settings defaults(String alias) {
         Settings s = new Settings();
         s.alias = alias.length() > 64 ? alias.substring(0, 64) : alias;
@@ -92,6 +95,7 @@ public final class Settings implements Cloneable {
         m.put("tetherNoData", tetherNoData);
         m.put("btSoundKbps", (long) btSoundKbps);
         m.put("audioTransport", audioTransport);
+        m.put("rustEngine", rustEngine);
         return m;
     }
 }

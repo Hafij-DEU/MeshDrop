@@ -254,7 +254,7 @@ pub(crate) fn is_ref(path: &str) -> bool {
     !path.starts_with('/') && path.contains("://")
 }
 
-fn open_source(path: &str, flags: i32, opener: Option<&dyn RefOpener>) -> R<(Arc<(File, f64)>, u64)> {
+pub(crate) fn open_source(path: &str, flags: i32, opener: Option<&dyn RefOpener>) -> R<(Arc<(File, f64)>, u64)> {
     let f = if is_ref(path) {
         opener.ok_or_else(|| SendError::Other(format!("cannot open {path} here")))?.open(path)?
     } else {
