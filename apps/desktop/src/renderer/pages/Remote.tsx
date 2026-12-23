@@ -438,7 +438,7 @@ function FindMyDevice({ trusted, run }: { trusted: DeviceView[]; run: Run }) {
   );
 }
 
-export function Remote({ state, run }: { state: AppState; run: Run }) {
+export function Remote({ state, run, noteSettings }: { state: AppState; run: Run; noteSettings: () => void }) {
   const android = state.platform === 'android';
   const trusted = state.devices.filter((d) => d.trusted && d.role !== 'localsend');
   const notes = state.phoneNotes ?? [];
@@ -476,11 +476,16 @@ export function Remote({ state, run }: { state: AppState; run: Run }) {
               <h2>{t('Phone notifications')}</h2>
               {notes.length > 0 && <span className="rcard-badge">{notes.length}</span>}
             </div>
-            {notes.length > 0 && (
-              <button className="link" onClick={() => void run(() => window.meshdrop.noteDismiss())}>
-                {t('Clear all')}
+            <div className="row">
+              {notes.length > 0 && (
+                <button className="link" onClick={() => void run(() => window.meshdrop.noteDismiss())}>
+                  {t('Clear all')}
+                </button>
+              )}
+              <button className="note-action" onClick={noteSettings}>
+                {t('Notification settings')}
               </button>
-            )}
+            </div>
           </div>
           {notes.length === 0 ? (
             <p className="muted">{t('No notifications from your phone right now.')}</p>

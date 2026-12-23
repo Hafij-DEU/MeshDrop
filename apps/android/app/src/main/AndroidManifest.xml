@@ -49,6 +49,11 @@
 
     <queries>
         <package android:name="com.hafij.harborfiles" />
+        <!-- The names of the apps whose notifications go to a PC (NotifyListener); without this Android hides them. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application

@@ -28,6 +28,17 @@ describe('pcAppFor', () => {
     expect(pcAppFor('WhatsApp', apps, { whatsapp: 'com.ktechpit.whatsie' })).toEqual({ id: 'chrome-abc-Default' });
     expect(pcAppFor('Messenger', apps, { whatsapp: 'astra-browser', messenger: 'brave_brave' })).toEqual({ id: 'brave_brave', url: 'https://www.messenger.com/' });
   });
+  it('knows an app by its package name, which older phones send', () => {
+    const apps = [app('chrome-abc-Default', 'WhatsApp Web', '/usr/bin/astra-browser --app-id=abc')];
+    expect(pcAppFor('com.whatsapp.w4b', apps)).toEqual({ id: 'chrome-abc-Default' });
+    expect(pcAppFor('com.whatsapp', apps)).toEqual({ id: 'chrome-abc-Default' });
+    expect(pcAppFor('com.facebook.orca', apps)).toEqual({ url: 'https://www.messenger.com/' });
+    expect(pcAppFor('com.android.settings', apps)).toBeNull();
+  });
+  it('reads the names as phones send them: a no-break space, invisible marks', () => {
+    expect(pcAppFor('WhatsApp\u00a0Business', [])).toEqual({ url: WEB });
+    expect(pcAppFor('\u200eWhatsApp', [])).toEqual({ url: WEB });
+  });
   it('offers the browsers and says which apps the PC has', () => {
     const v = phoneAppsView([app('org.telegram.desktop', 'Telegram Desktop'), app('firefox', 'Firefox', 'firefox', true)]);
     expect(v.browsers).toEqual([{ id: 'firefox', name: 'Firefox' }]);

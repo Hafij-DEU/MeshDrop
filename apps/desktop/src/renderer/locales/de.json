@@ -573,6 +573,7 @@
   "They can move the pointer, type, press media keys, lock, sleep or shut down this PC, and open apps.": "Sie können den Zeiger bewegen, tippen, Medientasten drücken, diesen PC sperren, in den Ruhezustand versetzen oder herunterfahren und Apps öffnen.",
   " Windows does not ask first; windows of apps run as administrator ignore it.": " Windows fragt nicht vorher nach; Fenster von Apps, die als Administrator laufen, ignorieren das.",
   " The first time, GNOME asks you to allow remote interaction.": " Beim ersten Mal fragt GNOME, ob du die Remote-Interaktion zulassen willst.",
+  "Notification settings": "Benachrichtigungseinstellungen",
   "Show notifications from my phones": "Benachrichtigungen von meinen Smartphones anzeigen",
   "Open phone apps in": "Smartphone-Apps öffnen in",
   "What a click on a notification or call of the app opens on this PC": "Was ein Klick auf eine Benachrichtigung oder einen Anruf der App auf diesem PC öffnet",

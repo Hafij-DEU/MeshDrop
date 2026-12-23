@@ -3,7 +3,9 @@
 ## Notifications on the PC
 
 - New: choose per app what a click on its notification or call opens on the PC: WhatsApp in one browser, Messenger in another. Automatic uses the installed app, else your default browser. In Settings, Notifications, Open phone apps in (Linux).
-- Fixed: a click on a notification often did nothing. A click on a WhatsApp notification from your phone, a missed call included, opens WhatsApp on the PC.
+- New: a Notification settings button next to the list of phone notifications.
+- Fixed: a click on a notification often did nothing. A click on a WhatsApp notification or call from your phone, a missed call included, opens WhatsApp on the PC.
+- Fixed: notifications from the phone show the app's name (WhatsApp Business), not its internal one (com.whatsapp.w4b).
 
 **All changes, build by build:** [CHANGELOG.md](https://github.com/Hafij-DEU/MeshDrop/blob/v0.13.6/CHANGELOG.md) · [v0.13.5...v0.13.6](https://github.com/Hafij-DEU/MeshDrop/compare/v0.13.5...v0.13.6)
 

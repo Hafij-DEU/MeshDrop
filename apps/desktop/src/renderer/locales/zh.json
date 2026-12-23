@@ -573,6 +573,7 @@
   "They can move the pointer, type, press media keys, lock, sleep or shut down this PC, and open apps.": "它们可以移动指针、输入文字、按媒体键、锁定、睡眠或关闭这台电脑，并打开应用。",
   " Windows does not ask first; windows of apps run as administrator ignore it.": " Windows 不会事先询问；以管理员身份运行的应用窗口会忽略此操作。",
   " The first time, GNOME asks you to allow remote interaction.": " 首次使用时，GNOME 会要求你允许远程交互。",
+  "Notification settings": "通知设置",
   "Show notifications from my phones": "显示来自我的手机的通知",
   "Open phone apps in": "手机应用打开方式",
   "What a click on a notification or call of the app opens on this PC": "点击该应用的通知或来电时在此电脑上打开的内容",

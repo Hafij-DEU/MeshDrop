@@ -574,7 +574,9 @@ const releases = [
     features: [],
     items: [
       ['New', "Choose per app what a click on its notification or call opens on the PC: WhatsApp in one browser, Messenger in another. Automatic uses the installed app, else your default browser. In Settings, Notifications, Open phone apps in (Linux)."],
-      ['Fixed', 'A click on a notification often did nothing. A click on a WhatsApp notification from your phone, a missed call included, opens WhatsApp on the PC.'],
+      ['New', 'A Notification settings button next to the list of phone notifications.'],
+      ['Fixed', 'A click on a notification often did nothing. A click on a WhatsApp notification or call from your phone, a missed call included, opens WhatsApp on the PC.'],
+      ['Fixed', 'Notifications from the phone show the app’s name (WhatsApp Business), not its internal one (com.whatsapp.w4b).'],
     ],
   },
   {

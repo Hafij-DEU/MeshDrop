@@ -573,6 +573,7 @@
   "They can move the pointer, type, press media keys, lock, sleep or shut down this PC, and open apps.": "তারা পয়েন্টার সরাতে, টাইপ করতে, মিডিয়া কি চাপতে, এই পিসি লক, স্লিপ বা বন্ধ করতে এবং অ্যাপ খুলতে পারে।",
   " Windows does not ask first; windows of apps run as administrator ignore it.": " Windows আগে জিজ্ঞেস করে না; অ্যাডমিনিস্ট্রেটর হিসেবে চলা অ্যাপের উইন্ডো এটি উপেক্ষা করে।",
   " The first time, GNOME asks you to allow remote interaction.": " প্রথমবার GNOME আপনাকে রিমোট ইন্টারঅ্যাকশনের অনুমতি দিতে বলে।",
+  "Notification settings": "বিজ্ঞপ্তির সেটিংস",
   "Show notifications from my phones": "আমার ফোনগুলোর বিজ্ঞপ্তি দেখান",
   "Open phone apps in": "ফোনের অ্যাপ যেখানে খুলবে",
   "What a click on a notification or call of the app opens on this PC": "অ্যাপটির বিজ্ঞপ্তি বা কলে ক্লিক করলে এই পিসিতে যা খুলবে",

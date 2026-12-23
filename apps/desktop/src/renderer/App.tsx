@@ -342,7 +342,7 @@ function SubPage({
       ) : sub === 'Calls' ? (
         <Calls state={state} run={run} />
       ) : sub === 'Remote' ? (
-        <Remote state={state} run={run} />
+        <Remote state={state} run={run} noteSettings={() => go('Notifications')} />
       ) : sub === 'Keyboard and mouse' ? (
         <KvmPage state={state} run={run} />
       ) : sub === 'Android Desk' ? (

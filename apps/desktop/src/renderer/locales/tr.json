@@ -573,6 +573,7 @@
   "They can move the pointer, type, press media keys, lock, sleep or shut down this PC, and open apps.": "İşaretçiyi hareket ettirebilir, yazabilir, medya tuşlarına basabilir, bu PC'yi kilitleyebilir, uyutabilir veya kapatabilir ve uygulamaları açabilir.",
   " Windows does not ask first; windows of apps run as administrator ignore it.": " Windows önce sormaz; yönetici olarak çalışan uygulamaların pencereleri bunu yok sayar.",
   " The first time, GNOME asks you to allow remote interaction.": " GNOME ilk seferde uzaktan etkileşime izin vermenizi ister.",
+  "Notification settings": "Bildirim ayarları",
   "Show notifications from my phones": "Telefonlarımdan gelen bildirimleri göster",
   "Open phone apps in": "Telefon uygulamalarını şurada aç",
   "What a click on a notification or call of the app opens on this PC": "Uygulamanın bildirimine veya aramasına tıklayınca bu bilgisayarda açılan",

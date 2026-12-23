@@ -3,13 +3,16 @@
 
 import type { PhoneAppsView } from '../shared/api.ts';
 
-/** Phone apps that work on a PC with the same account, and their web pages. */
-const ON_PC: readonly { key: string; name: string; url: string }[] = [
-  { key: 'whatsapp', name: 'WhatsApp', url: 'https://web.whatsapp.com/' },
-  { key: 'telegram', name: 'Telegram', url: 'https://web.telegram.org/a/' },
-  { key: 'messenger', name: 'Messenger', url: 'https://www.messenger.com/' },
-  { key: 'instagram', name: 'Instagram', url: 'https://www.instagram.com/' },
-  { key: 'discord', name: 'Discord', url: 'https://discord.com/app' },
+/**
+ * Phone apps that work on a PC with the same account, and their web pages. `ids`: their Android package names, which a
+ * phone sends instead of the name when Android hides the app from MeshDrop (phones before 0.13.6).
+ */
+const ON_PC: readonly { key: string; name: string; url: string; ids: readonly string[] }[] = [
+  { key: 'whatsapp', name: 'WhatsApp', url: 'https://web.whatsapp.com/', ids: ['com.whatsapp', 'com.whatsapp.w4b'] },
+  { key: 'telegram', name: 'Telegram', url: 'https://web.telegram.org/a/', ids: ['org.telegram.messenger', 'org.telegram.messenger.web'] },
+  { key: 'messenger', name: 'Messenger', url: 'https://www.messenger.com/', ids: ['com.facebook.orca'] },
+  { key: 'instagram', name: 'Instagram', url: 'https://www.instagram.com/', ids: ['com.instagram.android'] },
+  { key: 'discord', name: 'Discord', url: 'https://discord.com/app', ids: ['com.discord'] },
 ];
 
 /** An installed app: its .desktop id, name and Exec line, and whether it is a web browser. */
@@ -26,17 +29,20 @@ function program(exec: string): string {
   return name === 'flatpak' ? (words.find((w, i) => i > 1 && /^[\w-]+(\.[\w-]+)+$/.test(w)) ?? name) : name;
 }
 
+/** For comparing app names: WhatsApp Business has a no-break space in its name, and names may hold invisible marks. */
+const plain = (name: string) => name.replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
 const named = (key: string, installed: readonly InstalledApp[]) =>
-  installed.filter((a) => [key, `${key} web`, `${key} desktop`, `${key} business`].includes(a.name.trim().toLowerCase()));
+  installed.filter((a) => [key, `${key} web`, `${key} desktop`, `${key} business`].includes(plain(a.name)));
 
 /**
- * What a click on a notification of the phone app `label` opens on this PC; null: nothing of that app.
+ * What a click on a notification of the phone app `label` (its name or package name) opens on this PC; null: nothing of that app.
  * `browsers` holds the browser chosen per app. With one: the app's shortcut made by that browser, else its page there.
  * Without, or when that browser is gone: the installed app of the same name, else its page in the default browser.
  */
 export function pcAppFor(label: string, installed: readonly InstalledApp[], browsers: Readonly<Record<string, string>> = {}): PcApp | null {
-  const name = label.trim().toLowerCase().replace(/^whatsapp business$/, 'whatsapp');
-  const app = ON_PC.find((a) => a.key === name);
+  const name = plain(label).replace(/^whatsapp business$/, 'whatsapp');
+  const app = ON_PC.find((a) => a.key === name || a.ids.includes(name));
   if (!app) return null;
   const same = named(app.key, installed);
   const browser = installed.find((a) => a.browser && a.id === browsers[app.key]);
