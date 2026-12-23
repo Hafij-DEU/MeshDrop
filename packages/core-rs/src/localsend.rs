@@ -472,7 +472,7 @@ impl LocalSendReceiver {
         let cfg = crate::tls::localsend_server_config(id)?;
         let acceptor = tokio_rustls::TlsAcceptor::from(cfg);
         loop {
-            let (tcp, addr) = listener.accept().await?;
+            let (tcp, addr) = crate::os::accept(&listener).await;
             let (acceptor, rx) = (acceptor.clone(), self.clone());
             tokio::spawn(async move {
                 let Ok(Ok(tls)) = tokio::time::timeout(crate::tls::DEFAULT_CONNECT_TIMEOUT, acceptor.accept(tcp)).await else { return };

@@ -119,7 +119,9 @@ export interface GDriveTransfer {
   updateDriveFileId?: string;
 }
 
+/** As the core writes it (packages/core-rs/src/os.rs `signature`): Windows has no change time alike in both. */
 function sourceSignature(info: Stats): string {
+  if (process.platform === 'win32') return [info.ino, info.size, info.mtimeMs].join(':');
   return [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs].join(':');
 }
 

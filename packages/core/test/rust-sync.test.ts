@@ -119,7 +119,7 @@ function tree(root: string): Record<string, string> {
       if (n.isDirectory()) walk(p);
       else {
         const b = readFileSync(p);
-        out[relative(root, p)] = b.length > 64 ? `${b.length} bytes` : b.toString('utf8');
+        out[relative(root, p).replaceAll('\\', '/')] = b.length > 64 ? `${b.length} bytes` : b.toString('utf8');
       }
     }
   };

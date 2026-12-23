@@ -771,6 +771,8 @@ impl ExecRunner {
         if let Some(p) = &self.path {
             c.env("PATH", p);
         }
+        #[cfg(windows)]
+        c.creation_flags(0x0800_0000); // no console window
         c
     }
 }
@@ -940,8 +942,11 @@ fn signal(pid: u32, sig: i32) {
     unsafe {
         kill(pid as i32, sig);
     }
-    #[cfg(not(unix))]
-    let _ = (pid, sig);
+    #[cfg(windows)]
+    {
+        let _ = sig; // Windows has one way to end a program without a window
+        crate::os::end_process(pid);
+    }
 }
 
 #[derive(Default)]
@@ -1476,10 +1481,7 @@ impl ReachManager {
             .with_cert_resolver(Arc::new(Resolver(certs.clone())));
         cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(cfg));
-        let listener = match tokio::net::TcpListener::bind(("::", port)).await {
-            Ok(l) => l,
-            Err(_) => tokio::net::TcpListener::bind(("0.0.0.0", port)).await?,
-        };
+        let listener = crate::os::listen_everywhere(port).await?;
         let bound = listener.local_addr()?.port();
         let (stop, mut stopped) = tokio::sync::watch::channel(false);
         let handler = self.e.attach_public.clone();

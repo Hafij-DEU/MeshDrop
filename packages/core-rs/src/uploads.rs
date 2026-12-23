@@ -25,10 +25,7 @@ pub fn ensure_dir(root: &Path, parts: &[&str]) -> Result<PathBuf> {
     Ok(cur)
 }
 
-/// No hard links here: EPERM, EACCES (Android's SELinux refuses them to every app), ENOTSUP, ENOSYS, EMLINK.
-pub(crate) fn no_hardlink(e: &std::io::Error) -> bool {
-    matches!(e.raw_os_error(), Some(1 | 13 | 95 | 38 | 31))
-}
+pub(crate) use crate::os::no_hardlink;
 
 /// Moves `part` into `dir` as `base` or the next free "name (n)": never over an existing file.
 pub fn land(part: &Path, dir: &Path, base: &str) -> Result<PathBuf> {
@@ -40,7 +37,7 @@ pub fn land(part: &Path, dir: &Path, base: &str) -> Result<PathBuf> {
                 return Ok(dest);
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue, // lost a race for this name
-            Err(e) if e.raw_os_error() == Some(18) => {
+            Err(e) if crate::os::other_drive(&e) => {
                 // EXDEV: copy without replacing
                 let mut src = std::fs::File::open(part)?;
                 let mut out = match std::fs::OpenOptions::new().write(true).create_new(true).open(&dest) {

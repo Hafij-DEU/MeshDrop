@@ -193,6 +193,13 @@ fn iso(ms: f64) -> String {
 }
 
 /// Local wall-clock parts of a time in ms: (year, month, day, hour, minute, second).
+#[cfg(windows)]
+fn local(ms: f64) -> (i64, u32, u32, u32, u32, u32) {
+    let (y, mo, d, h, mi, se) = meshdrop_core::os::local_parts(ms.max(0.0) as u64).unwrap_or((1970, 1, 1, 0, 0, 0));
+    (y as i64, mo as u32, d as u32, h as u32, mi as u32, se as u32)
+}
+
+#[cfg(unix)]
 fn local(ms: f64) -> (i64, u32, u32, u32, u32, u32) {
     let t = (ms / 1000.0).floor() as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
@@ -221,8 +228,12 @@ fn qr(text: &str) -> String {
 }
 
 fn is_tty(fd: i32) -> bool {
-    // SAFETY: isatty only inspects the descriptor.
-    unsafe { libc::isatty(fd) == 1 }
+    use std::io::IsTerminal;
+    match fd {
+        0 => std::io::stdin().is_terminal(),
+        1 => std::io::stdout().is_terminal(),
+        _ => std::io::stderr().is_terminal(),
+    }
 }
 
 // ---- options, as node:util parseArgs (strict) reads them ----
@@ -437,11 +448,18 @@ struct Signals {
 
 impl Signals {
     fn install(e: &Eng) -> Signals {
+        #[cfg(unix)]
         use tokio::signal::unix::{signal, SignalKind};
+        #[cfg(windows)]
+        use tokio::signal::windows::{ctrl_break, ctrl_c};
         let (tx, rx) = tokio::sync::watch::channel(None);
         let e = e.clone();
         let task = tokio::spawn(async move {
-            let (Ok(mut int), Ok(mut term)) = (signal(SignalKind::interrupt()), signal(SignalKind::terminate())) else { return };
+            #[cfg(unix)]
+            let both = (signal(SignalKind::interrupt()), signal(SignalKind::terminate()));
+            #[cfg(windows)]
+            let both = (ctrl_c(), ctrl_break());
+            let (Ok(mut int), Ok(mut term)) = both else { return };
             let mut first = true;
             loop {
                 let name = tokio::select! {
@@ -486,8 +504,7 @@ fn listener(home: &str) -> Option<(i64, u16)> {
     let j: Value = serde_json::from_str(&std::fs::read_to_string(Path::new(home).join("listen.pid")).ok()?).ok()?;
     let pid = j.get("pid")?.as_i64().filter(|p| *p > 0)?;
     let port = j.get("port")?.as_u64()?;
-    // SAFETY: signal 0 only checks that the process exists.
-    if unsafe { libc::kill(pid as libc::pid_t, 0) } != 0 {
+    if !meshdrop_core::os::is_running(pid as u32) {
         return None;
     }
     Some((pid, port as u16))
@@ -530,19 +547,10 @@ fn read_passphrase(file: Option<&str>, confirm: bool) -> R<String> {
     }
     let ask = |q: &str| -> String {
         eprint!("{q}");
-        // SAFETY: termios calls on stdin only; echo is restored before returning.
-        let mut t: libc::termios = unsafe { std::mem::zeroed() };
-        let saved = unsafe { libc::tcgetattr(0, &mut t) } == 0;
-        let old = t;
-        if saved {
-            t.c_lflag &= !libc::ECHO;
-            unsafe { libc::tcsetattr(0, libc::TCSANOW, &t) };
-        }
+        let shown = meshdrop_core::os::hide_typing();
         let mut line = String::new();
         let _ = std::io::stdin().lock().read_line(&mut line);
-        if saved {
-            unsafe { libc::tcsetattr(0, libc::TCSANOW, &old) };
-        }
+        drop(shown);
         eprintln!();
         line.trim_end_matches(['\n', '\r']).to_string()
     };
@@ -730,7 +738,7 @@ async fn cmd_listen(base: &Value, args: &[String]) -> R<i32> {
 }
 
 fn write_private(p: &Path, data: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
+    use meshdrop_core::os::OpenOptionsExt;
     let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(p)?;
     f.write_all(data)
 }
@@ -1084,7 +1092,7 @@ async fn cmd_hub(base: &Value, args: &[String], o: &Opts) -> R<i32> {
             let e = Eng::create(base)?;
             let pass = read_passphrase(pass_file, true)?;
             let text = e.call("exportRecovery", json!({ "passphrase": pass })).await?;
-            use std::os::unix::fs::OpenOptionsExt;
+            use meshdrop_core::os::OpenOptionsExt;
             let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&rest[0])?;
             f.write_all(text.as_str().unwrap_or_default().as_bytes())?;
             out(&format!("saved {}; keep it and the passphrase safe: together they control the mesh", printable(&rest[0])));

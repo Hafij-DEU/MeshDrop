@@ -82,6 +82,13 @@ win:
   icon: build/icon.png
   executableName: MeshDrop
   extraResources:
+    # the Rust engine and command line for Windows (scripts/build-core-win.sh, or build-win.ps1 on Windows);
+    # without them the installed app runs the TypeScript engine
+    - from: build/core-win
+      to: core
+      filter:
+        - meshdrop_core.node
+        - meshdrop.exe
     - from: build/meshdrop-input.ps1
       to: meshdrop-input.ps1
     - from: build/meshdrop-path.ps1

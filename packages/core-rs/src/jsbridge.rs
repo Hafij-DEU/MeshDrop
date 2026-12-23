@@ -38,7 +38,8 @@ fn bridge() -> &'static Bridge {
         let port = std.local_addr().map(|a| a.port()).unwrap_or(0);
         crate::runtime().spawn(async move {
             let Ok(l) = tokio::net::TcpListener::from_std(std) else { return };
-            while let Ok((mut s, _)) = l.accept().await {
+            loop {
+                let (mut s, _) = crate::os::accept(&l).await;
                 tokio::spawn(async move {
                     let _ = s.set_nodelay(true);
                     // the token line, read byte by byte so nothing after it is consumed

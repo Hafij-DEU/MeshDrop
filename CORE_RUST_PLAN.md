@@ -524,6 +524,13 @@ Each item is done when its vector file passes and a cross-check against the Type
   - `measure`, `runnable`, `page` and `watchFind`: the size of a send, files that would start a program, a page to go on with, and the watch party with a code.
   - One change on Android: a bad phone number is refused before the app looks at its permissions.
   - The checks in TypeScript and Java stay as the fallback, for when the other engine is chosen.
+- **Windows:** the core and the command line compile for Windows (`x86_64-pc-windows-gnu`, `apps/desktop/scripts/build-core-win.sh`).
+  - `packages/core-rs/src/os.rs` holds what differs between Linux/Android and Windows: reading at a place, file ids, private files, links, everyday paths, error numbers, local time, processes and hidden typing. The rest of the core has no Windows code apart from a few lines.
+  - The Node-API functions are looked up in the running program, whatever its name is (`MeshDrop.exe` or `node.exe`).
+  - The installer packs `resources\core\` when `apps/desktop/build/core-win/` is there; without it, or when the addon does not load, the TypeScript engine runs as before.
+  - Not in the core on Windows: the shared mouse and keyboard, Android Desk and what else needs `meshdrop-helper`. They were Linux only before.
+  - Listeners ask for IPv4 and IPv6 together (`os::listen_everywhere`), since Windows keeps a `[::]` socket to IPv6, and go on after a client that hangs up too soon (`os::accept`).
+  - **Tried in Wine 10 on Linux, not on Windows itself yet.** There the engine tests give what they give on Linux, apart from six that need `openssl` or Unix signals. The Windows and Linux command lines sent a folder to each other in both directions, and the installed app received one. What Wine cannot show and what to do on Windows 11: `docs/windows.md`.
 - **Stays TypeScript or Java:** what only the app can do: windows, notices, the clipboard, permissions, the camera and sound streams, hotspots, Bluetooth, and starting the engine.
 - **Not tried:** the Rust Drive code with a real Google account, and Share to Xiaomi with a real Xiaomi phone. Both were tested against servers on the same computer. Android Desk's windows in Rust were tried with a real tablet (Android 16, over Wi-Fi).
 

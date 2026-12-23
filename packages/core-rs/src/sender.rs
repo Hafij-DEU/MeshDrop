@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::ErrorKind;
-use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
+use crate::os::{mtime_ms, FileExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -251,14 +251,14 @@ pub trait RefOpener: Send + Sync {
 
 /// A source that is a reference ("content://…") and not a path.
 pub(crate) fn is_ref(path: &str) -> bool {
-    !path.starts_with('/') && path.contains("://")
+    !Path::new(path).is_absolute() && path.contains("://")
 }
 
-pub(crate) fn open_source(path: &str, flags: i32, opener: Option<&dyn RefOpener>) -> R<(Arc<(File, f64)>, u64)> {
+pub(crate) fn open_source(path: &str, follow: bool, opener: Option<&dyn RefOpener>) -> R<(Arc<(File, f64)>, u64)> {
     let f = if is_ref(path) {
         opener.ok_or_else(|| SendError::Other(format!("cannot open {path} here")))?.open(path)?
     } else {
-        let f = fs::OpenOptions::new().read(true).custom_flags(flags).open(path)?;
+        let f = if follow { File::open(path)? } else { crate::os::open_nofollow(fs::OpenOptions::new().read(true), Path::new(path))? };
         let mtime = mtime_ms(&f.metadata()?);
         Arc::new((f, mtime))
     };
@@ -341,15 +341,9 @@ fn mime_of(name: &str) -> &'static str {
     }
 }
 
-/// `stat.mtimeMs` as Node computes it.
-fn mtime_ms(m: &fs::Metadata) -> f64 {
-    m.mtime() as f64 * 1e3 + m.mtime_nsec() as f64 / 1e6
-}
-
 /// Whole-file SHA-256 plus one per chunk, failing if the file changes while read.
 fn hash_source(path: &str, follow: bool, cancel: Option<&AtomicBool>, opener: Option<&dyn RefOpener>) -> R<(String, Vec<String>, u64, f64)> {
-    // O_NOFOLLOW from libc: its value differs on arm64
-    let (opened, size) = open_source(path, if follow { 0 } else { libc::O_NOFOLLOW }, opener)?;
+    let (opened, size) = open_source(path, follow, opener)?;
     let (f, mtime) = (&opened.0, opened.1);
     let mut whole = Sha::new(&SHA256);
     let mut part = Sha::new(&SHA256);
@@ -887,7 +881,7 @@ fn check_sources(sources: &[Source], opener: Option<&dyn RefOpener>) -> R<()> {
 /// Opens a source, failing with `SourceChanged` when it is gone or not what was hashed.
 fn unchanged(s: &Source, opener: Option<&dyn RefOpener>) -> R<Arc<(File, f64)>> {
     let changed = || SendError::SourceChanged(s.path.clone());
-    let (f, len) = open_source(&s.path, 0, opener).map_err(|_| changed())?;
+    let (f, len) = open_source(&s.path, true, opener).map_err(|_| changed())?;
     if len != s.size || !same_mtime(s.mtime_ms, f.1) {
         return Err(changed());
     }

@@ -457,7 +457,7 @@ describe.skipIf(!have)('mesh state and root key: files shared by both engines', 
     expect(rust('membersInit', { home: rsHome, anchorPem, json: JSON.stringify(s1) })).toBe(1);
     for (const f of ['mesh/anchor.pem', 'mesh/membership.json']) {
       expect(readFileSync(join(rsHome, f), 'utf8')).toBe(readFileSync(join(tsHome, f), 'utf8'));
-      expect(stat3(join(rsHome, f)).mode & 0o777).toBe(0o600);
+      if (process.platform !== 'win32') expect(stat3(join(rsHome, f)).mode & 0o777).toBe(0o600);
     }
     expect(rust<{ version: number }>('membersLoad', { home: tsHome }).version).toBe(1);
     expect((await TsMembers.load(rsHome))!.list().version).toBe(1);
@@ -506,7 +506,7 @@ describe.skipIf(!have)('mesh state and root key: files shared by both engines', 
     const rsHome = tmp();
     const made = rust<{ had: boolean; point: string }>('rootKey', { home: rsHome });
     expect(made.had).toBe(false);
-    expect(stat3(join(rsHome, 'hub/root-key.pem')).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect(stat3(join(rsHome, 'hub/root-key.pem')).mode & 0o777).toBe(0o600);
     expect(point(await tsRootKey(rsHome))).toBe(made.point);
     // saving never replaces a key
     const der = k.export({ type: 'pkcs8', format: 'der' }).toString('hex');

@@ -66,7 +66,7 @@ pub(crate) fn scan(root: &Path, hidden: bool) -> (Vec<Found>, bool) {
                 } else if kind.is_file() {
                     let (path, m) = (e.path(), e.metadata()?);
                     let ms = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
-                    let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().into_owned();
+                    let rel = crate::os::slashed(path.strip_prefix(root).unwrap_or(&path));
                     found.push(Found { path, rel, size: m.len(), signature: format!("{}:{ms}", m.len()) });
                 }
                 Ok(())
@@ -460,7 +460,6 @@ pub async fn call(m: &str, a: &Value) -> Option<Result<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn asks_before_many_deletes() {
@@ -479,8 +478,10 @@ mod tests {
         assert_eq!((numbered("a.txt", false, |n| l.contains_key(n)), numbered("x", false, |n| l.contains_key(n)), numbered(".env", false, |n| l.contains_key(n)), numbered("a.tar.gz", false, |n| l.contains_key(n))), ("a (3).txt".into(), "x (3)".into(), ".env (2)".into(), "a.tar (2).gz".into()));
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_unreadable_folder_makes_the_scan_incomplete() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("md-sync-{}", std::process::id()));
         fs::create_dir_all(dir.join("in/deep")).unwrap();
         for f in ["a", ".hidden", "in/deep/b"] {

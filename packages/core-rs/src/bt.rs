@@ -560,7 +560,8 @@ impl BtLink {
             let me = self.clone();
             hs.push(
                 tokio::spawn(async move {
-                    while let Ok((sock, _)) = l.accept().await {
+                    loop {
+                        let (sock, _) = crate::os::accept(&l).await;
                         me.local(sock, prio);
                     }
                 })

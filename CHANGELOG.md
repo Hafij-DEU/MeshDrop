@@ -1,3 +1,15 @@
+# MeshDrop v0.13.3-nightly.20261223.3 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261223.3` · Base: `nightly-0.13.3-nightly.20261223.2`
+
+## New (Windows): the Rust engine
+
+- New (Windows): MeshDrop and the meshdrop command run on the Rust engine, like on Ubuntu. If it cannot start, MeshDrop uses the old engine.
+
+## Fixed
+
+- Fixed: "What's new" opened at its end on a small screen. It now opens at the newest release.
+
 # MeshDrop v0.13.3-nightly.20261223.2 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261223.2` · Base: `nightly-0.13.3-nightly.20261223.1`

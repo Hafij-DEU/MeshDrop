@@ -77,9 +77,8 @@ impl Sink for AppSink {
 /// The file an answer names: `{fd}` or `{path}`.
 fn opened(v: &Value) -> io::Result<File> {
     if let Some(fd) = v["fd"].as_i64().filter(|n| (3..=i32::MAX as i64).contains(n)) {
-        use std::os::fd::FromRawFd;
         // SAFETY: the app detached this descriptor for us; nobody else closes it
-        return Ok(unsafe { File::from_raw_fd(fd as i32) });
+        return unsafe { crate::os::from_fd(fd) };
     }
     match v["path"].as_str() {
         Some(p) => File::open(p),

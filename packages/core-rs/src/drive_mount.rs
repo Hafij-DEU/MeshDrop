@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::fs::{self, Metadata};
 use std::future::Future;
-use std::os::unix::fs::MetadataExt;
+use crate::os::{canonicalize, signature};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 
@@ -38,16 +38,10 @@ fn conflict(name: &str, can_merge: bool) -> Result<Option<Value>> {
 
 // ---- the source of a Cut ---------------------------------------------------------------------------
 
-/// What tells whether a file is still the one that was cut: written like the app's `sourceSignature`.
-fn signature(m: &Metadata) -> String {
-    let ms = |s: i64, ns: i64| s as f64 * 1000.0 + ns as f64 / 1e6;
-    format!("{}:{}:{}:{}:{}", m.dev() as f64, m.ino() as f64, m.size() as f64, ms(m.mtime(), m.mtime_nsec()), ms(m.ctime(), m.ctime_nsec()))
-}
-
 /// Removes `dir` and the folders above it up to `root`, as far as they are empty.
 fn prune(dir: &Path, root: &Path) {
     let mut dir = dir;
-    while dir.starts_with(root) && fs::canonicalize(dir).is_ok_and(|real| real == dir) && fs::remove_dir(dir).is_ok() {
+    while dir.starts_with(root) && canonicalize(dir).is_ok_and(|real| real == dir) && fs::remove_dir(dir).is_ok() {
         let Some(up) = dir.parent() else { return };
         dir = up;
     }
@@ -56,7 +50,7 @@ fn prune(dir: &Path, root: &Path) {
 /// `{path, signature, root?}`: deletes the source of a Cut when it is still the same file.
 fn remove_cut(a: &Value) -> Result<Value> {
     let path = Path::new(need(a, "path")?);
-    let same = fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && Some(&*signature(&m)) == text(a, "signature")) && fs::canonicalize(path).is_ok_and(|real| real == path);
+    let same = fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && Some(&*signature(path, &m)) == text(a, "signature")) && canonicalize(path).is_ok_and(|real| real == path);
     if !same || fs::remove_file(path).is_err() {
         return Ok(json!(false));
     }
@@ -121,7 +115,7 @@ async fn paste(j: &Job, a: &Value) -> Result<Option<Value>> {
     for input in strings(&a["paths"]) {
         let input = Path::new(&input);
         let (Some(dir), Some(name)) = (input.parent(), input.file_name()) else { anyhow::bail!("Choose source items with distinct names.") };
-        let path = fs::canonicalize(dir).with_context(|| format!("Could not read “{}”", dir.display()))?.join(name);
+        let path = canonicalize(dir).with_context(|| format!("Could not read “{}”", dir.display()))?.join(name);
         let name = name.to_string_lossy().into_owned();
         anyhow::ensure!(roots.insert(name.clone()), "Choose source items with distinct names.");
         anyhow::ensure!(!mounts.as_ref().is_some_and(|m| path.starts_with(m) && path != *m), "Choose a local source for this upload.");
@@ -186,7 +180,7 @@ async fn paste(j: &Job, a: &Value) -> Result<Option<Value>> {
         anyhow::ensure!(active.insert((parent.clone(), to.clone())), "An upload for “{to}” is already queued in that destination.");
         let mut v = json!({ "path": path.to_string_lossy(), "size": info.len(), "parentId": parent, "label": label, "fileName": to });
         if cut {
-            v["signature"] = json!(signature(&info));
+            v["signature"] = json!(signature(&path, &info));
             v["root"] = json!(root.map(|r| r.to_string_lossy().into_owned()));
         }
         match found {

@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::os::unix::fs::FileExt;
+use crate::os::FileExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -287,7 +287,7 @@ fn items(a: &Value) -> Result<Vec<Item>> {
         .map(|f| {
             let file = match f.get("fd").and_then(Value::as_i64) {
                 // SAFETY: the app detached this descriptor and gave it to us.
-                Some(fd) => unsafe { <File as std::os::fd::FromRawFd>::from_raw_fd(fd as i32) },
+                Some(fd) => unsafe { crate::os::from_fd(fd) }?,
                 None => File::open(text(f, "path")).with_context(|| format!("cannot open {}", text(f, "name")))?,
             };
             let size = f["size"].as_u64().unwrap_or(0);

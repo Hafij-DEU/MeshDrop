@@ -573,7 +573,7 @@ impl GuestUploads {
                         landed.push(p);
                     }
                     Err(e) => {
-                        let code = e.downcast_ref::<std::io::Error>().and_then(|io| io.raw_os_error()).map(errno_name).unwrap_or_else(|| e.to_string());
+                        let code = e.downcast_ref::<std::io::Error>().and_then(crate::os::errno).map(errno_name).unwrap_or_else(|| e.to_string());
                         return Err((landed, code));
                     }
                 }
@@ -897,7 +897,7 @@ impl SharedFile {
             let f2 = f.clone();
             let read = tokio::task::spawn_blocking(move || {
                 let mut buf = vec![0u8; n as usize];
-                std::os::unix::fs::FileExt::read_exact_at(&f2.0, &mut buf, at).map(|_| buf)
+                crate::os::FileExt::read_exact_at(&f2.0, &mut buf, at).map(|_| buf)
             });
             match read.await.map_err(std::io::Error::other).and_then(|r| r) {
                 Ok(buf) => Some((Ok(Frame::data(Bytes::from(buf))), (f, at + n, left - n))),
@@ -1141,7 +1141,7 @@ impl GuestServer {
     pub async fn serve(self: Arc<Self>, listener: tokio::net::TcpListener) -> Result<()> {
         let slots = Arc::new(tokio::sync::Semaphore::new(64));
         loop {
-            let (tcp, peer) = listener.accept().await?;
+            let (tcp, peer) = crate::os::accept(&listener).await;
             let Ok(permit) = slots.clone().try_acquire_owned() else {
                 drop(tcp);
                 continue;

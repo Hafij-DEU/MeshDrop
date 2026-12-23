@@ -35,6 +35,7 @@ pub mod inbox;
 pub mod lanes;
 pub mod links;
 pub mod members;
+pub mod os;
 pub mod mesh;
 pub mod pages;
 pub mod pairing;
@@ -267,7 +268,8 @@ impl bt::BtPlatform for TcpRadio {
         let inbound = self.inbound.clone();
         if let Some(l) = l {
             let h = tokio::spawn(async move {
-                while let Ok((t, _)) = l.accept().await {
+                loop {
+                    let (t, _) = crate::os::accept(&l).await;
                     let _ = t.set_nodelay(true);
                     on_conn(Box::new(t), inbound.clone());
                 }
@@ -1057,7 +1059,8 @@ pub fn dispatch(req: &Value) -> Result<Value> {
                 let l = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
                 let port = l.local_addr()?.port();
                 tokio::spawn(async move {
-                    while let Ok((tcp, peer)) = l.accept().await {
+                    loop {
+                        let (tcp, peer) = crate::os::accept(&l).await;
                         let (lh, wh) = (lh.clone(), wh.clone());
                         tokio::spawn(async move {
                             let svc = hyper::service::service_fn(move |mut req: guest::Req| {
@@ -1588,7 +1591,44 @@ type Env = *mut c_void;
 type JsValue = *mut c_void;
 type CallbackInfo = *mut c_void;
 
-extern "C" {
+/// Declares the Node-API functions. On Linux the loader binds them to the host process. Windows binds by
+/// the program's file name, and it is `node.exe` in one place and `MeshDrop.exe` in another: there each is
+/// looked up in the running program at its first call.
+macro_rules! node_functions {
+    ($(fn $name:ident($($arg:ident: $ty:ty),* $(,)?) -> i32;)*) => {
+        #[cfg(not(windows))]
+        extern "C" {
+            $(fn $name($($arg: $ty),*) -> i32;)*
+        }
+        $(
+            #[cfg(windows)]
+            unsafe fn $name($($arg: $ty),*) -> i32 {
+                static F: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+                let f = *F.get_or_init(|| host_function(concat!(stringify!($name), "\0")));
+                if f == 0 {
+                    return 9; // napi_generic_failure
+                }
+                // SAFETY: the host's function of this name has this signature (Node-API is a stable ABI).
+                let f: unsafe extern "C" fn($($ty),*) -> i32 = std::mem::transmute(f);
+                f($($arg),*)
+            }
+        )*
+    };
+}
+
+/// The address of a function the running program exports, or 0.
+#[cfg(windows)]
+fn host_function(name: &'static str) -> usize {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+    // SAFETY: a null name is the program itself, and `name` ends with a NUL.
+    unsafe { GetProcAddress(GetModuleHandleW(ptr::null()), name.as_ptr().cast()) as usize }
+}
+
+node_functions! {
     fn napi_get_cb_info(env: Env, info: CallbackInfo, argc: *mut usize, argv: *mut JsValue, this: *mut JsValue, data: *mut *mut c_void) -> i32;
     fn napi_get_value_string_utf8(env: Env, value: JsValue, buf: *mut c_char, size: usize, read: *mut usize) -> i32;
     fn napi_create_string_utf8(env: Env, text: *const c_char, size: usize, result: *mut JsValue) -> i32;

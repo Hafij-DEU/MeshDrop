@@ -10,10 +10,13 @@
 !macroend
 
 !macro customInstall
-  ; one rule for the program, every protocol and network profile (Windows calls most new Wi-Fi "Public")
+  ; a rule for the program, every protocol and network profile (Windows calls most new Wi-Fi "Public")
   nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="MeshDrop"'
   Pop $0
   nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="MeshDrop" dir=in action=allow program="$INSTDIR\MeshDrop.exe" enable=yes profile=any description="MeshDrop: devices on your network send files to this PC"'
+  Pop $0
+  ; the command line is a program of its own (meshdrop listen, meshdrop hub)
+  nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="MeshDrop" dir=in action=allow program="$INSTDIR\resources\core\meshdrop.exe" enable=yes profile=any description="MeshDrop command line: devices on your network send files to this PC"'
   Pop $0
   !insertmacro meshdropPowerShell add
   ; tell running programs (Explorer, new terminals) that PATH changed: WM_SETTINGCHANGE to all windows

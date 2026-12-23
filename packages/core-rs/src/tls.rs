@@ -262,7 +262,7 @@ where
 {
     let acceptor = TlsAcceptor::from(cfg);
     loop {
-        let (tcp, addr) = listener.accept().await?;
+        let (tcp, addr) = crate::os::accept(&listener).await;
         let acceptor = acceptor.clone();
         let handle = handle.clone();
         tokio::spawn(async move {

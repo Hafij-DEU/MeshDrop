@@ -8,7 +8,6 @@ use ring::rand::SystemRandom;
 use ring::signature::{EcdsaKeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};
 use std::fs;
 use std::io::ErrorKind;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 fn key_file(home: &Path) -> PathBuf {
@@ -35,9 +34,7 @@ fn read_key(file: &Path) -> Result<Option<Vec<u8>>> {
     };
     let Ok(der) = pem_decode("PRIVATE KEY", &pem) else { bail!("corrupt root key {}: not a PEM private key", file.display()) };
     check_p256(&der, file)?;
-    if fs::metadata(file)?.permissions().mode() & 0o777 != 0o600 {
-        fs::set_permissions(file, fs::Permissions::from_mode(0o600))?;
-    }
+    crate::os::keep_private(file)?;
     Ok(Some(der))
 }
 

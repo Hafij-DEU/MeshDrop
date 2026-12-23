@@ -124,6 +124,10 @@ fn local_parts(ms: u64) -> (i32, i32, i32, i32, i32) {
             return (tm.year + 1900, tm.mon + 1, tm.mday, tm.hour, tm.min);
         }
     }
+    #[cfg(windows)]
+    if let Some((y, mo, d, h, mi, _)) = crate::os::local_parts(ms) {
+        return (y, mo, d, h, mi);
+    }
     // UTC: days since the epoch to a civil date
     let secs = (ms / 1000) as i64;
     let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
@@ -282,13 +286,13 @@ pub fn scan(root: &Path, cache: &Index) -> std::io::Result<Index> {
 /// One file's current state (hash from the cache when size and mtime match), or None when it is not
 /// a syncable file inside the folder (a link on the way to somewhere else counts as outside).
 pub fn file_state(folder: &Path, rel: &str, cache: &Index) -> Option<FileState> {
-    let abs = folder.join(rel);
+    let abs = crate::os::below(folder, rel);
     let st = std::fs::symlink_metadata(&abs).ok()?;
     if !st.is_file() {
         return None;
     }
-    let root = std::fs::canonicalize(folder).ok()?;
-    let real = std::fs::canonicalize(&abs).ok()?;
+    let root = crate::os::canonicalize(folder).ok()?;
+    let real = crate::os::canonicalize(&abs).ok()?;
     if !real.starts_with(&root) || real == root {
         return None;
     }
@@ -330,7 +334,7 @@ fn hash_open(f: &std::fs::File) -> std::io::Result<String> {
     let mut buf = vec![0u8; 256 * 1024];
     let mut at = 0u64;
     loop {
-        let n = std::os::unix::fs::FileExt::read_at(f, &mut buf, at)?;
+        let n = crate::os::FileExt::read_at(f, &mut buf, at)?;
         if n == 0 {
             break;
         }
@@ -383,13 +387,13 @@ impl Folder {
 
     fn read(&self, rel: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
         let f = match self {
-            Folder::Dir(d) => std::fs::File::open(d.join(rel))?,
+            Folder::Dir(d) => std::fs::File::open(crate::os::below(d, rel))?,
             Folder::App(t, _) => t.open(rel)?,
         };
         let mut buf = vec![0u8; len as usize];
         let mut got = 0usize;
         while got < buf.len() {
-            match std::os::unix::fs::FileExt::read_at(&f, &mut buf[got..], offset + got as u64)? {
+            match crate::os::FileExt::read_at(&f, &mut buf[got..], offset + got as u64)? {
                 0 => break,
                 n => got += n,
             }
@@ -410,7 +414,7 @@ impl Folder {
     fn keep_copy(&self, rel: &str, copy: &str) -> anyhow::Result<()> {
         match self {
             Folder::Dir(d) => {
-                let abs = d.join(rel);
+                let abs = crate::os::below(d, rel);
                 let dir = abs.parent().expect("inside the folder").to_path_buf();
                 std::fs::rename(&abs, dir.join(unique_name(&dir, copy)?))?;
             }
@@ -448,8 +452,8 @@ impl Folder {
     fn commit(&self, part: &Path, rel: &str, mtime: i64, now: u64) -> anyhow::Result<()> {
         match self {
             Folder::Dir(d) => {
-                let dest = d.join(rel);
-                std::fs::rename(part, &dest)?;
+                let dest = crate::os::below(d, rel);
+                crate::os::rename(part, &dest)?;
                 let ft = std::fs::FileTimes::new()
                     .set_accessed(std::time::UNIX_EPOCH + Duration::from_millis(now))
                     .set_modified(if mtime >= 0 { std::time::UNIX_EPOCH + Duration::from_millis(mtime as u64) } else { std::time::UNIX_EPOCH - Duration::from_millis(mtime.unsigned_abs()) });
@@ -510,7 +514,8 @@ pub fn default_sync_name(folder: &str) -> String {
         last
     } else {
         // path.basename: the last segment, trailing slashes ignored
-        let b = folder.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string();
+        let slash = |c: char| c == '/' || (cfg!(windows) && c == '\\');
+        let b = folder.trim_end_matches(slash).rsplit(slash).next().unwrap_or("").to_string();
         if b.is_empty() {
             "Sync".into()
         } else {
@@ -804,7 +809,7 @@ fn to_deleted(folder: &Path, rel: &str) -> anyhow::Result<()> {
     let mut parts: Vec<&str> = std::iter::once(DELETED_DIR).chain(rel.split('/')).collect();
     let base = parts.pop().expect("a name");
     let dir = ensure_dir(folder, &parts)?;
-    std::fs::rename(folder.join(rel), dir.join(unique_name(&dir, base)?))?;
+    std::fs::rename(crate::os::below(folder, rel), dir.join(unique_name(&dir, base)?))?;
     Ok(())
 }
 

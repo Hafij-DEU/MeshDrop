@@ -303,7 +303,7 @@ impl HubServer {
         let hub = self.clone();
         let t = tokio::spawn(async move {
             loop {
-                let Ok((tcp, addr)) = l.accept().await else { return };
+                let (tcp, addr) = crate::os::accept(&l).await;
                 let hub = hub.clone();
                 tokio::spawn(async move {
                     let ip = addr.ip().to_string();

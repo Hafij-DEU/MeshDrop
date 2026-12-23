@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
 use std::collections::HashSet;
-use std::os::unix::fs::OpenOptionsExt;
+use crate::os::OpenOptionsExt;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
@@ -384,6 +384,7 @@ mod tests {
         let saved = Queue::open(&path).unwrap().load().unwrap();
         assert_eq!((saved["meta"].as_str(), saved["transfers"].as_array().unwrap().len()), (Some(r#"{"a":1}"#), 5));
         assert_eq!(saved["transfers"][1], all[0].to_string());
+        drop(q); // Windows removes no open file
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -408,7 +408,7 @@ fn host_name() -> String {
 
 /// The folder name for a device's photo backups: its name, never a path or "." / "..".
 pub fn backup_folder_name(alias: &str) -> String {
-    let n: String = alias.chars().map(|c| if c == '/' || c == '\\' || (c as u32) <= 0x1f { '_' } else { c }).collect();
+    let n: String = alias.chars().map(|c| if c == '/' || c == '\\' || (c as u32) <= 0x1f || (cfg!(windows) && "<>:\"|?*".contains(c)) { '_' } else { c }).collect();
     let n = crate::guest::js_trim(&n).to_string();
     if n.is_empty() || n.chars().all(|c| c == '.') {
         "phone".into()
@@ -922,10 +922,7 @@ impl Engine {
         if serving {
             let (inbox, max_age) = (self.inbox.clone(), self.opts.partial_max_age_ms);
             let _ = tokio::task::spawn_blocking(move || inbox.prune(max_age.map(Duration::from_millis))).await;
-            let listener = match tokio::net::TcpListener::bind(("::", port)).await {
-                Ok(l) => l,
-                Err(_) => tokio::net::TcpListener::bind(("0.0.0.0", port)).await?,
-            };
+            let listener = crate::os::listen_everywhere(port).await?;
             port = listener.local_addr()?.port();
             bound = Some(listener);
         }
@@ -975,11 +972,7 @@ impl Engine {
         if serving && !self.opts.guest_off {
             let _ = std::fs::remove_dir_all(self.home.join("guest-partial")); // left by a crash: no session survives a restart
             let want = self.opts.guest_port.unwrap_or(DEFAULT_GUEST_PORT);
-            let bound = match tokio::net::TcpListener::bind(("::", want)).await {
-                Ok(l) => Ok(l),
-                Err(_) => tokio::net::TcpListener::bind(("0.0.0.0", want)).await,
-            };
-            if let Ok(l) = bound {
+            if let Ok(l) = crate::os::listen_everywhere(want).await {
                 guest_port = l.local_addr().map(|a| a.port()).unwrap_or(0);
                 tasks.push(tokio::spawn(async move {
                     let _ = self_guest_server.serve(l).await;
@@ -2047,7 +2040,7 @@ impl Engine {
         }
         // a picked folder is the app's reference: not a path to compare or create
         let folder = if picked.is_some() { PathBuf::from(f) } else { normalize(Path::new(f)) };
-        if folder == Path::new("/") || folder == normalize(&home_dir()) {
+        if folder.parent().is_none() || folder == normalize(&home_dir()) {
             bail!("Choose a dedicated folder for syncing, not your home folder.");
         }
         let overlaps = |x: &Path| folder == x || folder.starts_with(x) || x.starts_with(&folder);
@@ -2371,7 +2364,7 @@ fn check_port(port: f64) -> Result<u16> {
 }
 
 fn home_dir() -> PathBuf {
-    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
+    crate::os::home()
 }
 
 /// `path.resolve` for an absolute path: `.` and `..` folded, no trailing separator.
@@ -3602,7 +3595,7 @@ impl Engine {
                 while off < size {
                     let end = (off + MEMBER_LINK_SLICE as u64).min(size);
                     let mut part = vec![0u8; (end - off) as usize];
-                    std::os::unix::fs::FileExt::read_exact_at(&sealed, &mut part, off)?;
+                    crate::os::FileExt::read_exact_at(&sealed, &mut part, off)?;
                     let r = self.hub_call("PUT", &format!("/mesh/v1/links/{id}/{i}/{off}"), bytes::Bytes::from(part), Some("application/octet-stream")).await?;
                     if r.status != 200 {
                         bail!("Upload to the hub failed ({}).", err_of(&r));
@@ -3797,10 +3790,7 @@ impl Engine {
             accepting: Some(Box::new(move || accepting.load(Ordering::SeqCst))),
         });
         let want = lo["port"].as_u64().map(|p| p as u16).unwrap_or(LS_PORT);
-        let l = match tokio::net::TcpListener::bind(("::", want)).await {
-            Ok(l) => l,
-            Err(_) => tokio::net::TcpListener::bind(("0.0.0.0", want)).await.ok()?, // port in use: no interop this run
-        };
+        let l = crate::os::listen_everywhere(want).await.ok()?; // port in use: no interop this run
         let _ = std::fs::remove_dir_all(self.home.join("localsend-partial"));
         self.ls.port.store(l.local_addr().map(|a| a.port()).unwrap_or(0), Ordering::SeqCst);
         let (rx2, id) = (rx.clone(), self.id.clone());
@@ -4186,7 +4176,7 @@ impl Engine {
         use crate::fsshare::{B64, READ};
         use base64::Engine as _;
         use futures_util::StreamExt;
-        use std::os::unix::fs::FileExt;
+        use crate::os::FileExt;
         if let Some(d) = dest.parent() {
             std::fs::create_dir_all(d)?;
         }
@@ -4237,7 +4227,7 @@ impl Engine {
         use crate::fsshare::{B64, WRITE};
         use base64::Engine as _;
         use futures_util::TryStreamExt;
-        use std::os::unix::fs::FileExt;
+        use crate::os::FileExt;
         let (source, name) = match item {
             SendItem::File(p) => (p.to_string_lossy().into_owned(), p.file_name().unwrap_or_default().to_string_lossy().into_owned()),
             SendItem::Ref(r) => (r.reference.clone(), r.name.clone()),
@@ -4247,7 +4237,7 @@ impl Engine {
         let taken = listed["entries"].as_array().map(|a| a.iter().filter_map(|e| Some(e["name"].as_str()?.to_string())).collect()).unwrap_or_default();
         let target = format!("{}/{}", vdir.trim_end_matches('/'), crate::fsshare::free_name(&name, &taken));
         let opener = self.ref_opener();
-        let (f, size) = sender::open_source(&source, 0, opener.as_deref()).map_err(|_| anyhow!("cannot read {name}"))?;
+        let (f, size) = sender::open_source(&source, true, opener.as_deref()).map_err(|_| anyhow!("cannot read {name}"))?;
         let write = |off: u64| {
             let (f, target) = (&f, &target);
             async move {

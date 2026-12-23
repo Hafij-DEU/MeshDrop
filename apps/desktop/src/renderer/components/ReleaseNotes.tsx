@@ -543,6 +543,13 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 
 const releases = [
   {
+    version: '0.13.3-nightly.20261223.3',
+    items: [
+      ['New', 'PC (Windows): MeshDrop and the meshdrop command run on the Rust engine, like on Ubuntu. If it cannot start, MeshDrop uses the old engine.'],
+      ['Fixed', '“What’s new” opened at its end on a small screen. It now opens at the newest release.'],
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261223.2',
     items: [
       ['Fixed', 'Phone: Google Drive did not open, because the app was built without its Google sign-in keys. If Drive asks for it, sign in once more on the phone.'],
@@ -1414,6 +1421,7 @@ export function ReleaseNotesAfterUpdate({ ready }: { ready: boolean }) {
     // a brand-new install has its onboarding instead: only remember the version
     if (seen === null) return void localStorage.setItem(SEEN_RELEASE, __APP_VERSION__);
     dialog.current.showModal();
+    dialog.current.scrollTop = 0; // the focus on Done scrolled a long list to its end
   }, [ready]);
 
   return (

@@ -58,3 +58,7 @@ jni = ["dep:jni"]
 [profile.release]
 strip = true
 lto = "thin"
+
+# notify 6.1 reads Windows' change records without caring for their alignment: fine there, but a checked build stops
+[profile.dev.package.notify]
+debug-assertions = false

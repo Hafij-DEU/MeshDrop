@@ -183,6 +183,8 @@ impl Runner {
                         self.heard(&pkt, &news);
                     }
                     Ok(_) => {}
+                    // Windows tells it here when nobody listens at the other end yet; PING decides that
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
                     Err(_) => break,
                 },
                 _ = tokio::time::sleep_until(next.into()) => {

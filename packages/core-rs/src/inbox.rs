@@ -19,7 +19,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt};
+use crate::os::{DirBuilderExt, FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -378,7 +378,7 @@ impl Inbox {
     pub fn locate(&self, rel: &str) -> PathBuf {
         match &self.sink {
             Some(s) => s.locate(rel),
-            None => self.root.join(rel),
+            None => crate::os::below(&self.root, rel),
         }
     }
 
@@ -698,11 +698,11 @@ impl Inbox {
             return Ok(Some(rel.into()));
         }
         self.ensure_dir(&parts[..parts.len() - 1])?;
-        let final_path = self.root.join(rel);
+        let final_path = crate::os::below(&self.root, rel);
         let part = self.session_dir(id)?.join(format!("{}.part", file.file_id));
         let Some(fst) = lstat_opt(&final_path)?.filter(|m| m.is_file()) else { return Ok(None) };
-        if let Some(pst) = lstat_opt(&part)? {
-            if pst.ino() != fst.ino() || pst.dev() != fst.dev() {
+        if lstat_opt(&part)?.is_some() {
+            if crate::os::file_id(&part)? != crate::os::file_id(&final_path)? {
                 return Ok(None);
             }
             self.append(id, s, Rec::D(file.file_id, rel))?;
@@ -784,7 +784,7 @@ impl Inbox {
             let linked = match fs::hard_link(&part, &final_path) {
                 Ok(()) => true,
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-                Err(e) if crate::uploads::no_hardlink(&e) || e.raw_os_error() == Some(18) /* EXDEV: also between directories with different quotas */ => {
+                Err(e) if crate::uploads::no_hardlink(&e) || crate::os::other_drive(&e) /* EXDEV: also between directories with different quotas */ => {
                     fs::rename(&part, &final_path)?;
                     false
                 }

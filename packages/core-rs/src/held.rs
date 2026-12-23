@@ -146,7 +146,7 @@ fn ls(dir: &Path) -> Vec<String> {
 }
 
 fn is_no_space(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<std::io::Error>().is_some_and(|io| io.raw_os_error() == Some(28))
+    e.downcast_ref::<std::io::Error>().is_some_and(|io| crate::os::errno(io) == Some(28))
 }
 
 #[derive(Debug)]
@@ -187,7 +187,7 @@ impl HeldStore {
 
     fn write(path: &Path, data: &[u8]) -> Result<()> {
         use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
+        use crate::os::OpenOptionsExt;
         let mut r = [0u8; 4];
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut r).map_err(|_| anyhow::anyhow!("randomness"))?;
         let tmp = PathBuf::from(format!("{}.{}.{}.tmp", path.display(), std::process::id(), crate::identity::hex(&r)));
@@ -196,7 +196,7 @@ impl HeldStore {
             f.write_all(data)?;
             f.sync_all()?;
         }
-        if let Err(e) = std::fs::rename(&tmp, path) {
+        if let Err(e) = crate::os::rename(&tmp, path) {
             let _ = std::fs::remove_file(&tmp);
             return Err(e.into());
         }
@@ -269,8 +269,7 @@ impl HeldStore {
                 return Ok(reply(507, Some(json!({ "error": "hub-quota" }))));
             }
             std::fs::create_dir_all(sdir)?;
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(sdir, std::fs::Permissions::from_mode(0o700));
+            let _ = crate::os::set_mode(sdir, 0o700);
             let m = json!({ "from": from, "holdBytes": hold as u64, "storedBytes": frame.len(), "createdAt": (self.now)(), "completes": [], "finished": false });
             Self::write(&sdir.join("offer.env"), &frame)?;
             Self::write(&sdir.join("meta.json"), m.to_string().as_bytes())?;

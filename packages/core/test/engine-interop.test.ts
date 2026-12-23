@@ -37,7 +37,7 @@ function tmp(prefix = 'md-interop-'): string {
 }
 afterEach(async () => {
   for (const e of engines.splice(0)) await e.stop();
-  for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5 }); // on Windows a file just closed may still be busy
 });
 
 interface Dev {

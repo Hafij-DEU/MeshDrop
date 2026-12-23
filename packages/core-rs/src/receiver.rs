@@ -130,7 +130,7 @@ fn session_param(s: Option<&str>) -> R<String> {
 
 /// The errno name of an I/O error (the code TypeScript reports in its `error` event).
 fn errno_name(e: &std::io::Error) -> Option<&'static str> {
-    Some(match e.raw_os_error()? {
+    Some(match crate::os::errno(e)? {
         1 => "EPERM",
         2 => "ENOENT",
         5 => "EIO",

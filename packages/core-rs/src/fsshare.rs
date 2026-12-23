@@ -6,7 +6,7 @@
 use base64::Engine as _;
 use serde_json::{json, Value};
 use std::io;
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
+use crate::os::FileExt;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -39,7 +39,7 @@ impl From<io::Error> for Code {
 
 /// A PC's shared roots: Home, and each drive mounted under /media/<user>, /run/media/<user> or /mnt.
 pub fn home_roots() -> Vec<Root> {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into());
+    let home = crate::os::home();
     let user = home.file_name().unwrap_or_default().to_os_string();
     let mut out = vec![Root { name: "Home".into(), dir: home }];
     for base in [Path::new("/media").join(&user), Path::new("/run/media").join(&user), "/mnt".into()] {
@@ -64,7 +64,7 @@ pub fn home_roots() -> Vec<Root> {
 fn parts(vpath: &Value) -> R<Vec<&str>> {
     let v = vpath.as_str().filter(|v| v.len() <= 4096 && !v.contains('\0')).ok_or(Code("bad-path"))?;
     let p: Vec<&str> = v.split('/').filter(|p| !p.is_empty() && *p != ".").collect();
-    if p.contains(&"..") {
+    if p.contains(&"..") || !p.iter().skip(1).all(|n| crate::os::plain_name(n)) {
         return Err(Code("bad-path"));
     }
     Ok(p)
@@ -78,7 +78,7 @@ fn is_root(vpath: &Value) -> bool {
 fn resolve(roots: &[Root], vpath: &Value, must_exist: bool) -> R<PathBuf> {
     let p = parts(vpath)?;
     let root = p.first().and_then(|n| roots.iter().find(|r| r.name == *n)).ok_or(Code("not-found"))?;
-    let base = root.dir.canonicalize()?;
+    let base = crate::os::canonicalize(&root.dir)?;
     // the nearest ancestor that exists decides where a (maybe new) path really is
     let mut n = p.len();
     let at = |n: usize| p[1..n].iter().fold(base.clone(), |d, x| d.join(x));
@@ -92,7 +92,7 @@ fn resolve(roots: &[Root], vpath: &Value, must_exist: bool) -> R<PathBuf> {
             _ => Code("not-found"),
         });
     }
-    let real = at(n).canonicalize()?;
+    let real = crate::os::canonicalize(&at(n))?;
     if !real.starts_with(&base) {
         return Err(Code("denied"));
     }
@@ -163,7 +163,7 @@ fn serve(roots: &[Root], msg: &Value) -> R<Value> {
                 }
             }
             // never through a link somebody put there
-            let f = std::fs::OpenOptions::new().write(true).create(true).truncate(false).custom_flags(libc::O_NOFOLLOW).open(&part)?;
+            let f = crate::os::open_nofollow(std::fs::OpenOptions::new().write(true).create(true).truncate(false), Path::new(&part))?;
             f.write_all_at(&data, off)?;
             drop(f);
             if msg["done"] == true {
@@ -238,10 +238,12 @@ pub fn free_name(name: &str, taken: &std::collections::HashSet<String>) -> Strin
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn err(r: (u16, Value)) -> (u16, String) {
         (r.0, r.1["error"].as_str().unwrap_or("none").to_string())
     }
 
+    #[cfg(unix)] // links need a permission on Windows
     #[test]
     fn nothing_outside_a_root_is_reachable() {
         let tmp = std::env::temp_dir().join(format!("fsshare-{}-{:?}", std::process::id(), std::thread::current().id()));

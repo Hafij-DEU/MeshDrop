@@ -12,7 +12,6 @@ use std::collections::VecDeque;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -729,7 +728,7 @@ fn token(dir: &PathBuf) -> String {
     let tok: String = raw.iter().map(|b| format!("{b:02x}")).collect();
     // without the file the token lasts until MeshDrop quits
     if fs::write(&file, &tok).is_ok() {
-        let _ = fs::set_permissions(&file, fs::Permissions::from_mode(0o600));
+        let _ = crate::os::set_mode(&file, 0o600);
     }
     tok
 }
@@ -769,7 +768,7 @@ pub fn start(dir: &std::path::Path, want: u16, window: usize, read: u64, write: 
     // Harbor Files reads this to show "My devices (MeshDrop)" in its sidebar
     let url_file = dir.join("fsdav-url");
     if fs::write(&url_file, format!("dav://127.0.0.1:{port}/{tok}/\n")).is_ok() {
-        let _ = fs::set_permissions(&url_file, fs::Permissions::from_mode(0o600));
+        let _ = crate::os::set_mode(&url_file, 0o600);
     }
     let dav = Arc::new(Dav { backend, token: tok.clone(), window: window.max(1), read: read.max(1), write: write.max(1) });
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));

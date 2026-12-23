@@ -1,6 +1,6 @@
 // Picks the engine for the app and the CLI (CORE_RUST_PLAN.md Phase 6, the switch).
 // The Rust core (rust-engine.ts, the Node-API addon) is the default. MESHDROP_ENGINE=ts runs the
-// TypeScript engine (engine.ts) instead, and so does a build without the addon (Windows for now).
+// TypeScript engine (engine.ts) instead, and so does a build without the addon.
 // Both have the same methods, getters and 'event' events, and share the same files on disk.
 import { Engine, type EngineOptions } from './engine.ts';
 import { RustEngine, rustCoreAvailable } from './rust-engine.ts';

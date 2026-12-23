@@ -278,7 +278,7 @@ fn seal_file(key: &[u8], id: &str, i: u32, src: &LinkFile, size: u64, dest: &Pat
     let opened = src.open().map_err(internal)?;
     let inp = &opened.0;
     // by position: a reference's descriptor is shared and may not start at 0
-    let read = |buf: &mut [u8], at: u64| std::os::unix::fs::FileExt::read_exact_at(inp, buf, at).map_err(|_| LinkError::new(409, "file-changed"));
+    let read = |buf: &mut [u8], at: u64| crate::os::FileExt::read_exact_at(inp, buf, at).map_err(|_| LinkError::new(409, "file-changed"));
     let n = link_chunk_count(size);
     let mut buf = vec![0u8; LINK_CHUNK as usize];
     for idx in 0..n - 1 {

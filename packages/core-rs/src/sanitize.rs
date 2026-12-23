@@ -78,10 +78,16 @@ pub fn safe_rel_path(p: &[u16]) -> Result<String> {
         }
         let mut seg = String::from_utf16(&units).expect("well-formed after replacement");
         let stem = seg.split('.').next().unwrap_or("");
-        if reserved_stem(stem) {
+        if reserved_stem(if cfg!(windows) { stem.trim_end_matches(' ') } else { stem }) {
             seg = format!("_{seg}");
         }
-        segs.push(limit_segment(seg));
+        seg = limit_segment(seg);
+        // Windows drops dots and spaces at the end of a name: "a." would land on "a", ".. " on ".."
+        if cfg!(windows) && seg.ends_with(['.', ' ']) {
+            seg.pop();
+            seg.push('_');
+        }
+        segs.push(seg);
     }
     if segs.len() > MAX_PATH_SEGMENTS {
         bail!("path too deep");

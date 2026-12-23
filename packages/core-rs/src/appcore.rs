@@ -15,7 +15,6 @@ use crate::uploads::{ensure_dir, land};
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Map, Value};
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -413,7 +412,7 @@ fn file(a: &Value) -> Result<Value> {
 /// Would run as a program when opened: by its name, or by the executable bit.
 fn runnable(path: &str) -> bool {
     const KINDS: &[&str] = &["desktop", "sh", "bash", "zsh", "run", "bin", "appimage", "deb", "rpm", "snap", "flatpak", "exe", "msi", "bat", "cmd", "com", "scr", "ps1", "vbs", "js", "jar", "py", "pl", "rb", "apk", "lnk"];
-    KINDS.contains(&&*extension(path)) || fs::metadata(path).is_ok_and(|m| m.mode() & 0o111 != 0)
+    KINDS.contains(&&*extension(path)) || crate::os::is_program(Path::new(path))
 }
 
 /// `{phone, alias, files, text?, clipboard, clipboardFiles, burn, backup, print, clipboardReceive, notifications,
@@ -639,11 +638,13 @@ mod tests {
             fs::write(inbox.join(n), "12345").unwrap();
         }
         let moved = file(&json!({ "inbox": inbox, "files": [inbox.join("a.JPG"), inbox.join("b"), inbox.join("folder/c.pdf"), inbox.join("gone.pdf")] })).unwrap();
-        assert_eq!(moved, json!([inbox.join("Images/a.JPG"), inbox.join("Other/b"), inbox.join("folder/c.pdf"), inbox.join("gone.pdf")]));
+        assert_eq!(moved, json!([inbox.join("Images").join("a.JPG"), inbox.join("Other").join("b"), inbox.join("folder/c.pdf"), inbox.join("gone.pdf")]));
+        #[cfg(unix)]
         std::os::unix::fs::symlink("/etc", inbox.join("folder/link")).unwrap();
         assert_eq!(measure(&json!({ "items": [{ "kind": "dir", "path": inbox }, { "kind": "text", "text": "é" }] })).unwrap(), json!({ "files": 3, "bytes": 17 }));
         assert!(measure(&json!({ "items": [{ "kind": "file", "path": "a" }] })).is_err());
-        assert!(runnable("/x/a.SH") && runnable("/bin/true") && !runnable("/etc/hostname"));
+        assert!(runnable("/x/a.SH") && !runnable("/etc/hostname"));
+        assert_eq!(runnable("/bin/true"), cfg!(unix));
         fs::remove_dir_all(dir).unwrap();
     }
 

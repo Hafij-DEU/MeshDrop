@@ -140,8 +140,7 @@ impl MembershipStore {
         let pem = crate::identity::pem_encode("PUBLIC KEY", &crate::x509::spki_der(anchor));
         write_file_atomic(&dir.join("anchor.pem"), pem.as_bytes(), false)?;
         {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+            let _ = crate::os::set_mode(&dir, 0o700);
         }
         let file = dir.join("membership.json");
         write_file_atomic(&file, persisted(s).as_bytes(), false)?;

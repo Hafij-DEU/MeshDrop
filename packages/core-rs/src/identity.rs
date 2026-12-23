@@ -9,7 +9,6 @@ use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{EcdsaKeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};
 use std::fs;
 use std::io::ErrorKind;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 pub struct Identity {
@@ -32,13 +31,18 @@ pub fn device_id_of(cert_der: &[u8]) -> String {
     sha256_hex(cert_der)
 }
 
-/// The config dir: $MESHDROP_HOME, else $XDG_CONFIG_HOME/meshdrop, else ~/.config/meshdrop.
+/// The config dir: $MESHDROP_HOME, else $XDG_CONFIG_HOME/meshdrop, else ~/.config/meshdrop; on Windows
+/// %LOCALAPPDATA%\MeshDrop (local, not roaming: a device's keys never follow the user to another PC).
 pub fn config_dir() -> PathBuf {
     if let Some(h) = std::env::var_os("MESHDROP_HOME").filter(|v| !v.is_empty()) {
         return PathBuf::from(h);
     }
     if let Some(x) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
         return PathBuf::from(x).join("meshdrop");
+    }
+    if cfg!(windows) {
+        let local = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()).map(PathBuf::from);
+        return local.unwrap_or_else(|| crate::os::home().join("AppData").join("Local")).join("MeshDrop");
     }
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config").join("meshdrop")
 }
@@ -88,7 +92,7 @@ fn read_if_exists(p: &Path) -> Result<Option<Vec<u8>>> {
 
 fn write_mode(p: &Path, data: &[u8], mode: u32) -> Result<()> {
     fs::write(p, data)?;
-    fs::set_permissions(p, fs::Permissions::from_mode(mode))?;
+    crate::os::set_mode(p, mode)?;
     Ok(())
 }
 
@@ -168,7 +172,7 @@ fn create(dir: &Path, id_dir: &Path) -> Result<Identity> {
     rng.fill(&mut tag).map_err(|_| anyhow!("no randomness"))?;
     let tmp = dir.join(format!("identity.{}.{}.tmp", std::process::id(), hex(&tag)));
     fs::create_dir(&tmp)?;
-    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o700))?;
+    crate::os::set_mode(&tmp, 0o700)?;
     let res = (|| -> Result<()> {
         write_mode(&tmp.join("key.pem"), pem_encode("PRIVATE KEY", &pkcs8).as_bytes(), 0o600)?;
         write_mode(&tmp.join("cert.der"), &cert, 0o644)?;

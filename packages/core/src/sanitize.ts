@@ -44,6 +44,7 @@ function limitSegment(seg: string): string {
 }
 const DRIVE_LETTER = /^[A-Za-z]:(?:[/\\]|$)/; // "C:\x", "C:/x", "C:"; not "a:b.txt"
 const BAD_CHARS = /[<>:"|?*\u0000-\u001f\u007f]/g;
+const WINDOWS = process.platform === 'win32';
 const RESERVED_STEM = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 export function safeRelPath(p: string): string {
@@ -58,8 +59,11 @@ export function safeRelPath(p: string): string {
     let seg = raw.replace(BAD_CHARS, '_').replace(LONE_SURROGATE, '_');
     const dot = seg.indexOf('.');
     const stem = dot === -1 ? seg : seg.slice(0, dot);
-    if (RESERVED_STEM.test(stem)) seg = '_' + seg;
-    segs.push(limitSegment(seg));
+    if (RESERVED_STEM.test(WINDOWS ? stem.replace(/ +$/, '') : stem)) seg = '_' + seg;
+    seg = limitSegment(seg);
+    // Windows drops dots and spaces at the end of a name: "a." would land on "a", ".. " on ".."
+    if (WINDOWS) seg = seg.replace(/[. ]$/, '_');
+    segs.push(seg);
   }
   if (segs.length > MAX_PATH_SEGMENTS) throw new UnsafePathError('path too deep');
   const rel = segs.join('/');

@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{ErrorKind, Read, Seek, Write};
-use std::os::unix::fs::FileExt;
+use crate::os::FileExt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -90,18 +90,7 @@ fn mismatch(message: String) -> Fail {
 
 impl From<std::io::Error> for Fail {
     fn from(e: std::io::Error) -> Fail {
-        let code = match e.raw_os_error() {
-            Some(libc::ENOENT) => Some("ENOENT"),
-            Some(libc::ENOTDIR) => Some("ENOTDIR"),
-            Some(libc::ENODEV) => Some("ENODEV"),
-            Some(libc::ENXIO) => Some("ENXIO"),
-            Some(libc::ESTALE) => Some("ESTALE"),
-            Some(libc::EIO) => Some("EIO"),
-            Some(libc::ENOSPC) => Some("ENOSPC"),
-            Some(libc::EACCES) => Some("EACCES"),
-            Some(libc::EPERM) => Some("EPERM"),
-            _ => None,
-        };
+        let code = crate::os::error_code(&e);
         Fail { kind: "file", message: e.to_string(), status: None, code }
     }
 }
@@ -421,7 +410,7 @@ impl Source {
     fn open(a: &Value) -> Result<Source, Fail> {
         let mut file = match a.get("fd").and_then(Value::as_i64) {
             // SAFETY: the app detached this descriptor and gave it to us.
-            Some(fd) => unsafe { <File as std::os::fd::FromRawFd>::from_raw_fd(fd as i32) },
+            Some(fd) => unsafe { crate::os::from_fd(fd) }?,
             None => File::open(text(a, "path").unwrap_or(""))?,
         };
         let seekable = file.stream_position().is_ok();

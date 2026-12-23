@@ -6,7 +6,6 @@
 
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Map, Value};
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use crate::trust::write_file_atomic;
@@ -72,7 +71,7 @@ fn bt_sound(v: &Value) -> Check {
 /// A writable directory, or a path whose nearest existing ancestor is one.
 fn writable_dir_or_creatable(p: &Path) -> bool {
     match p.ancestors().find(|a| a.exists()) {
-        Some(a) => a.is_dir() && std::ffi::CString::new(a.as_os_str().as_bytes()).is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK | libc::X_OK) } == 0),
+        Some(a) => crate::os::writable_dir(a),
         None => false,
     }
 }
@@ -112,7 +111,7 @@ fn desktop(s: &Fields) -> Check {
     let whole = |k: &str, min: i64, max: i64| int(f(k)).is_some_and(|n| (min..=max).contains(&n));
     let device = |v: &Value| v.get("deviceId").is_none_or(hex64);
     alias(f("alias"))?;
-    if !f("inbox").as_str().is_some_and(|p| p.starts_with('/') && writable_dir_or_creatable(Path::new(p))) {
+    if !f("inbox").as_str().is_some_and(|p| Path::new(p).is_absolute() && writable_dir_or_creatable(Path::new(p))) {
         return bad(format!("Cannot save received files in {}: choose a folder you can write to.", f("inbox")));
     }
     port(f("port"))?;
