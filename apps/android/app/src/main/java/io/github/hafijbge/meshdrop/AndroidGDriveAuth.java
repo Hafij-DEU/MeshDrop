@@ -27,12 +27,13 @@ import org.json.JSONObject;
  * the core makes the address and asks for the tokens (core-rs/src/drive_auth.rs).
  */
 final class AndroidGDriveAuth {
-    private static final String SCOPE = "https://www.googleapis.com/auth/drive";
+    /** The whole Drive; with ".file" only what MeshDrop put there (no warning from Google, no limit on people). */
+    private static final String FULL_SCOPE = "https://www.googleapis.com/auth/drive";
     private static final int CALLBACK_PORT = 47295;
 
     private AndroidGDriveAuth() {}
 
-    static Map<String, Object> signIn(Activity activity) throws Exception {
+    static Map<String, Object> signIn(Activity activity, boolean full) throws Exception {
         String clientId = BuildConfig.GDRIVE_CLIENT_ID;
         String clientSecret = BuildConfig.GDRIVE_CLIENT_SECRET;
         if (clientId == null || clientId.isEmpty() || clientSecret == null || clientSecret.isEmpty()) {
@@ -44,12 +45,12 @@ final class AndroidGDriveAuth {
             server.setSoTimeout(180_000);
             String redirectUri = "http://127.0.0.1:" + CALLBACK_PORT + "/oauth/callback";
             // With the core: {url, verifier, state}; the browser must bring `state` back.
-            Map<?, ?> page = RustCore.chosen() ? core("driveSignIn", "clientId", clientId, "redirectUri", redirectUri) : null;
+            Map<?, ?> page = RustCore.chosen() ? core("driveSignIn", "clientId", clientId, "redirectUri", redirectUri, "full", full) : null;
             String authUrl = page != null ? (String) page.get("url") : "https://accounts.google.com/o/oauth2/v2/auth"
                     + "?client_id=" + enc(clientId)
                     + "&redirect_uri=" + enc(redirectUri)
                     + "&response_type=code"
-                    + "&scope=" + enc(SCOPE)
+                    + "&scope=" + enc(full ? FULL_SCOPE : FULL_SCOPE + ".file")
                     + "&access_type=offline"
                     + "&prompt=consent";
 
@@ -105,7 +106,7 @@ final class AndroidGDriveAuth {
 
             // Exchange authorization code for tokens
             if (page != null) {
-                return tokens(core("driveToken", "clientId", clientId, "clientSecret", clientSecret, "code", code, "verifier", page.get("verifier"), "redirectUri", redirectUri));
+                return tokens(core("driveToken", "clientId", clientId, "clientSecret", clientSecret, "code", code, "verifier", page.get("verifier"), "redirectUri", redirectUri), full);
             }
             HttpURLConnection conn = (HttpURLConnection) new URL("https://oauth2.googleapis.com/token").openConnection();
             conn.setRequestMethod("POST");
@@ -137,6 +138,8 @@ final class AndroidGDriveAuth {
             result.put("accessToken", tok.optString("access_token", ""));
             result.put("refreshToken", tok.optString("refresh_token", ""));
             result.put("expiresIn", tok.optInt("expires_in", 3600));
+            String scope = tok.optString("scope", "");
+            result.put("fullAccess", scope.isEmpty() ? full : java.util.Arrays.asList(scope.split(" ")).contains(FULL_SCOPE));
             return result;
         }
     }
@@ -147,7 +150,7 @@ final class AndroidGDriveAuth {
         if (clientId == null || clientId.isEmpty() || clientSecret == null || clientSecret.isEmpty() || refreshToken == null || refreshToken.isEmpty()) {
             throw new IllegalStateException("Cannot refresh Google Drive token.");
         }
-        if (RustCore.chosen()) return tokens(core("driveToken", "clientId", clientId, "clientSecret", clientSecret, "refreshToken", refreshToken));
+        if (RustCore.chosen()) return tokens(core("driveToken", "clientId", clientId, "clientSecret", clientSecret, "refreshToken", refreshToken), false);
         HttpURLConnection conn = (HttpURLConnection) new URL("https://oauth2.googleapis.com/token").openConnection();
         conn.setRequestMethod("POST");
         conn.setDoOutput(true);
@@ -183,12 +186,13 @@ final class AndroidGDriveAuth {
         return (Map<?, ?>) RustCore.call("drive", RustCore.args("method", method, "args", RustCore.args(kv)));
     }
 
-    /** The core's answer as the WebView knows it. */
-    private static Map<String, Object> tokens(Map<?, ?> t) {
+    /** The core's answer as the WebView knows it; `asked`: the access that was asked for. */
+    private static Map<String, Object> tokens(Map<?, ?> t, boolean asked) {
         Map<String, Object> result = new HashMap<>();
         result.put("accessToken", t.get("accessToken"));
         if (t.get("refreshToken") != null) result.put("refreshToken", t.get("refreshToken"));
         result.put("expiresIn", ((Number) t.get("expiresIn")).intValue());
+        result.put("fullAccess", t.get("fullAccess") instanceof Boolean ? t.get("fullAccess") : asked);
         return result;
     }
 

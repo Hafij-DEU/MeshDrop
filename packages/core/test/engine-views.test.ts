@@ -343,8 +343,10 @@ describe('live streams (M10b)', () => {
     await C.e.start();
     await A.e.pairManual('127.0.0.1', B.e.port, 'bee');
     await B.e.pairManual('127.0.0.1', A.e.port, 'ay');
+    let from: string | undefined;
     B.e.setStreamHandler((s) => {
       if (s.path !== 'echo') return false;
+      from = s.req.socket.remoteAddress;
       s.res.writeHead(200, { 'content-type': 'text/plain' });
       s.res.end(`hi ${s.peer.slice(0, 4)} ${s.query.get('x')}`);
       return true;
@@ -352,6 +354,8 @@ describe('live streams (M10b)', () => {
     const get = (from: Engine, path: string) => new LanTransport(from.identity, { deviceId: B.e.identity.deviceId, host: '127.0.0.1', port: B.e.port }).request('GET', path, undefined, {}, { timeoutMs: 5000 });
     const ok = await get(A.e, '/mesh/v1/stream/echo?x=1');
     expect([ok.status, ok.body.toString()]).toEqual([200, `hi ${A.e.identity.deviceId.slice(0, 4)} 1`]);
+    // where PC sound in UDP packets goes: the caller, at once (not the core's pipe, which is not even connected yet)
+    expect(from?.replace('::ffff:', '')).toBe('127.0.0.1');
     expect((await get(A.e, '/mesh/v1/stream/nope')).status).toBe(404);
     expect((await get(C.e, '/mesh/v1/stream/echo')).status).toBe(403);
   });

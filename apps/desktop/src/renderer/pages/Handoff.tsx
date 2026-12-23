@@ -30,7 +30,7 @@ export function Handoff({ state, run }: { state: AppState; run: Run }) {
     );
   }
   const h = state.handoff;
-  const phones = state.devices.filter((d) => d.trusted && d.reach !== 'offline' && d.deviceType === 'mobile');
+  const phones = state.devices.filter((d) => d.trusted && d.reach !== 'offline' && (d.deviceType === 'mobile' || (!d.deviceType && d.role !== 'hub')));
   return (
     <section>
       <p className="lead">{t('Carry on with a page on another device')}</p>

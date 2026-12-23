@@ -633,6 +633,7 @@ export interface GDriveFolderUploadView {
 export interface GDriveAccountView {
   email: string;
   active: boolean;
+  fullAccess: boolean;
   quotaUsageBytes: number;
   quotaLimitBytes: number;
 }
@@ -640,6 +641,8 @@ export interface GDriveAccountView {
 export interface GDriveStateView {
   authenticated: boolean;
   accountEmail?: string;
+  /** false: MeshDrop sees only the files it put on this account's Drive. */
+  fullAccess: boolean;
   accounts?: GDriveAccountView[];
   quotaUsageBytes: number;
   quotaLimitBytes: number;
@@ -939,7 +942,8 @@ export interface DesktopApi {
     rcloneRemote?: string;
   }, mode?: 'summary'): Promise<GDriveStateView>;
   /** Opens Google sign-in in the browser; resolves with the new state once it has finished. */
-  gdriveAuthStart?(): Promise<GDriveStateView>;
+  /** Signs in for the files MeshDrop puts on the Drive, or with `full` for the whole Drive; `email`: this account, changing what it allows. */
+  gdriveAuthStart?(full?: boolean, email?: string): Promise<GDriveStateView>;
   gdriveLogout?(): Promise<GDriveStateView>;
   gdriveRefreshAbout?(): Promise<GDriveStateView>;
   gdriveList?(parentId: string, search?: string, foldersOnly?: boolean): Promise<GDriveFileView[]>;

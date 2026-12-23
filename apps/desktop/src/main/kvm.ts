@@ -146,8 +146,21 @@ export interface AdbDevice {
 
 export class Adb {
   readonly bin: string;
-  constructor(bin = 'adb') {
+  /** Finds phones on the network when adb itself cannot (Linux distributions build it without mDNS):
+   * takes the kind and a name's beginning, and answers like `adb mdns services`. */
+  readonly find: string[];
+  constructor(bin = 'adb', find: string[] = []) {
     this.bin = bin;
+    this.find = find;
+  }
+
+  async #announced(kind: 'connect' | 'pairing', name = ''): Promise<{ name: string; ip: string; port: number }[]> {
+    const parse = kind === 'connect' ? parseMdns : parsePairingMdns;
+    const of = (out: string) => parse(out).filter((s) => s.name.startsWith(name));
+    const list = of(await this.#adb(['mdns', 'services'], 8000).catch(() => ''));
+    const [find, ...args] = this.find;
+    if (list.length > 0 || !find) return list;
+    return of(await run(find, [...args, kind, ...(name ? [name] : [])], { timeout: 12_000 }).then((r) => `${r.stdout}`, () => ''));
   }
 
   async #adb(args: string[], timeout = 15_000): Promise<string> {
@@ -177,8 +190,7 @@ export class Adb {
 
   /** Finds a phone advertising _adb-tls-pairing._tcp on mDNS (after scanning our QR code). */
   async findPairing(service: string): Promise<{ ip: string; port: number } | null> {
-    const mdns = await this.#adb(['mdns', 'services'], 5000).catch(() => '');
-    return parsePairingMdns(mdns).find((s) => s.name === service || s.name.startsWith(service)) ?? null;
+    return (await this.#announced('pairing', service))[0] ?? null;
   }
 
   /** The phone at this LAN address, over a USB cable (its Wi-Fi address tells which phone it is). */
@@ -198,8 +210,7 @@ export class Adb {
     if (usb) return usb;
     const already = have.find((d) => d.state === 'device' && d.serial.startsWith(`${ip}:`));
     if (already) return already.serial;
-    const mdns = await this.#adb(['mdns', 'services'], 8000).catch(() => '');
-    const hit = parseMdns(mdns).find((s) => s.ip === ip);
+    const hit = (await this.#announced('connect')).find((s) => s.ip === ip);
     if (!hit) return null;
     const out = await this.#adb(['connect', `${hit.ip}:${hit.port}`], 10_000).catch(() => '');
     return /connected to/i.test(out) ? `${hit.ip}:${hit.port}` : null;

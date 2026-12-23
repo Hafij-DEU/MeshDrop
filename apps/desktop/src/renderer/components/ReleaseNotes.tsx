@@ -23,6 +23,15 @@ function atOrBefore(a: string, b: string): boolean {
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.5',
+    changes: [
+      { page: 'Google Drive', kind: 'new', text: 'Sign in without Google\u2019s warning page. Full Drive access is under Setup › Advanced.' },
+      { page: 'Google Drive', kind: 'new', on: 'phone', text: 'Sign in without Google\u2019s warning page. Full Drive access is under Setup › Advanced.' },
+      { page: 'Sound', kind: 'modified', text: 'PC sound to phone over TCP: less delay, and it catches up after a Wi-Fi hiccup.' },
+      { page: 'Sound', kind: 'modified', on: 'phone', text: 'PC sound to phone over TCP: less delay, and it catches up after a Wi-Fi hiccup.' },
+    ],
+  },
+  {
     version: '0.13.3',
     changes: [
       { page: 'Google Drive', kind: 'modified', text: 'Several accounts, three Live Sync modes, Deletion Protection, and transfers in the Rust engine.' },
@@ -555,6 +564,23 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.5',
+    date: '2026-12-24',
+    features: ['driveUploads'],
+    items: [
+      ['New', 'Google Drive: signing in asks only for the files MeshDrop puts on your Drive. No warning page from Google, and no limit on how many people can sign in.'],
+      ['New', 'Google Drive › Setup › Advanced: the Full Drive access switch lets MeshDrop show, download, sync and mount your whole Drive.'],
+      ['New', 'Calls that ring on your phone, also from WhatsApp, show on the PC and stay there until the call ends or is answered.'],
+      ['New', 'A click on a WhatsApp, Telegram, Messenger, Instagram or Discord notification from your phone opens that app on the PC, or its website.'],
+      ['Improved', 'Google Drive accounts that are signed in already keep full access.'],
+      ['Improved', 'PC sound to phone: less delay with TCP on good Wi-Fi.'],
+      ['Fixed', 'PC sound to phone: UDP, ADPCM and Ultra 5ms were silent; only TCP played.'],
+      ['Fixed', 'Pairing a phone for wireless debugging with the QR code did nothing on Linux.'],
+      ['Fixed', 'PC sound to phone: TCP stayed behind after a Wi-Fi hiccup. It now catches up by itself.'],
+      ['Fixed', 'Browser extension: it said that no phone is reachable although one was connected.'],
+    ],
+  },
   {
     version: '0.13.3',
     date: '2026-12-23',

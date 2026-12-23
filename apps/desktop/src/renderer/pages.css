@@ -728,6 +728,11 @@ button.ext-key-card:hover { transform: translateY(-1px); border-color: color-mix
   border: 1px solid var(--border); background: color-mix(in srgb, var(--panel) 92%, transparent);
   color: var(--text); box-shadow: none; cursor: pointer; }
 .gd-meta-pill.active { border-color: color-mix(in srgb, var(--accent, #6366f1) 45%, var(--border)); }
+.gd-access { margin: 0 0 14px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; }
+.gd-access summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.gd-access-row { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+.gd-access p { margin: 2px 0 0; font-size: 13px; }
+.gd-access-note { margin-bottom: 10px; font-size: 13px; }
 .gd-accounts { display: flex; flex-direction: column; gap: 6px; margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); }
 .gd-accounts-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 2px; }
 .gd-account-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 6px 0; border-top: 1px solid var(--border); }

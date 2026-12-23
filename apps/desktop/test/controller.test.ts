@@ -619,6 +619,22 @@ describe('AppController internet access', () => {
     await A.c.appSend(bId, { kind: 'notify-removed', key: 'k1' });
     expect(B.c.state().phoneNotes).toEqual([]);
 
+    // a call stays until the phone says that it ended; a click opens the app
+    const calls: string[] = [];
+    let click: (() => void) | undefined;
+    B.p.notifyCall = (title, body, onClick) => {
+      calls.push(`${title}|${body}`);
+      click = onClick;
+      return () => void calls.push('closed');
+    };
+    B.p.openPhoneApp = (label) => void calls.push(`open ${label}`);
+    await A.c.appSend(bId, { kind: 'notify', key: 'c1', app: 'WhatsApp', title: 'Ada', text: 'Incoming voice call', call: true });
+    expect(calls).toEqual([expect.stringMatching(/WhatsApp\|Ada: Incoming voice call$/)]);
+    click?.();
+    expect(calls[1]).toBe('open WhatsApp');
+    await A.c.appSend(bId, { kind: 'notify-removed', key: 'c1' });
+    expect(calls.slice(2)).toEqual(['closed']);
+
     expect(await A.c.appSend(bId, { kind: 'open-url', url: 'javascript:alert(1)' })).toMatchObject({ status: 400 });
     expect(await A.c.appSend(bId, { kind: 'open-url', url: 'https://example.com/a' })).toMatchObject({ status: 200 });
     expect(B.p.urls).toEqual(['https://example.com/a']);

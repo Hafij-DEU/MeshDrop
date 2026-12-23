@@ -218,6 +218,7 @@ fn message(a: &Value) -> Result<Value> {
             }
             m.insert("time".into(), if v["time"].is_number() { v["time"].clone() } else { json!(now_ms()) });
             m.insert("replyable".into(), json!(yes(&v, "replyable")));
+            m.insert("call".into(), json!(yes(&v, "call")));
         }
         (false, "handoff" | "handoff-open") | (_, "open-url") | (true, "handoff") => {
             if !yes(a, "openLinks") {
@@ -587,6 +588,8 @@ mod tests {
         assert_eq!(ask(json!({ "kind": "webcam", "set": { "on": true, "rotate": 45, "camera": "back" } }), json!({}))["msg"]["set"], json!({ "on": true, "camera": "back" }));
         let n = ask(json!({ "kind": "notify", "key": "k", "title": "a\nb", "time": 5 }), json!({ "phoneNotifications": true }));
         assert_eq!((&n["msg"]["title"], &n["msg"]["time"], &n["msg"]["replyable"]), (&json!("a b"), &json!(5), &json!(false)));
+        let ring = |c: Value| ask(json!({ "kind": "notify", "key": "k", "call": c }), json!({ "phoneNotifications": true }))["msg"]["call"].clone();
+        assert_eq!((ring(json!(true)), ring(json!("yes"))), (json!(true), json!(false)));
         let h = ask(json!({ "kind": "hotspot", "ssid": "net", "psk": "12345678", "hosts": ["1.2.3.4:5", "x:1", "1.2.3.4"] }), json!({}));
         assert_eq!(h["msg"]["hosts"], json!(["1.2.3.4:5"]));
         assert_eq!(refused(ask(json!({ "kind": "hotspot", "ssid": "net", "psk": "short" }), json!({}))), no(400, "bad-hotspot"));

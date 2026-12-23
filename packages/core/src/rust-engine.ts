@@ -400,8 +400,10 @@ export class RustEngine extends EventEmitter {
         req.once('end', () => (req.complete = true));
         req.method = q.method as string;
         req.url = `/mesh/v1/stream/${q.path as string}${q.query ? `?${q.query as string}` : ''}`;
-        // the mesh connection's port (a Bluetooth stream's backlog is found by it), not the pipe's
+        // the mesh connection's other end, not the pipe's: a Bluetooth stream's backlog is found by the port, and
+        // PC sound in UDP packets (UDP, ADPCM, Ultra) goes to the address
         Object.defineProperty(sock, 'remotePort', { value: (q.remotePort as number | null) ?? undefined });
+        Object.defineProperty(sock, 'remoteAddress', { value: (q.remoteAddress as string | null) ?? undefined });
         req.socket = sock;
         unframe(sock, req);
         const res = new PipeResponse(sock);

@@ -19,6 +19,13 @@ export interface HandoffHooks {
 
 const fromExtension = (req: IncomingMessage) => /^(chrome|moz)-extension:\/\/[a-z0-9-]+$/i.test(req.headers.origin ?? '');
 
+/**
+ * Chromium leaves Origin out of an extension's GET. It marks the request as coming from no site instead, in
+ * headers that a page cannot set: a page's own request always says cross-site or same-origin.
+ */
+const extensionGet = (req: IncomingMessage) =>
+  req.method === 'GET' && req.headers.origin === undefined && req.headers['sec-fetch-site'] === 'none' && req.headers['sec-fetch-mode'] === 'cors';
+
 async function body(req: IncomingMessage): Promise<unknown> {
   let n = 0;
   const parts: Buffer[] = [];
@@ -36,7 +43,7 @@ export function startHandoffServer(h: HandoffHooks, port = HANDOFF_PORT): Promis
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       res.end(JSON.stringify(v));
     };
-    if (!fromExtension(req)) return reply(403, { error: 'extensions only' });
+    if (!fromExtension(req) && !extensionGet(req)) return reply(403, { error: 'extensions only' });
     void (async () => {
       try {
         if (req.method === 'POST' && req.url === '/state') {

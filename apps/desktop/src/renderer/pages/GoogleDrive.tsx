@@ -3,6 +3,7 @@ import type { GDriveFileView, GDriveStateView, GDriveTransferView, GDriveVerifyR
 import type { Run } from '../App.tsx';
 import { NewStamp } from '../components/ReleaseNotes.tsx';
 import { DriveDestinationPicker } from '../components/DriveDestinationPicker.tsx';
+import { Switch } from '../components/Kit.tsx';
 import { PageArt } from '../components/PageArt.tsx';
 import { fmtBytes, fmtTime, formatDriveUploadResult } from '../format.ts';
 
@@ -15,6 +16,8 @@ export { summarizeDrive } from '../../shared/drive-summary.ts';
 interface Crumb { id: string; name: string }
 
 const ANDROID_TOKEN_KEY = 'md.gdrive.token';
+/** 'no': the phone's sign-in sees only MeshDrop's own files. Not set: signed in before 0.13.4, with full access. */
+const ANDROID_FULL_KEY = 'md.gdrive.fullAccess';
 const ANDROID_REFRESH_KEY = 'md.gdrive.refresh';
 type AndroidDriveJob = {
   id: string;
@@ -29,7 +32,8 @@ type AndroidDriveJob = {
   rustEngine?: boolean;
 };
 type AndroidDriveBridge = {
-  gdriveAndroidAuth?: () => Promise<{ accessToken?: string; refreshToken?: string; expiresIn?: number }>;
+  /** `full`: the whole Drive; without it only the files MeshDrop put there. */
+  gdriveAndroidAuth?: (full: boolean) => Promise<{ accessToken?: string; refreshToken?: string; expiresIn?: number; fullAccess?: boolean }>;
   gdriveAndroidRefresh?: (refreshToken: string) => Promise<{ accessToken?: string; expiresIn?: number }>;
   gdriveAndroidSetToken?: (accessToken: string, refreshToken: string) => Promise<boolean>;
   gdriveAndroidList?: (parentId: string, search: string) => Promise<GDriveFileView[]>;
@@ -559,6 +563,62 @@ function BatchQueueView({
   );
 }
 
+/** The Full Drive access switch, folded away: most people never need it, and it is offered nowhere else. */
+function DriveAccess({ full, onChange }: { full: boolean; onChange: () => void }) {
+  return (
+    <details className="gd-access">
+      <summary>Advanced</summary>
+      <div className="gd-access-row">
+        <div className="grow">
+          <strong>Full Drive access</strong>
+          <p className="muted">
+            {full
+              ? 'On. MeshDrop can show, download, sync and mount everything on this Drive.'
+              : 'Off. MeshDrop sees only the files and folders that MeshDrop put on this Drive.'}
+          </p>
+        </div>
+        <Switch checked={full} onChange={onChange} label="Full Drive access" />
+      </div>
+    </details>
+  );
+}
+
+/** Says what changes before the person signs in again with more or less access. */
+function AccessDialog({ full, onCancel, onConfirm }: { full: boolean; onCancel: () => void; onConfirm: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCancel();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onCancel]);
+  return (
+    <div className="modal-backdrop" onClick={onCancel}>
+      <div role="alertdialog" aria-modal="true" aria-labelledby="gd-access-title" className="modal gd-signout" onClick={(e) => e.stopPropagation()}>
+        <h2 id="gd-access-title">{full ? 'Turn on Full Drive access?' : 'Turn off Full Drive access?'}</h2>
+        {full ? (
+          <>
+            <p>MeshDrop can then show, download, sync and mount everything on your Drive, not only what it put there. You sign in with Google once more.</p>
+            <p>
+              Google has not checked MeshDrop yet, so it first shows “Google hasn’t verified this app”. Choose <strong>Advanced</strong>, then{' '}
+              <strong>Go to MeshDrop</strong>. Only a limited number of people can do this until Google has checked it.
+            </p>
+          </>
+        ) : (
+          <p>
+            You sign in once more, and MeshDrop then sees only the files and folders it put on this Drive. Live Sync and uploads into other folders stop
+            working. Nothing on your Drive is deleted.
+          </p>
+        )}
+        <div className="row gd-signout-actions">
+          <button type="button" autoFocus onClick={onCancel}>Cancel</button>
+          <button type="button" className="primary" onClick={onConfirm}>Continue to Google</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 type SignOutTarget = { email?: string; all?: boolean };
 
 /**
@@ -617,6 +677,8 @@ function SignOutDialog({ target, onCancel, onConfirm }: { target: SignOutTarget;
 
 export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab: DriveSubTab; seq: number } }) {
   const [signOut, setSignOut] = useState<SignOutTarget | null>(null);
+  const [accessTo, setAccessTo] = useState<boolean | null>(null);
+  const [androidFull, setAndroidFull] = useState(() => localStorage.getItem(ANDROID_FULL_KEY) !== 'no');
   const desktopApi = window.meshdrop.gdriveState ? window.meshdrop : null;
   const [subTab, setSubTab] = useState<SubTab>(initialTab?.tab ?? 'browse');
   useEffect(() => {
@@ -792,6 +854,43 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
     void refreshState();
   }, [refreshState]);
 
+  /** Signs the phone in; false: Google gave no sign-in. */
+  const androidSignIn = async (full: boolean): Promise<boolean> => {
+    const res = await (window.meshdrop as AndroidDriveBridge).gdriveAndroidAuth?.(full);
+    if (!res?.accessToken) return false;
+    localStorage.setItem(ANDROID_TOKEN_KEY, res.accessToken);
+    if (res.refreshToken) localStorage.setItem(ANDROID_REFRESH_KEY, res.refreshToken);
+    const allowed = res.fullAccess ?? full;
+    localStorage.setItem(ANDROID_FULL_KEY, allowed ? 'yes' : 'no');
+    setAndroidFull(allowed);
+    setAndroidToken(res.accessToken);
+    return true;
+  };
+  /** A folder in use is not visible with the small access: Drive answers 404 for it. */
+  const hidden = (e?: string) => /\b404\b|not found/i.test(e ?? '');
+  const accessTrouble = !(desktopApi ? gd?.fullAccess !== false : androidFull) && (desktopApi
+    ? Boolean(gd?.liveRules.some((r) => hidden(r.lastStatus)) || gd?.transfers.some((x) => x.status === 'failed' && hidden(x.message)))
+    : androidJobs.some((j) => j.status === 'failed' && hidden(j.error)));
+  const fullAccess = desktopApi ? gd?.fullAccess !== false : androidFull;
+  /** Signs the same account in again with the other access. */
+  const changeAccess = (full: boolean) => {
+    setAccessTo(null);
+    void run(async () => {
+      let allowed = full;
+      if (desktopApi) {
+        const s = await desktopApi.gdriveAuthStart!(full, gd?.accountEmail);
+        setGd(s);
+        allowed = s.fullAccess;
+      } else {
+        if (!(await androidSignIn(full))) return;
+        allowed = localStorage.getItem(ANDROID_FULL_KEY) !== 'no';
+      }
+      setCrumbs([{ id: 'root', name: 'My Drive' }]);
+      if (allowed !== full) return 'Google did not give full access. Nothing else changed.';
+      return full ? 'Full Drive access is on' : 'Full Drive access is off';
+    });
+  };
+
   const isSignedIn = desktopApi ? Boolean(gd?.authenticated) : Boolean(androidToken.trim());
 
   useEffect(() => {
@@ -945,6 +1044,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
 
   return (
     <section className="gd-compact">
+      {accessTo !== null && <AccessDialog full={accessTo} onCancel={() => setAccessTo(null)} onConfirm={() => changeAccess(accessTo)} />}
       {/* Compact Account & Storage Quota Strip */}
       {gd?.authenticated && (
         <div className="gd-top-meta">
@@ -1214,9 +1314,10 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
           {!isSignedIn ? (
             <div className="card">
               <p>
-                <strong>Sign in with Google</strong> to browse all 5 TB online-only, run parallel uploads &amp; downloads that survive PC restarts,
-                live-sync folders, and mount Drive in Harbor Files.
+                <strong>Sign in with Google</strong> to run parallel uploads &amp; downloads that survive restarts, live-sync folders, and mount Drive in
+                Harbor Files.
               </p>
+              <p className="muted">MeshDrop sees only the files it puts on your Drive.</p>
               <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                 {desktopApi?.gdriveAuthStart ? (
                   <button
@@ -1235,13 +1336,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                     className="primary"
                     onClick={() =>
                       void run(async () => {
-                        const res = await (window.meshdrop as AndroidDriveBridge).gdriveAndroidAuth?.();
-                        if (res?.accessToken) {
-                          localStorage.setItem(ANDROID_TOKEN_KEY, res.accessToken);
-                          if (res.refreshToken) localStorage.setItem(ANDROID_REFRESH_KEY, res.refreshToken);
-                          setAndroidToken(res.accessToken);
-                          return 'Signed in with Google Drive';
-                        }
+                        if (await androidSignIn(false)) return 'Signed in with Google Drive';
                         setSubTab('setup');
                         return 'Sign in on the Setup tab';
                       })
@@ -1256,6 +1351,11 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
             </div>
           ) : (
             <>
+              {accessTrouble && (
+                <div className="gd-access gd-access-note" role="note">
+                  A folder in use here was not put on Drive by MeshDrop, so MeshDrop cannot see it.
+                </div>
+              )}
               <div className="gdrive-toolbar">
                 <label className="gdrive-search-pill">
                   <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -1263,7 +1363,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                     <path d="M13.5 13.5L17.5 17.5" strokeLinecap="round" />
                   </svg>
                   <input
-                    placeholder="Search all 5 TB on Google Drive..."
+                    placeholder="Search Google Drive..."
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     onKeyDown={(e) => {
@@ -1579,13 +1679,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                     <button
                       onClick={() =>
                         void run(async () => {
-                          const res = await androidBridge?.gdriveAndroidAuth?.();
-                          if (res?.accessToken) {
-                            localStorage.setItem(ANDROID_TOKEN_KEY, res.accessToken);
-                            if (res.refreshToken) localStorage.setItem(ANDROID_REFRESH_KEY, res.refreshToken);
-                            setAndroidToken(res.accessToken);
-                            return 'Re-signed in to Google Drive';
-                          }
+                          if (await androidSignIn(androidFull)) return 'Re-signed in to Google Drive';
                         })
                       }
                     >
@@ -2564,6 +2658,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                       <span className="gd-account-email">
                         {acc.email}
                         {acc.active && <span className="gd-account-badge">Active</span>}
+                        {acc.fullAccess && <span className="gd-account-badge">Full access</span>}
                       </span>
                       <span className="muted gd-account-quota">
                         {fmtBytes(acc.quotaUsageBytes)} of {fmtBytes(acc.quotaLimitBytes)}
@@ -2579,6 +2674,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                   ))}
                 </div>
               )}
+              {gd?.authenticated && <DriveAccess full={fullAccess} onChange={() => setAccessTo(!fullAccess)} />}
               {signOut && (
                 <SignOutDialog
                   target={signOut}
@@ -2700,6 +2796,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
           ) : (
             <>
               <h3 style={{ marginTop: 0 }}>Android Google Drive Access</h3>
+              {androidToken.trim() && <DriveAccess full={fullAccess} onChange={() => setAccessTo(!fullAccess)} />}
               <p className="muted">Paste a Google Drive OAuth access token to browse your 5 TB Drive directly from MeshDrop on Android.</p>
               <div className="row" style={{ gap: 8 }}>
                 <input
@@ -2713,6 +2810,8 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                   className="primary"
                   onClick={() => {
                     localStorage.setItem(ANDROID_TOKEN_KEY, androidToken.trim());
+                    localStorage.removeItem(ANDROID_FULL_KEY); // unknown for a token from elsewhere
+                    setAndroidFull(true);
                     setSubTab('browse');
                   }}
                 >

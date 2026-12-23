@@ -78,6 +78,8 @@ describe('opus content types', () => {
   it('passes the chosen bitrate to the encoder', () => {
     expect(encodeArgs(2, 8_000)).toContain('bitrate=8000');
     expect(encodeArgs(1)).toContain('bitrate=24000');
+    expect(encodeArgs(2)).toContain('frame-size=20'); // Bluetooth
+    expect(encodeArgs(2, 96_000, 10)).toContain('frame-size=10'); // Wi-Fi
   });
 });
 

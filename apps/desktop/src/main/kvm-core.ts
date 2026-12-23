@@ -11,6 +11,8 @@ export interface CoreKvmDeps extends Pick<KvmDeps, 'settings' | 'appSend' | 'lan
   /** The capture helper's command, and adb's. */
   helper: string[];
   adb?: string;
+  /** Finds phones on the network when adb itself cannot (`Adb.find` in kvm.ts). */
+  find?: string[];
   /** Look whether this user may read the mice and keyboards (tests do not). */
   check?: boolean;
 }
@@ -43,7 +45,7 @@ export class CoreKvm {
 
   constructor(deps: CoreKvmDeps) {
     this.#d = deps;
-    this.#id = coreCall<number>('kvm', { do: 'start', helper: deps.helper, adb: deps.adb ?? 'adb', check: deps.check === true, settings: deps.settings() });
+    this.#id = coreCall<number>('kvm', { do: 'start', helper: deps.helper, adb: deps.adb ?? 'adb', find: deps.find ?? [], check: deps.check === true, settings: deps.settings() });
     // its events come later on this thread, so none is missed
     this.#off = onCoreKvm(this.#id, (news) => this.#hear(news as News));
   }

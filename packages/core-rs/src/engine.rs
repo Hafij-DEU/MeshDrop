@@ -4282,9 +4282,10 @@ impl Engine {
         let query = req.uri().query().unwrap_or_default().to_string();
         let headers: serde_json::Map<String, Value> = req.headers().iter().filter_map(|(k, v)| Some((k.as_str().to_string(), json!(v.to_str().ok()?)))).collect();
         let (token, conn) = crate::jsbridge::expect();
-        let remote_port = req.extensions().get::<std::net::SocketAddr>().map(|a| a.port());
+        let remote = req.extensions().get::<std::net::SocketAddr>().copied();
         let gone = req.extensions().get::<crate::peer_close::PeerClose>().cloned();
-        let ask_req = json!({ "op": "stream", "peer": &*peer, "method": req.method().as_str(), "path": path, "query": query, "headers": headers, "token": token, "remotePort": remote_port });
+        let ask_req = json!({ "op": "stream", "peer": &*peer, "method": req.method().as_str(), "path": path, "query": query, "headers": headers, "token": token,
+            "remotePort": remote.map(|a| a.port()), "remoteAddress": remote.map(|a| a.ip().to_canonical().to_string()) });
         let handled = crate::jsbridge::ask(&ask, ask_req, Duration::from_secs(30)).await.map(|v| v == true).unwrap_or(false);
         if !handled {
             crate::jsbridge::forget(&token);

@@ -164,9 +164,12 @@ final class MediaCast {
             tb.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY);
         }
         AudioTrack t = tb.build();
+        if (!bluetooth && !ultra) trim.fit(t.getBufferCapacityInFrames());
         java.util.logging.Logger log = java.util.logging.Logger.getLogger("MeshDropBt");
         A2dpKeepAlive keep = bluetooth && pcAddress != null ? new A2dpKeepAlive(ctx, pcAddress, t) : null;
         try {
+            // with another app open a normal thread waits for the CPU, and the short queue runs dry
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO);
             t.play();
             byte[] buf = new byte[4096];
             int carry = 0;
@@ -187,6 +190,7 @@ final class MediaCast {
                 }
                 if (now - headMoved < 300) { // playing (a starting or refilling track must fill up first)
                     from = whole - trim.keep(whole / 4, Math.max(0, written - head)) * 4;
+                    if (from > 0 && from < whole) LiveTrim.blend(buf, from, whole);
                 }
                 if (whole > from) {
                     int w = t.write(buf, from, whole - from);

@@ -1,3 +1,35 @@
+# MeshDrop v0.13.5
+
+Google Drive sign-in is open to everyone, without Google's warning page. Calls that ring on your phone show on the PC, and all four sound modes to the phone work again.
+
+## Google Drive
+
+- New: signing in asks only for the files that MeshDrop puts on your Drive. Google shows no "app isn't verified" page for this, and there is no limit on how many people can sign in.
+- New: a **Full Drive access** switch under **Google Drive › Setup › Advanced**, on the PC and the phone. Turn it on to show, download, sync and mount everything on your Drive. Google then shows its warning page first, and lets a limited number of people do this until it has checked MeshDrop.
+- Improved: accounts that are signed in already keep full access. Each account in Setup shows whether it has it.
+- Improved: the Drive page says when a folder in use cannot be seen without full access.
+
+## Phone notifications on the PC
+
+- New: calls that ring on your phone, also from WhatsApp, show on the PC and stay there until the call ends or is answered. The phone app and the PC app both need this version.
+- New: a click on a WhatsApp, Telegram, Messenger, Instagram or Discord notification from your phone opens that app on the PC, or its website.
+
+## Sound
+
+- Fixed: **PC sound to phone** was silent with UDP, ADPCM and Ultra 5ms. The PC did not know where to send the sound; only TCP played.
+- Fixed: **PC sound to phone** over TCP stayed behind after a Wi-Fi hiccup. It now catches up by itself.
+- Improved: **PC sound to phone** over TCP plays with less delay on good Wi-Fi.
+
+## Shared mouse & keyboard
+
+- Fixed: pairing a phone for wireless debugging with the QR code did nothing on Linux, where `adb` cannot find phones by itself. MeshDrop now finds the phone, pairs and connects.
+
+## Browser extension
+
+- Fixed: the MeshDrop button in Chrome, Brave and Edge said "No phone is reachable right now" although a phone was connected.
+
+**All changes, build by build:** [CHANGELOG.md](https://github.com/Hafij-DEU/MeshDrop/blob/v0.13.5/CHANGELOG.md) · [v0.13.3...v0.13.5](https://github.com/Hafij-DEU/MeshDrop/compare/v0.13.3...v0.13.5)
+
 # MeshDrop v0.13.3
 
 Everything since 0.13.2. MeshDrop's engine is now written in Rust, Google Drive and Live Sync are much safer and faster, and sound and phone windows run more smoothly over Wi-Fi.

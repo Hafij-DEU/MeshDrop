@@ -32,13 +32,17 @@ export const opusLiveBytes = (bitrate: number): number => bitrate / 8 + 1300;
 
 const RTP_CAPS = 'application/x-rtp-stream,media=audio,clock-rate=48000,encoding-name=OPUS,payload=96';
 
-/** gst-launch arguments: s16le 48 kHz PCM in, RFC 4571 Opus RTP out. */
-export function encodeArgs(channels: 1 | 2, bitrate = opusBitrate(channels)): string[] {
+/**
+ * gst-launch arguments: s16le 48 kHz PCM in, RFC 4571 Opus RTP out. A frame leaves only once it is full, and
+ * the phone's decoder holds one back, so over Wi-Fi 10 ms frames bring the sound about 20 ms earlier than
+ * the 20 ms ones that a Bluetooth link needs to save bytes.
+ */
+export function encodeArgs(channels: 1 | 2, bitrate = opusBitrate(channels), frameSizeMs = 20): string[] {
   return [
-    '-q', 'fdsrc', 'fd=0', '!',
+    '-q', 'fdsrc', 'fd=0', `blocksize=${frameSizeMs * 48 * channels * 2}`, '!',
     'rawaudioparse', 'format=pcm', 'pcm-format=s16le', 'sample-rate=48000', `num-channels=${channels}`, '!',
     'audioconvert', '!',
-    'opusenc', `bitrate=${bitrate}`, 'bitrate-type=vbr', 'frame-size=20', 'inband-fec=true', 'packet-loss-percentage=10', '!',
+    'opusenc', `bitrate=${bitrate}`, 'bitrate-type=vbr', `frame-size=${frameSizeMs}`, 'inband-fec=true', 'packet-loss-percentage=10', '!',
     'rtpopuspay', 'pt=96', '!',
     'rtpstreampay', '!',
     'fdsink', 'fd=1', 'sync=false',
@@ -73,8 +77,8 @@ function gst(args: string[], cmd = 'gst-launch-1.0'): Duplex {
 }
 
 /** PCM in, Opus RTP (RFC 4571) out. */
-export function opusEncoder(channels: 1 | 2, o: { bitrate?: number; cmd?: string } = {}): Duplex {
-  return gst(encodeArgs(channels, o.bitrate), o.cmd);
+export function opusEncoder(channels: 1 | 2, o: { bitrate?: number; frameSizeMs?: number; cmd?: string } = {}): Duplex {
+  return gst(encodeArgs(channels, o.bitrate, o.frameSizeMs), o.cmd);
 }
 
 /**

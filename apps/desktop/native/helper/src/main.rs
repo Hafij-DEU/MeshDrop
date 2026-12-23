@@ -7,6 +7,8 @@
 //!   meshdrop-phone-media.py).
 //! - `adb-discovery`: a JSON list of paired ADB names on stdin, the matching Avahi announcements of
 //!   `_adb-tls-connect._tcp` as JSON on stdout (was meshdrop-adb-discovery.py).
+//! - `adb-mdns connect|pairing [NAME]`: the phones Avahi sees with wireless debugging on, or showing a
+//!   pairing code (whose name starts with NAME), written like `adb mdns services`.
 //! - `remote-input TOKEN_FILE`: input from a phone through the RemoteDesktop portal (was
 //!   meshdrop-input.py).
 //! - `bluetooth SOCKET`: the MeshDrop RFCOMM profile with BlueZ (was meshdrop-bt.py).
@@ -49,6 +51,7 @@ fn main() {
         Some("camera-sink") => camera_sink::run(&args[1..]),
         Some("phone-media") => phone_media::run(),
         Some("adb-discovery") => adb_discovery::run(),
+        Some("adb-mdns") => adb_discovery::run_services(&args[1..]),
         Some("remote-input") => remote_input::run(&args[1..]),
         Some("bluetooth") => bluetooth::run(&args[1..]),
         Some("kvm-capture") => kvm_capture::run(),
@@ -65,7 +68,7 @@ fn main() {
         Some("adpcm-encode") => adpcm::run_encode(),
         Some("phone-setup") => phone_setup::run(&args[1..]),
         Some("wifi-adb") => wifi_adb::run(),
-        _ => Err(anyhow::anyhow!("usage: meshdrop-helper camera-sink|phone-media|adb-discovery|remote-input|bluetooth|kvm-capture|android-desk|sound-sink|phone-sessions|gdrive-scan|gdrive-watch|fsdav|netman|adpcm-send|adpcm-encode|phone|phone-setup|wifi-adb")),
+        _ => Err(anyhow::anyhow!("usage: meshdrop-helper camera-sink|phone-media|adb-discovery|adb-mdns|remote-input|bluetooth|kvm-capture|android-desk|sound-sink|phone-sessions|gdrive-scan|gdrive-watch|fsdav|netman|adpcm-send|adpcm-encode|phone|phone-setup|wifi-adb")),
     };
     if let Err(error) = result {
         eprintln!("meshdrop-helper: {error:#}");

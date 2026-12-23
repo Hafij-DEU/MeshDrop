@@ -132,3 +132,65 @@ it('Sign Out signs out of every account', async () => {
   expect(s.authenticated).toBe(false);
   expect(s.accounts ?? []).toEqual([]);
 });
+
+/** Plays Google for one account: the token it gives says `scope`. */
+function google(scope: string | undefined, email: string, refreshWorks = true): void {
+  vi.mocked(fetch).mockImplementation((async (url: string, init?: { body?: URLSearchParams; headers?: Record<string, string> }) => {
+    if (url.startsWith('https://oauth2.googleapis.com/token')) {
+      if (init?.body?.get('grant_type') === 'refresh_token') return refreshWorks ? Response.json({ access_token: 'old-at', expires_in: 3600 }) : Response.json({ error: 'invalid_grant' }, { status: 400 });
+      return Response.json({ access_token: 'new-at', refresh_token: 'new-rt', expires_in: 3600, scope });
+    }
+    if (url.includes('/about?')) return Response.json({ user: { emailAddress: init?.headers?.Authorization === 'Bearer a-at' ? 'a@example.com' : email }, storageQuota: {} });
+    return Response.json({ files: [] });
+  }) as unknown as typeof fetch);
+}
+const FULL = 'https://www.googleapis.com/auth/drive';
+const OWN = `${FULL}.file`;
+async function signIn(access?: { full?: boolean; email?: string }) {
+  let page!: URL;
+  const state = await manager.signIn(async (url) => {
+    page = new URL(url);
+    setTimeout(() => void callback(`code=c&state=${page.searchParams.get('state')}`), 5);
+  }, 5000, access);
+  return { state, asked: page.searchParams.get('scope'), hint: page.searchParams.get('login_hint') };
+}
+const refreshToken = () => (manager as unknown as { state: { config: { refreshToken?: string } } }).state.config.refreshToken;
+
+it('asks for MeshDrop\'s own files only, and remembers the access of each account', async () => {
+  expect(manager.getPublicState().fullAccess).toBe(true); // signed in before there was a choice
+  google(OWN, 'b@example.com');
+  const { state, asked } = await signIn();
+  expect(asked).toBe(OWN);
+  expect(state.fullAccess).toBe(false);
+  expect(Object.fromEntries(state.accounts!.map((a) => [a.email, a.fullAccess]))).toEqual({ 'a@example.com': true, 'b@example.com': false });
+  expect(manager.switchAccount('a@example.com').fullAccess).toBe(true);
+  expect(manager.switchAccount('b@example.com').fullAccess).toBe(false);
+});
+
+it('turns full access on and off for the same account', async () => {
+  google(OWN, 'a@example.com');
+  const off = await signIn({ email: 'a@example.com' });
+  expect([off.asked, off.hint, off.state.fullAccess, refreshToken()]).toEqual([OWN, 'a@example.com', false, 'new-rt']);
+  google(`openid ${FULL}`, 'a@example.com');
+  const on = await signIn({ full: true, email: 'a@example.com' });
+  expect([on.asked, on.state.fullAccess, on.state.accounts?.length]).toEqual([FULL, true, 1]);
+  google(OWN, 'a@example.com'); // asked for more, and Google gave less
+  expect((await signIn({ full: true, email: 'a@example.com' })).state.fullAccess).toBe(false);
+});
+
+it('adding an account that is here with full access does not take it away', async () => {
+  google(OWN, 'a@example.com');
+  expect((await signIn()).state.fullAccess).toBe(true);
+  expect(refreshToken()).toBe('a-rt');
+  google(OWN, 'a@example.com', false); // but an expired sign-in is replaced
+  expect((await signIn()).state.fullAccess).toBe(false);
+  expect(refreshToken()).toBe('new-rt');
+});
+
+it('asking for another access ends the sign-in that is open', async () => {
+  google(FULL, 'a@example.com');
+  const first = manager.signIn(async () => {});
+  const second = signIn({ full: true });
+  await expect(first).rejects.toThrow('Another Google sign-in was started.');
+  expect((await second).asked).toBe(FULL);
+});

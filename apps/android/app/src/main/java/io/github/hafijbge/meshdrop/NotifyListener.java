@@ -8,6 +8,7 @@ import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
+import io.github.hafijbge.meshdrop.engine.app.CallNote;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -40,8 +41,15 @@ public final class NotifyListener extends NotificationListenerService {
     public void onNotificationPosted(StatusBarNotification sbn) {
         if (sbn.getPackageName().equals(getPackageName())) return;
         Notification n = sbn.getNotification();
-        if ((n.flags & (Notification.FLAG_ONGOING_EVENT | Notification.FLAG_GROUP_SUMMARY | Notification.FLAG_FOREGROUND_SERVICE)) != 0) return;
         Bundle ex = n.extras;
+        // A call that rings is an ongoing notification too; the others (music, downloads, a call in progress) stay here.
+        boolean call = Notification.CATEGORY_CALL.equals(n.category)
+            && CallNote.rings(ex.getInt("android.callType"), n.fullScreenIntent != null, ex.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER), n.actions == null ? 0 : n.actions.length);
+        if (!call && (n.flags & (Notification.FLAG_ONGOING_EVENT | Notification.FLAG_GROUP_SUMMARY | Notification.FLAG_FOREGROUND_SERVICE)) != 0) {
+            // It was answered: the same notification now says that the call is in progress.
+            if (sent.remove(sbn.getKey()) != null) app().core().controller.forwardNotificationRemoved(sbn.getKey());
+            return;
+        }
         CharSequence title = ex.getCharSequence(Notification.EXTRA_TITLE);
         CharSequence text = ex.getCharSequence(Notification.EXTRA_BIG_TEXT);
         if (text == null) text = ex.getCharSequence(Notification.EXTRA_TEXT);
@@ -55,6 +63,7 @@ public final class NotifyListener extends NotificationListenerService {
         m.put("text", text == null ? "" : text.toString());
         m.put("time", sbn.getPostTime());
         m.put("replyable", replyAction(n) != null);
+        if (call) m.put("call", true);
         app().core().controller.forwardNotification(m);
     }
 

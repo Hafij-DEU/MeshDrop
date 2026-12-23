@@ -196,9 +196,27 @@ async fn devices(bin: &str) -> Result<Vec<Value>> {
     Ok(parse_devices(&adb(bin, &["devices", "-l"], 15).await?))
 }
 
+/// adb, and the command that finds phones on the network when adb itself cannot (Linux distributions build
+/// it without mDNS): it takes the kind and a name's beginning, and answers like `adb mdns services`.
+#[derive(Clone)]
+struct Adb {
+    bin: String,
+    find: Vec<String>,
+}
+
+/// The phones announcing "connect" or "pairing" whose name starts with `name`.
+async fn announced(a: &Adb, kind: &str, name: &str) -> Vec<(String, String, u16)> {
+    let of = |out: String| -> Vec<_> { parse_mdns(&out, kind).into_iter().filter(|s| s.0.starts_with(name)).collect() };
+    let list = of(adb(&a.bin, &["mdns", "services"], 8).await.unwrap_or_default());
+    let Some((find, args)) = a.find.split_first().filter(|_| list.is_empty()) else { return list };
+    let args: Vec<&str> = args.iter().map(String::as_str).chain([kind]).chain((!name.is_empty()).then_some(name)).collect();
+    of(adb(find, &args, 12).await.unwrap_or_default())
+}
+
 /// The phone at this LAN address, on a cable (its Wi-Fi address tells which it is) or by wireless debugging,
 /// which is connected when needed: its serial.
-async fn connect(bin: &str, ip: &str) -> Option<String> {
+async fn connect(a: &Adb, ip: &str) -> Option<String> {
+    let bin = a.bin.as_str();
     let have = devices(bin).await.unwrap_or_default();
     let ready: Vec<&str> = have.iter().filter(|d| d["state"] == "device").filter_map(|d| d["serial"].as_str()).collect();
     for serial in ready.iter().filter(|s| !wireless(s)) {
@@ -209,22 +227,47 @@ async fn connect(bin: &str, ip: &str) -> Option<String> {
     if let Some(serial) = ready.iter().find(|s| s.starts_with(&format!("{ip}:"))) {
         return Some(serial.to_string());
     }
-    let services = adb(bin, &["mdns", "services"], 8).await.unwrap_or_default();
-    let (_, ip, port) = parse_mdns(&services, "connect").into_iter().find(|s| s.1 == ip)?;
+    let (_, ip, port) = announced(a, "connect", "").await.into_iter().find(|s| s.1 == ip)?;
     let to = format!("{ip}:{port}");
     adb(bin, &["connect", &to], 10).await.is_ok_and(|o| o.to_lowercase().contains("connected to")).then_some(to)
 }
 
 /// Pairs with the phone's pairing code or QR code (Android 11+), and connects.
-async fn pair(bin: &str, to: &str, code: &str) -> Result<()> {
+async fn pair(a: &Adb, to: &str, code: &str) -> Result<()> {
     let word = |s: &str, more: &str, len: std::ops::RangeInclusive<usize>| len.contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || more.contains(c));
     ensure!(word(to, ".:[]-", 3..=80) && word(code, "-", 6..=32) && !to.starts_with('-') && !code.starts_with('-'), "Enter the IP address and port, and the 6-digit code the phone shows.");
-    let out = adb(bin, &["pair", to, code], 20).await?;
+    let out = adb(&a.bin, &["pair", to, code], 20).await?;
     if !out.to_lowercase().contains("successfully paired") {
         bail!("{}", if out.trim().is_empty() { "Pairing failed." } else { out.trim() });
     }
-    connect(bin, to.rsplit_once(':').map_or(to, |(ip, _)| ip)).await;
+    let ip = to.rsplit_once(':').map_or(to, |(ip, _)| ip);
+    if connect(a, ip).await.is_none() {
+        // Android 12 and older announce the port only as wireless debugging is switched on: look for it on this phone
+        for port in open_ports(ip, 32_768..=60_999).await.into_iter().take(6) {
+            let done = adb(&a.bin, &["connect", &format!("{ip}:{port}")], 6).await;
+            if done.is_ok_and(|o| o.to_lowercase().contains("connected to")) {
+                break;
+            }
+        }
+    }
     Ok(())
+}
+
+/// The ports that accept a connection, of the range the system picks free ports from.
+async fn open_ports(ip: &str, ports: std::ops::RangeInclusive<u16>) -> Vec<u16> {
+    use futures_util::StreamExt;
+    let Ok(ip) = ip.parse::<std::net::Ipv4Addr>() else { return Vec::new() };
+    let mut open: Vec<u16> = futures_util::stream::iter(ports)
+        .map(|port| async move {
+            let to = tokio::net::TcpStream::connect((ip, port));
+            tokio::time::timeout(Duration::from_millis(800), to).await.is_ok_and(|r| r.is_ok()).then_some(port)
+        })
+        .buffer_unordered(200)
+        .filter_map(|p| async move { p })
+        .collect()
+        .await;
+    open.sort_unstable();
+    open
 }
 
 // ---- a process that is written lines to -------------------------------------------------------------
@@ -413,19 +456,20 @@ impl Asker {
     }
 }
 
-async fn open_session(asker: Asker, bin: String, target: Value, no: u64) -> Result<Opened> {
+async fn open_session(asker: Asker, a: Adb, target: Value, no: u64) -> Result<Opened> {
     let device = target["deviceId"].as_str().context("no phone")?;
     let asked_adb = target["mode"] == "adb";
     // adb: its cable or wireless debugging first; without either, Accessibility stands in when it is on
     let serial = if asked_adb {
         match (target["serial"].as_str().filter(|s| !s.is_empty()), asker.lan_host(device).await) {
             (Some(s), _) => Some(s.to_owned()),
-            (None, Some(host)) => connect(&bin, &host).await,
+            (None, Some(host)) => connect(&a, &host).await,
             _ => None,
         }
     } else {
         None
     };
+    let bin = a.bin;
     let mut key = vec![0u8; 32];
     SystemRandom::new().fill(&mut key).map_err(|_| anyhow!("no random numbers"))?;
     let r = asker.send(device, json!({ "kind": "kvm-start", "key": STANDARD.encode(&key), "mode": if serial.is_some() { "adb" } else { "a11y" } })).await?;
@@ -484,7 +528,7 @@ struct Kvm {
     tx: mpsc::UnboundedSender<In>,
     /// How the capture helper is started, and adb.
     helper_cmd: Vec<String>,
-    adb: String,
+    adb: Adb,
     /// Look whether this user may read the devices (tests do not).
     check: bool,
     set: Value,
@@ -661,13 +705,13 @@ impl Kvm {
             "release" => self.go_home(None),
             "record" => self.record(call.unwrap_or(0)),
             "devices" | "pair" => {
-                let (tx, bin) = (self.tx.clone(), self.adb.clone());
+                let (tx, a) = (self.tx.clone(), self.adb.clone());
                 tokio::spawn(async move {
                     let error = match (v["to"].as_str(), v["code"].as_str()) {
-                        (Some(to), Some(code)) => pair(&bin, to, code).await.err().map(|e| e.to_string()),
+                        (Some(to), Some(code)) => pair(&a, to, code).await.err().map(|e| e.to_string()),
                         _ => None,
                     };
-                    let _ = tx.send(In::Devices(devices(&bin).await.unwrap_or_default(), call, error));
+                    let _ = tx.send(In::Devices(devices(&a.bin).await.unwrap_or_default(), call, error));
                 });
             }
             "qrStart" => {
@@ -1168,16 +1212,15 @@ impl Kvm {
         let password = format!("{}", URL_SAFE_NO_PAD.encode(&r[5..])).replace('-', "_");
         let no = self.number();
         let view = json!({ "state": "waiting", "payload": format!("WIFI:T:ADB;S:{service};P:{password};;") });
-        let (tx, bin) = (self.tx.clone(), self.adb.clone());
+        let (tx, a) = (self.tx.clone(), self.adb.clone());
         let poll = tokio::spawn(async move {
             let until = Instant::now() + Duration::from_secs(120);
             while Instant::now() < until {
                 tokio::time::sleep(Duration::from_millis(1500)).await;
-                let services = adb(&bin, &["mdns", "services"], 5).await.unwrap_or_default();
-                let Some((_, ip, port)) = parse_mdns(&services, "pairing").into_iter().find(|s| s.0.starts_with(&service)) else { continue };
-                let paired = pair(&bin, &format!("{ip}:{port}"), &password).await;
+                let Some((_, ip, port)) = announced(&a, "pairing", &service).await.into_iter().next() else { continue };
+                let paired = pair(&a, &format!("{ip}:{port}"), &password).await;
                 if paired.is_ok() {
-                    let _ = tx.send(In::Devices(devices(&bin).await.unwrap_or_default(), None, None));
+                    let _ = tx.send(In::Devices(devices(&a.bin).await.unwrap_or_default(), None, None));
                 }
                 let _ = tx.send(In::Qr(no, Some(paired.map(|()| ip))));
                 return;
@@ -1198,7 +1241,7 @@ fn all() -> &'static Mutex<HashMap<u64, Open>> {
     K.get_or_init(Default::default)
 }
 
-/// `{do: "start", helper: [command...], adb, check, settings}`: a number, for the rest as `id`. Then `set
+/// `{do: "start", helper: [command...], adb, find: [command...], check, settings}`: a number, for the rest as `id`. Then `set
 /// {settings}`, `restart`, `release`, `record {call}`, `devices {call}`, `pair {call, to, code}`, `qrStart
 /// {call}`, `qrStop`, `answer {ask, value | error}`, and `quit`: the phones to tell that it is over.
 pub fn call(req: &Value) -> Result<Value> {
@@ -1231,11 +1274,12 @@ fn start(req: &Value) -> Result<Value> {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let ask = Asker { id, waiting: Arc::default() };
     all().lock().unwrap().insert(id, (tx.clone(), ask.clone()));
+    let words = |key: &str| req[key].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(String::from)).collect::<Vec<_>>();
     let mut k = Kvm {
         ask,
         tx,
-        helper_cmd: req["helper"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(String::from)).collect(),
-        adb: req["adb"].as_str().unwrap_or("adb").into(),
+        helper_cmd: words("helper"),
+        adb: Adb { bin: req["adb"].as_str().unwrap_or("adb").into(), find: words("find") },
         check: req["check"] == true,
         set: req["settings"].clone(),
         last: 0,
@@ -1306,6 +1350,14 @@ mod tests {
         let quick = accel_gain("medium", 12.0, 0.0, 16.0);
         assert!(quick > 2.0 && quick <= 4.0 && accel_gain("low", 12.0, 0.0, 16.0) < quick);
         assert_eq!((accel_gain("off", 40.0, 0.0, 8.0), accel_gain("high", 40.0, 0.0, 8.0)), (1.0, 7.0));
+    }
+
+    #[tokio::test]
+    async fn finds_open_ports() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        assert!(open_ports("127.0.0.1", port.saturating_sub(300)..=port).await.contains(&port));
+        assert!(open_ports("not-an-address", 1..=2).await.is_empty());
     }
 
     #[test]

@@ -213,7 +213,7 @@ public final class Bridge {
                 p.keepAliveAction(activity, (String) args.get(0));
                 return null;
             case "gdriveAndroidAuth": {
-                Map<String, Object> tok = AndroidGDriveAuth.signIn(activity);
+                Map<String, Object> tok = AndroidGDriveAuth.signIn(activity, !args.isEmpty() && Boolean.TRUE.equals(args.get(0)));
                 AndroidGDriveTransfer.of(activity).setTokens(
                         String.valueOf(tok.get("accessToken")),
                         String.valueOf(tok.get("refreshToken")));

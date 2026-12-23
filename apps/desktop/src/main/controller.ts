@@ -56,6 +56,10 @@ const tickFailed = (e: unknown) => console.error('meshdrop: background tick fail
 
 export interface Platform {
   notify(title: string, body: string, onClick?: () => void): void;
+  /** A ringing call: stays on the screen until it is clicked or closed with the returned function. */
+  notifyCall?(title: string, body: string, onClick?: () => void): () => void;
+  /** A click on a phone app's notification: opens that app on this PC, else MeshDrop. */
+  openPhoneApp?(label: string): void;
   writeClipboard(text: string): void;
   /** Reads may be async: on Linux they run in a helper process (cliphelper.ts) and can fail or time out. */
   readClipboard(): string | Promise<string>;
@@ -119,6 +123,8 @@ export type InputPrim =
   | { t: 'key'; keysym: number; down: boolean };
 
 const MAX_PHONE_NOTES = 50;
+/** A call's notification goes away by itself after this, in case the phone could not tell that it ended. */
+const CALL_MAX_MS = 90_000;
 /** M11 burn after reading: deleted this long after the first open, or after a week unopened. */
 const BURN_AFTER_OPEN_MS = 5 * 60_000;
 const BURN_UNOPENED_MS = 7 * 86_400_000;
@@ -314,6 +320,8 @@ export class AppController extends EventEmitter {
   /** The hub's internet links (refreshed on changes and every 30 s: download counts move on their own). */
   #links: LinkView[] = [];
   #phoneNotes: PhoneNote[] = [];
+  /** Closes the notifications of ringing calls, by device and key. */
+  #calls = new Map<string, () => void>();
   #deviceStatus: Record<string, DeviceStatus> = {};
   /** When each phone was last asked for its status, by device id. */
   #statusAsked = new Map<string, number>();
@@ -415,6 +423,7 @@ export class AppController extends EventEmitter {
     if (script && !this.#kvm) {
       const native = this.#platform.kvmCaptureHelper;
       const helper = native && existsSync(native) ? [native, 'kvm-capture'] : ['python3', script];
+      const find = native && existsSync(native) ? [native, 'adb-mdns'] : [];
       const deps = {
         settings: () => this.#settings.get().kvm,
         appSend: (id: string, msg: Record<string, unknown>) => this.#e.appSend(id, msg, 5000),
@@ -423,12 +432,12 @@ export class AppController extends EventEmitter {
       };
       // with the Rust engine, sharing runs in its core too
       this.#kvm = 'openLane' in this.#e
-        ? new CoreKvm({ ...deps, helper, check: true })
+        ? new CoreKvm({ ...deps, helper, find, check: true })
         : new Kvm({
           ...deps,
           spawnCapture: () => spawnChild(helper[0]!, helper.slice(1), { stdio: ['pipe', 'pipe', 'ignore'] }),
           direct: () => ({ on: directInputAccess(), rule: existsSync(DIRECT_RULE) }),
-          adb: new Adb(),
+          adb: new Adb('adb', find),
         });
     }
     void this.#net?.guard.setEnabled(this.#settings.get().tetherNoData);
@@ -1368,7 +1377,13 @@ export class AppController extends EventEmitter {
         };
         if (!note.key) return { status: 400, body: { error: 'bad-note' } };
         this.#phoneNotes = [note, ...this.#phoneNotes.filter((n) => !(n.from === peer && n.key === note.key))].slice(0, MAX_PHONE_NOTES);
-        if (s.notifications) p.notify(`${note.fromAlias ?? t('Phone')} · ${note.app || note.title}`, note.app ? `${note.title}: ${note.text}` : note.text);
+        this.#callEnded(peer, note.key);
+        if (s.notifications) {
+          const say = [`${note.fromAlias ?? t('Phone')} · ${note.app || note.title}`, note.app ? `${note.title}: ${note.text}` : note.text] as const;
+          const open = p.openPhoneApp ? () => p.openPhoneApp!(note.app) : undefined;
+          if (msg.call === true && p.notifyCall) this.#callRings(peer, note.key, p.notifyCall(...say, open));
+          else p.notify(...say, open);
+        }
         this.#changed();
         return { status: 200, body: { ok: true } };
       }
@@ -1415,6 +1430,7 @@ export class AppController extends EventEmitter {
         return { status: 200, body: { text: (await p.readClipboard()).slice(0, MAX_CLIP_SYNC) } };
       }
       case 'notify-removed':
+        this.#callEnded(peer, String(msg.key));
         this.#phoneNotes = this.#phoneNotes.filter((n) => !(n.from === peer && n.key === msg.key));
         this.#changed();
         return { status: 200, body: { ok: true } };
@@ -1549,7 +1565,7 @@ export class AppController extends EventEmitter {
     const isBtPeer = this.#e.devices().find((d) => d.deviceId === s.peer)?.reach === 'bt';
     const bitrate = isBtPeer ? this.#settings.get().btSoundKbps * 1000 : 96_000;
     const udpPortReq = Number(s.query?.get('udpPort') ?? 0);
-    const codec = opusOut && !(udpPortReq > 0 && udpPortReq <= 65535) ? opusEncoder(2, { bitrate }) : opusIn ? opusDecoder(opusIn) : null;
+    const codec = opusOut && !(udpPortReq > 0 && udpPortReq <= 65535) ? opusEncoder(2, { bitrate, frameSizeMs: isBtPeer ? 20 : 10 }) : opusIn ? opusDecoder(opusIn) : null;
     const id = randomUUID();
     // this PC's sound over Bluetooth: the phone's A2DP link to this PC stays up meanwhile (see holdA2dp). Not
     // for the phone's microphone: it sends little and was measured smooth without it, and Bluetooth audio
@@ -1849,6 +1865,22 @@ export class AppController extends EventEmitter {
     this.#ringing = null;
     this.#platform.ring?.(false);
     this.#changed();
+  }
+
+  #callRings(peer: string, key: string, close: () => void): void {
+    const id = `${peer} ${key}`;
+    const timer = setTimeout(() => this.#callEnded(peer, key), CALL_MAX_MS);
+    timer.unref?.();
+    this.#calls.set(id, () => {
+      clearTimeout(timer);
+      close();
+    });
+  }
+
+  #callEnded(peer: string, key: string): void {
+    const id = `${peer} ${key}`;
+    this.#calls.get(id)?.();
+    this.#calls.delete(id);
   }
 
   async noteDismiss(key?: string): Promise<void> {
@@ -2251,7 +2283,8 @@ export class AppController extends EventEmitter {
   handoffDevices(): { deviceId: string; alias: string }[] {
     const e = this.#engine;
     if (!e) return [];
-    return e.devices().filter((d) => d.trusted && d.reach !== 'offline' && d.deviceType === 'mobile').map((d) => ({ deviceId: d.deviceId, alias: d.alias }));
+    // a device reached over Bluetooth or the hub does not say its type
+    return e.devices().filter((d) => d.trusted && d.reach !== 'offline' && (d.deviceType === 'mobile' || (!d.deviceType && d.role !== 'hub'))).map((d) => ({ deviceId: d.deviceId, alias: d.alias }));
   }
 
   /** "Continue on this phone": the page opens there at the same spot. */

@@ -158,8 +158,8 @@ describe.each(engines)('Kvm (%s)', (engine) => {
   // the core's helper is a process of its own
   const wait = (ms: number) => new Promise((r) => setTimeout(r, engine === 'core' ? ms + 200 : ms));
   const fakeHelper = () => (engine === 'core' ? helperProgram() : scriptedHelper());
-  const share = (h: ReturnType<typeof fakeHelper>, d: Omit<KvmDeps, 'spawnCapture' | 'adb' | 'changed'>, adb = '/nonexistent-adb') =>
-    engine === 'core' ? new CoreKvm({ ...d, helper: [h.bin], adb, changed: () => {} }) : new Kvm({ ...d, spawnCapture: () => h.p, adb: new Adb(adb), changed: () => {} });
+  const share = (h: ReturnType<typeof fakeHelper>, d: Omit<KvmDeps, 'spawnCapture' | 'adb' | 'changed'>, adb = '/nonexistent-adb', find: string[] = []) =>
+    engine === 'core' ? new CoreKvm({ ...d, helper: [h.bin], adb, find, changed: () => {} }) : new Kvm({ ...d, spawnCapture: () => h.p, adb: new Adb(adb, find), changed: () => {} });
 
   it('uses Accessibility when a Wireless debugging phone has no adb link', async () => {
     const h = fakeHelper();
@@ -393,6 +393,33 @@ esac
     await kvm.pairAdb('127.0.0.1:37000', '123456');
     expect(readFileSync(join(d, 'paired'), 'utf8')).toBe('pair 127.0.0.1:37000 123456\n');
     expect(kvm.view().adb).toEqual([{ serial: '127.0.0.1:4000', state: 'device', model: 'B C' }]);
+    kvm.dispose();
+  });
+
+  it('pairs by QR code when adb itself cannot find phones', async () => {
+    const h = fakeHelper();
+    const d = folder();
+    const [adb, find] = [join(d, 'adb'), join(d, 'find')];
+    writeFileSync(adb, `#!/bin/bash
+case "$*" in
+  "mdns services") echo "List of discovered mdns services" ;;
+  pair*) echo "$*" >> '${d}/calls'; echo "Successfully paired to 127.0.0.1:37000" ;;
+  connect*) echo "$*" >> '${d}/calls'; echo "connected to 127.0.0.1:41000" ;;
+  "devices -l") printf 'List\\n' ;;
+esac
+`);
+    writeFileSync(find, `#!/bin/bash
+[ "$1 $2" = "adb-mdns pairing" ] && printf '%s\\t_adb-tls-pairing._tcp\\t127.0.0.1:37000\\n' "$3"
+[ "$1 $2" = "adb-mdns connect" ] && printf 'adb-X-1\\t_adb-tls-connect._tcp\\t127.0.0.1:41000\\n'
+exit 0
+`);
+    for (const f of [adb, find]) chmodSync(f, 0o755);
+    const settings: KvmSettings = { on: false, targets: [], speed: 1, rightClick: 'back' };
+    const kvm = share(h, { settings: () => settings, appSend: async () => ({ status: 200, body: {} }), lanHost: async () => null }, adb, [find, 'adb-mdns']);
+    await kvm.startQrPair();
+    for (let i = 0; i < 60 && kvm.view().qrPair?.state === 'waiting'; i++) await wait(50);
+    expect(kvm.view().qrPair).toMatchObject({ state: 'paired', message: '127.0.0.1' });
+    expect(readFileSync(join(d, 'calls'), 'utf8')).toMatch(/^pair 127\.0\.0\.1:37000 [\w-]{8}\nconnect 127\.0\.0\.1:41000\n$/);
     kvm.dispose();
   });
 });

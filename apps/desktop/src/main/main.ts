@@ -17,9 +17,10 @@ import { AppController, type Platform } from './controller.ts';
 import { setDeskHelper, deskApps, deskClose, deskGroupClose, deskGroupOpen, deskIcons, deskKey, deskLaunch, deskOrient, deskStopAll, deskThemeSync, disposeEngines, engineStatus, phoneCalls, phoneDial, phoneQuickSetting, phoneQuickState, phoneSendSms, phoneSms } from './engines.ts';
 import { autostartDir, gnomeShortcutCommands, installNautilusScript, parseStrList, READ_KEYBINDINGS, sendArgs, setAutostart, validBinding } from './desktop.ts';
 import { HistoryStore } from './history.ts';
-import { Laser, mediaPlatform, remotePlatform } from './remote.ts';
+import { Laser, listApps, mediaPlatform, remotePlatform } from './remote.ts';
 import { gtkToAccelerator, parseFileNameW, printWin, savedShortcut, saveShortcut, winRemotePlatform, writeClipboardFilesWin } from './windows.ts';
 import { setupPhones } from './phonesetup.ts';
+import { pcAppFor } from './phone-app.ts';
 import { onReplaced } from './selfupdate.ts';
 import { HANDOFF_PORT, startHandoffServer } from './handoff.ts';
 import { SettingsStore, defaultSettings } from './settings.ts';
@@ -263,6 +264,26 @@ const platform: Platform = {
     const n = new Notification({ title, body, icon: join(ICONS, 'icon.png') });
     n.on('click', onClick ?? showMain); // a plain notification opens MeshDrop ("open MeshDrop to accept")
     n.show();
+  },
+  notifyCall(title, body, onClick) {
+    if (!Notification.isSupported()) return () => {};
+    // critical and never: a banner that goes away after some seconds is too short for a call
+    const n = new Notification({ title, body, icon: join(ICONS, 'icon.png'), urgency: 'critical', timeoutType: 'never' });
+    n.on('click', onClick ?? showMain);
+    n.show();
+    return () => n.close();
+  },
+  openPhoneApp(label) {
+    const to = pcAppFor(label, WIN ? [] : listApps());
+    if (!to) return showMain();
+    const web = pcAppFor(label, []) as { url: string };
+    const inBrowser = () => void shell.openExternal(web.url);
+    if (WIN) return inBrowser();
+    // Astra Browser shows a website as an app of its own; without it, the default browser does.
+    const [cmd, args] = 'id' in to ? ['gtk-launch', [to.id]] : ['astra-browser', [`--app=${to.url}`]];
+    const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+    child.on('error', inBrowser);
+    child.unref();
   },
   // Linux: through the helper's X11 clipboard (cliphelper.ts), since GNOME Wayland drops a write
   // from MeshDrop while its window is not focused; in-process if the helper cannot do it.
@@ -881,7 +902,7 @@ function wireIpc(): void {
     return gd().saveConfig(p as Record<string, never>, mode === 'summary' ? mode : undefined);
   });
   // Resolves with the new Drive state once the browser sign-in has finished.
-  handle('gdriveAuthStart', () => gd().signIn(async (url) => {
+  handle('gdriveAuthStart', (_e, full, email) => gd().signIn(async (url) => {
     // Some browsers (a snap Brave already running in the background) take the link but show no
     // window: the link is also on the clipboard to paste into any browser.
     clipboard.writeText(url);
@@ -889,7 +910,7 @@ function wireIpc(): void {
       new Notification({ title: 'Google Drive sign-in', body: 'Opening Google sign-in in your browser. No page? Paste the copied link into any browser.' }).show();
     }
     await shell.openExternal(url);
-  }));
+  }, undefined, { full: full === true, email: email ? str(email, 256) : undefined }));
   handle('gdriveLogout', () => gd().logout());
   handle('gdriveRefreshAbout', () => gd().refreshAbout());
   handle('gdriveList', (_e, parentId, search, foldersOnly) =>
