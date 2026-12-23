@@ -1,5 +1,6 @@
 package io.github.hafijbge.meshdrop.engine.app;
 
+import io.github.hafijbge.meshdrop.engine.rust.RustCore;
 import io.github.hafijbge.meshdrop.engine.Engine;
 import io.github.hafijbge.meshdrop.engine.EngineDevice;
 import io.github.hafijbge.meshdrop.engine.EngineEvent;
@@ -467,6 +468,7 @@ public final class AppController {
         } catch (IOException ignored) {
             // the files arrived; only the history entry is lost
         }
+        if (RustCore.chosen() && announce(s, alias, fs, text, clipboard, clipboardFiles, burn)) return;
         // Clipboard text is only ever placed on the clipboard: never opened, run or interpreted.
         if (clipboard && text != null && s.clipboardReceive) {
             lastClip = text; // shared clipboard: do not send it straight back
@@ -493,6 +495,41 @@ public final class AppController {
                 : n == 1 ? (text != null ? Tr.t("1 file received with a message") : Tr.t("1 file received"))
                 : text != null ? Tr.t("{n} files received with a message", "n", n) : Tr.t("{n} files received", "n", n);
         platform.notify(Tr.t("From {name}", "name", alias), body, n > 0 ? fs.get(0) : null);
+    }
+
+    /** What arrived: copied and told as the Rust core says (appcore.rs); false: it could not say. */
+    @SuppressWarnings("unchecked")
+    private boolean announce(Settings s, String alias, List<String> files, String text, boolean clipboard, boolean clipboardFiles, boolean burn) {
+        Map<String, Object> a;
+        try {
+            Map<String, Object> q = RustCore.args("do", "announce", "phone", true, "alias", alias, "files", files, "clipboard", clipboard, "clipboardFiles", clipboardFiles,
+                    "burn", burn, "clipboardReceive", s.clipboardReceive, "notifications", s.notifications);
+            if (text != null) q.put("text", text);
+            a = (Map<String, Object>) RustCore.call("app", q);
+        } catch (IOException e) {
+            return false;
+        }
+        if (a.get("copyText") instanceof String) {
+            lastClip = (String) a.get("copyText"); // shared clipboard: do not send it straight back
+            platform.writeClipboard(lastClip);
+        }
+        if (Boolean.TRUE.equals(a.get("copyFiles"))) {
+            platform.writeClipboardFiles(files);
+            lastClip = "u:" + String.join("\n", platform.clipboardUris());
+        }
+        for (Map<String, Object> n : asItems(a.get("say"))) platform.notify(said(n.get("title")), said(n.get("body")), (String) n.get("open"));
+        return true;
+    }
+
+    /** Text for people from the core: {t: the English, vars: what fills its holes, which may be text too}. */
+    private static String said(Object o) {
+        Map<String, Object> m = obj(o);
+        List<Object> vars = new ArrayList<>();
+        for (Map.Entry<String, Object> v : obj(m.get("vars")).entrySet()) {
+            vars.add(v.getKey());
+            vars.add(v.getValue() instanceof Map ? said(v.getValue()) : v.getValue());
+        }
+        return Tr.t((String) m.get("t"), vars.toArray());
     }
 
     // ---- actions --------------------------------------------------------------------------------
@@ -555,7 +592,8 @@ public final class AppController {
             if (burn) j.put("burn", true);
             if (print) j.put("print", true);
             loadScheduled();
-            synchronized (scheduled) {
+            if (scheduledInCore) schedule("add", "job", j);
+            else synchronized (scheduled) {
                 scheduled.add(j);
                 scheduled.sort((x, y) -> Long.compare((Long) x.get("at"), (Long) y.get("at")));
                 saveScheduled();
@@ -934,7 +972,14 @@ public final class AppController {
             // retried next tick
         }
         List<Map<String, Object>> due = new ArrayList<>();
-        synchronized (scheduled) {
+        loadScheduled();
+        if (scheduledInCore) {
+            try {
+                due = schedule("due", "now", now);
+            } catch (IOException ignored) {
+                // retried next tick
+            }
+        } else synchronized (scheduled) {
             for (Map<String, Object> j : new ArrayList<>(scheduled)) {
                 if (j.get("at") instanceof Long && (Long) j.get("at") <= now) {
                     scheduled.remove(j);
@@ -965,6 +1010,22 @@ public final class AppController {
 
     private final List<Map<String, Object>> scheduled = new ArrayList<>();
     private boolean scheduledLoaded;
+    /** The Rust core keeps them (`scheduled` then has no items, and is never saved from here). */
+    private volatile boolean scheduledInCore;
+
+    /** Changes the sends that wait in the Rust core; those whose time came. */
+    private List<Map<String, Object>> schedule(String change, Object... kv) throws IOException {
+        Map<String, Object> q = RustCore.args(kv);
+        q.put("do", "schedule");
+        q.put("file", scheduledFile().getPath());
+        q.put("change", change);
+        Map<String, Object> r = obj(RustCore.call("app", q));
+        synchronized (scheduled) {
+            scheduled.clear();
+            scheduled.addAll(asItems(r.get("list")));
+        }
+        return asItems(r.get("due"));
+    }
 
     private File scheduledFile() {
         return new File(history.dir(), "scheduled.json");
@@ -973,8 +1034,19 @@ public final class AppController {
     @SuppressWarnings("unchecked")
     private void loadScheduled() {
         synchronized (scheduled) {
-            if (scheduledLoaded) return;
+            boolean core = RustCore.chosen();
+            if (scheduledLoaded && scheduledInCore == core) return;
             scheduledLoaded = true;
+            scheduledInCore = core;
+            scheduled.clear();
+            if (core) {
+                try {
+                    schedule("list");
+                } catch (IOException ignored) {
+                    // none
+                }
+                return;
+            }
             try {
                 Object j = Json.parse(new String(java.nio.file.Files.readAllBytes(scheduledFile().toPath()), StandardCharsets.UTF_8));
                 if (j instanceof List) for (Object x : (List<Object>) j) if (x instanceof Map) scheduled.add((Map<String, Object>) x);
@@ -1100,7 +1172,21 @@ public final class AppController {
 
     /** What this phone answers to app messages from trusted devices. */
     public io.github.hafijbge.meshdrop.engine.recv.MeshServer.Reply onApp(String peer, Object raw) {
-        Map<String, Object> msg = raw instanceof Map ? obj(raw) : new LinkedHashMap<>();
+        Map<String, Object> sent = raw instanceof Map ? obj(raw) : new LinkedHashMap<>();
+        if (RustCore.chosen()) {
+            // checked and cleaned in the Rust core (appcore.rs); a refusal is the whole answer
+            try {
+                Settings s = settings.get();
+                Map<String, Object> c = obj(RustCore.call("app", RustCore.args("do", "message", "phone", true, "peer", peer, "msg", sent,
+                        "may", s.remoteFrom.contains(peer), "openLinks", s.openLinks)));
+                if (c.get("status") instanceof Number)
+                    return new io.github.hafijbge.meshdrop.engine.recv.MeshServer.Reply(((Number) c.get("status")).intValue(), Json.stringify(c.get("body")).getBytes(StandardCharsets.UTF_8));
+                sent = obj(c.get("msg"));
+            } catch (IOException ignored) {
+                // the checks below do
+            }
+        }
+        final Map<String, Object> msg = sent;
         Object kind = msg.get("kind");
         Map<String, Object> body = new LinkedHashMap<>();
         int status = 200;
@@ -1888,6 +1974,20 @@ public final class AppController {
     /** The link for a room code: rooms made here, the hub's internet address, then MeshDrop PCs on this network. */
     @SuppressWarnings("unchecked")
     private String watchResolve(String raw) {
+        if (RustCore.chosen()) {
+            List<Object> devices = new ArrayList<>();
+            for (io.github.hafijbge.meshdrop.engine.EngineDevice d : e().devices()) devices.add(RustCore.args("reach", d.reach, "host", d.host, "deviceType", d.deviceType));
+            MembershipStore m = e().mesh();
+            List<Object> rooms;
+            synchronized (watchRooms) {
+                rooms = new ArrayList<>(watchRooms);
+            }
+            try {
+                return (String) RustCore.call("app", RustCore.args("do", "watchFind", "code", raw, "rooms", rooms, "hubs", m == null ? new ArrayList<>() : m.list().urls, "devices", devices));
+            } catch (IOException x) {
+                throw new IllegalArgumentException(x.getMessage());
+            }
+        }
         String code = raw.trim().toUpperCase(java.util.Locale.ROOT);
         if (!code.matches("^[A-Z0-9]{6}$")) throw new IllegalArgumentException("A room code has 6 letters or digits.");
         synchronized (watchRooms) {
@@ -2006,7 +2106,8 @@ public final class AppController {
             case "scheduleCancel": {
                 String id = str(a0);
                 loadScheduled();
-                synchronized (scheduled) {
+                if (scheduledInCore) schedule("cancel", "id", id);
+                else synchronized (scheduled) {
                     scheduled.removeIf(j -> id.equals(j.get("id")));
                     saveScheduled();
                 }

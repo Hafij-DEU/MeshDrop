@@ -6,6 +6,7 @@
 //! second-screen addon: `{"op": ..., ...}` in, `{"ok": true, "value": ...}` or
 //! `{"ok": false, "error": "..."}` out.
 
+pub mod appcore;
 pub mod appfiles;
 pub mod books;
 pub mod book;
@@ -1030,6 +1031,8 @@ pub fn dispatch(req: &Value) -> Result<Value> {
         "bookOpen" => book::open(req)?,
         "book" => book::call(req)?,
         "settings" => settings::call(req)?,
+        // What both apps decide alike (appcore.rs)
+        "app" => runtime().block_on(appcore::call(req))?,
         #[cfg(feature = "node")]
         "driveQueue" => drive_queue::call(req)?,
         // The PC's mouse and keyboard on a phone

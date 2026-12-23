@@ -517,7 +517,14 @@ Each item is done when its vector file passes and a cross-check against the Type
 - **When Drive work is due** (`core-rs/src/drive_clock.rs`, used by the PC app): one clock watches the Live Sync folders and says when a round, a waiting folder upload or the queue is due. It replaces the app's timers and one helper process per folder. A folder that was replaced by another is watched again.
 - **Android Desk's windows** (`apps/desktop/native/helper/src/desk.rs` and `desk_awake.rs`, used by the PC app): one helper process while the app runs. It starts scrcpy, fills the dock, does what the toolbar asks (App Groups, turning, joining, keys), links a phone's theme to the PC's, and holds an older phone awake while it has a window. When the app goes away, however it ends, the windows close and the phones get their own settings back. `engines.ts` keeps the calls of the app and the TypeScript fallback for a PC without the helper. `desk-session.test.ts` runs it with a made-up phone and a made-up scrcpy.
 - **Shared keyboard and mouse** (`core-rs/src/kvm.rs`, used by the PC app): the session that crosses to a phone, drives it and comes home, with adb, the injector and QR pairing. Pointer moves no longer pass through the app's JavaScript. The app (`kvm-core.ts`) keeps the QR picture, the translations and the app messages. `kvm.test.ts` runs the same cases on the core and on TypeScript.
-- **Still TypeScript or Java:** the actions of `controller.ts` and `AppController.java`.
+- **The main app actions:** `packages/core-rs/src/appcore.rs` decides for both apps what `controller.ts` and `AppController.java` each decided before. Calls are `app {do, ...}`:
+  - `message`: checks and cleans every app message from another device, or gives the refusal. It also turns the Remote page's events into input for the helper.
+  - `schedule`: keeps the sends that wait for their time, in the same `scheduled.json`.
+  - `file` and `announce`: put received files in folders by kind, and say what goes on the clipboard, what is printed and what the notices are. The apps translate the notices.
+  - `measure`, `runnable`, `page` and `watchFind`: the size of a send, files that would start a program, a page to go on with, and the watch party with a code.
+  - One change on Android: a bad phone number is refused before the app looks at its permissions.
+  - The checks in TypeScript and Java stay as the fallback, for when the other engine is chosen.
+- **Stays TypeScript or Java:** what only the app can do: windows, notices, the clipboard, permissions, the camera and sound streams, hotspots, Bluetooth, and starting the engine.
 - **Not tried:** the Rust Drive code with a real Google account, and Share to Xiaomi with a real Xiaomi phone. Both were tested against servers on the same computer. Android Desk's windows in Rust were tried with a real tablet (Android 16, over Wi-Fi).
 
 ---

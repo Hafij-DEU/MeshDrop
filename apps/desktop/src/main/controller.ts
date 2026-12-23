@@ -4,7 +4,7 @@
 import { spawn as spawnChild } from 'node:child_process';
 import { Adb, DIRECT_RULE, Kvm, directInputAccess, directSetupScript } from './kvm.ts';
 import { CoreKvm } from './kvm-core.ts';
-import type { RustEngine } from '@meshdrop/core/src/rust-engine.ts';
+import { coreAsync, coreCall, type RustEngine } from '@meshdrop/core/src/rust-engine.ts';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -14,7 +14,7 @@ import { homedir, networkInterfaces } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import QRCode from 'qrcode';
 import { liveListener, type Engine, type EngineEvent, type EngineOptions, type SendItem } from '@meshdrop/core/src/engine.ts';
-import { createEngine } from '@meshdrop/core/src/engine-select.ts';
+import { createEngine, engineKind } from '@meshdrop/core/src/engine-select.ts';
 import { loadOrCreateIdentity } from '@meshdrop/core/src/identity.ts';
 import { writeFileAtomic } from '@meshdrop/core/src/trust.ts';
 import type { BtPlatform, LinkPolicy } from '@meshdrop/core/src/bt/links.ts';
@@ -38,6 +38,18 @@ import { type CoreDav, DAV_PORT, FsDav } from './fsdav.ts';
 import { HOTSPOT_HOST_IP, validHotspot, wifiQr, type NetMan } from './netman.ts';
 
 export type ClipImage = { key: string; png: () => Buffer | Promise<Buffer> };
+
+/** What the core decides for both apps (packages/core-rs/src/appcore.rs). */
+const inCore = <T>(what: string, args: object): T => coreCall<T>('app', { do: what, ...args });
+/** The same, for what reads files or asks other computers. */
+const inCoreLater = <T>(what: string, args: object): Promise<T> => coreAsync<T>('app', { do: what, ...args });
+
+/** Text for people from the core: the English, and what fills its holes (which may be text too). */
+interface Said {
+  t: string;
+  vars: Record<string, string | number | Said>;
+}
+const said = (s: Said): string => t(s.t, Object.fromEntries(Object.entries(s.vars).map(([k, v]) => [k, typeof v === 'object' ? said(v) : v])));
 
 /** A background tick that threw: logged, and the timer keeps running. */
 const tickFailed = (e: unknown) => console.error('meshdrop: background tick failed:', e);
@@ -265,6 +277,8 @@ export class AppController extends EventEmitter {
   readonly #settings: SettingsStore;
   readonly #history: HistoryStore;
   readonly #platform: Platform;
+  /** The Rust engine is in use: its core decides what appcore.rs can; the code here is the fallback. */
+  readonly #core = engineKind() === 'rust';
   readonly #engineOptions: Partial<EngineOptions>;
   readonly #bt: ControllerOptions['bt'];
   /** Phones playing their sound here as Bluetooth audio (A2DP) now. */
@@ -307,7 +321,8 @@ export class AppController extends EventEmitter {
   #inputError: string | undefined;
   #statusTimer: NodeJS.Timeout | null = null;
   /** M11: time capsule (sends waiting for their time) and the burn-after-reading sweep. */
-  #scheduled: (ScheduledView & { items: SendItemInput[] })[] = [];
+  /** (With the Rust core, which keeps them, without their items.) */
+  #scheduled: (ScheduledView & { items?: SendItemInput[] })[] = [];
   #m11Timer: NodeJS.Timeout | null = null;
   /** M10b: live streams now (PC sound to a phone, a phone's camera or microphone here). */
   #streams = new Map<string, { kind: StreamKind; peer: string; alias?: string; bt?: boolean; camera?: 'front' | 'back'; kbps?: number; restart?: () => void; stop: () => void }>();
@@ -765,8 +780,8 @@ export class AppController extends EventEmitter {
     // M11 smart inbox: files go in a folder by kind (not clipboard, backups or burn-after-reading files).
     if (s.sortInbox && !ev.clipboardFiles && !ev.backup && !ev.burn && ev.files.length > 0) {
       const inbox = this.#settings.get().inbox;
-      const moved: string[] = [];
-      for (const f of ev.files) {
+      const moved: string[] = this.#core ? await inCoreLater<string[]>('file', { inbox, files: ev.files }) : [];
+      for (const f of this.#core ? [] : ev.files) {
         try {
           if (relative(inbox, f).includes(sep)) {
             moved.push(f); // inside a received folder: the folder stays together
@@ -788,6 +803,7 @@ export class AppController extends EventEmitter {
       ...(ev.burn ? { burn: true } : {}),
     });
     this.#changed();
+    if (this.#core) return this.#announce(ev, alias, s);
     // M11 print from another device (only files; a program or script is never "printed").
     if (ev.print && ev.files.length > 0) {
       if (s.printFromDevices && this.#platform.print) {
@@ -838,6 +854,29 @@ export class AppController extends EventEmitter {
     this.#platform.notify(t('From {name}', { name: alias }), body, first !== undefined ? () => this.#platform.revealPath(first) : undefined);
   }
 
+  /** What arrived: printed, copied and told as the core says. */
+  async #announce(ev: Extract<EngineEvent, { source: 'receiver'; type: 'received' }>, alias: string, s: Settings): Promise<void> {
+    const p = this.#platform;
+    const a = inCore<{ print: string[]; copyText?: string; copyFiles: boolean; say: { title: Said; body: Said; open?: string }[] }>('announce', {
+      alias, files: ev.files, ...(ev.text !== undefined ? { text: ev.text } : {}),
+      clipboard: Boolean(ev.clipboard), clipboardFiles: Boolean(ev.clipboardFiles), burn: Boolean(ev.burn), backup: Boolean(ev.backup), print: Boolean(ev.print),
+      clipboardReceive: s.clipboardReceive, notifications: s.notifications, printFromDevices: s.printFromDevices && p.print !== undefined,
+    });
+    for (const f of a.print) await p.print!(f).catch(() => {});
+    if (a.copyText !== undefined) {
+      p.writeClipboard(a.copyText);
+      this.#clipGen++;
+      this.#lastClip = `t:${a.copyText}`; // shared clipboard: do not send it straight back
+    }
+    if (a.copyFiles && p.writeClipboardFiles) {
+      await p.writeClipboardFiles([...ev.files]);
+      const gen = ++this.#clipGen;
+      const sig = (await this.#clipNow())?.sig;
+      if (gen === this.#clipGen) this.#lastClip = sig;
+    }
+    for (const n of a.say) p.notify(said(n.title), said(n.body), n.open !== undefined ? () => p.revealPath(n.open!) : undefined);
+  }
+
   // ---- actions ----------------------------------------------------------------------------------
 
   /** Trusted devices currently reachable (what "all" means for a send). */
@@ -858,13 +897,17 @@ export class AppController extends EventEmitter {
       const ids = targets === 'all' ? this.#allTargets() : [...new Set(targets.map((q) => this.#e.resolveDeviceId(q)))];
       if (ids.length === 0) throw new Error('Pick a device.');
       if (opts.at > Date.now() + 366 * 86_400_000) throw new Error('Pick a time within a year.');
-      this.#scheduled.push({
+      const job = {
         id: randomUUID(), at: opts.at, targets: ids, aliases: ids.map((i) => this.#aliasOf(i)), items: items.map((i) => ({ ...i })),
         names: items.map((i) => (i.kind === 'text' ? 'Text' : basename(i.path!))),
         ...(opts.burn ? { burn: true } : {}), ...(opts.print ? { print: true } : {}),
-      });
-      this.#scheduled.sort((a, b) => a.at - b.at);
-      this.#saveScheduled();
+      };
+      if (this.#core) this.#schedule('add', { job });
+      else {
+        this.#scheduled.push(job);
+        this.#scheduled.sort((a, b) => a.at - b.at);
+        this.#saveScheduled();
+      }
       this.#changed();
       return;
     }
@@ -896,7 +939,7 @@ export class AppController extends EventEmitter {
     for (const it of items) {
       if (it.kind === 'text' ? typeof it.text !== 'string' : typeof it.path !== 'string' || !isAbsolute(it.path)) throw new Error('Invalid item to send.');
     }
-    const { files, bytes } = await measure(items);
+    const { files, bytes } = this.#core ? await inCoreLater<{ files: number; bytes: number }>('measure', { items }) : await measure(items);
     const tag = randomUUID();
     this.#startRows(ids, tag, files, bytes);
     const coreItems: SendItem[] = items.map((it) => (it.kind === 'text' ? { kind: 'text', text: it.text! } : { kind: it.kind, srcPath: it.path! }));
@@ -1208,17 +1251,26 @@ export class AppController extends EventEmitter {
   // ---- M10: app messages (remote control, ring, status, notifications, link handoff) -------------
 
   async #onApp(peer: string, raw: unknown): Promise<{ status: number; body: unknown }> {
-    const msg = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+    let msg = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
     const s = this.#settings.get();
     const p = this.#platform;
     const may = s.remoteFrom.includes(peer);
+    if (this.#core) {
+      // checked and cleaned there; a refusal is the whole answer
+      const c = inCore<{ status: number; body: unknown; msg?: undefined } | { msg: Record<string, unknown> }>('message', {
+        peer, msg, may, openLinks: s.openLinks, clipboardSync: s.clipboardSync, phoneNotifications: s.phoneNotifications, webcam: s.webcam ?? {},
+      });
+      if (c.msg === undefined) return { status: c.status, body: c.body };
+      msg = c.msg;
+    }
     const alias = () => this.#e.devices().find((d) => d.deviceId === peer)?.alias;
     switch (msg.kind) {
       case 'input': {
         if (!may) return { status: 403, body: { error: 'remote-off' } };
         const events = Array.isArray(msg.events) ? (msg.events as RemoteEvent[]) : [];
         for (const e of events) if (e?.t === 'laser') p.laser?.(Number(e.x), Number(e.y), e.on === true);
-        const prims = toPrims(events);
+        // `prims` is the core's; without it, one in the message is another device's word
+        const prims = this.#core ? (msg.prims as InputPrim[]) : toPrims(events);
         if (prims.length === 0) return { status: 200, body: { ok: true } };
         if (!p.input) return { status: 503, body: { error: 'input-unavailable' } };
         try {
@@ -1332,7 +1384,7 @@ export class AppController extends EventEmitter {
       case 'handoff-get': {
         // a phone picks up where the PC's browser is
         const b = await this.#browserNow();
-        const url = b ? handoffUrl(b) : null;
+        const url = b ? this.#page(b).url : null;
         return url ? { status: 200, body: { url, title: b!.title ?? url } } : { status: 404, body: { error: 'nothing-open' } };
       }
       case 'handoff-open':
@@ -2075,7 +2127,7 @@ export class AppController extends EventEmitter {
   async openFile(path: string): Promise<void> {
     const p = this.#inInbox(path);
     this.#opened(p);
-    if (runnable(p)) return this.#platform.revealPath(p);
+    if (this.#core ? inCore<boolean>('runnable', { path: p }) : runnable(p)) return this.#platform.revealPath(p);
     await this.#platform.openPath(p);
   }
 
@@ -2104,11 +2156,13 @@ export class AppController extends EventEmitter {
     const due = this.#history.burnDue(now, BURN_UNOPENED_MS);
     for (const f of due) rmSync(f, { force: true });
     if (due.length) this.#changed();
-    for (const job of this.#scheduled.filter((j) => j.at <= now)) {
-      this.#scheduled = this.#scheduled.filter((j) => j !== job);
-      this.#saveScheduled();
+    for (const job of this.#core ? this.#schedule('due', { now }) : this.#scheduled.filter((j) => j.at <= now)) {
+      if (!this.#core) {
+        this.#scheduled = this.#scheduled.filter((j) => j !== job);
+        this.#saveScheduled();
+      }
       try {
-        await this.send(job.targets, job.items, { ...(job.burn ? { burn: true } : {}), ...(job.print ? { print: true } : {}) });
+        await this.send(job.targets, job.items ?? [], { ...(job.burn ? { burn: true } : {}), ...(job.print ? { print: true } : {}) });
       } catch (e) {
         if (this.#settings.get().notifications) this.#platform.notify(t('Scheduled send failed'), e instanceof Error ? e.message : String(e));
       }
@@ -2120,7 +2174,15 @@ export class AppController extends EventEmitter {
     return join(this.#home, 'scheduled.json');
   }
 
+  /** Changes the sends that wait in the core; those whose time came. */
+  #schedule(change: 'add' | 'cancel' | 'due' | 'list', args: object = {}): (ScheduledView & { items?: SendItemInput[] })[] {
+    const r = inCore<{ list: ScheduledView[]; due: (ScheduledView & { items: SendItemInput[] })[] }>('schedule', { file: this.#scheduledFile(), change, ...args });
+    this.#scheduled = r.list;
+    return r.due;
+  }
+
   #loadScheduled(): void {
+    if (this.#core) return void this.#schedule('list');
     try {
       const j = JSON.parse(readFileSync(this.#scheduledFile(), 'utf8')) as unknown;
       if (Array.isArray(j)) this.#scheduled = j.filter((x) => x && typeof x.id === 'string' && typeof x.at === 'number' && Array.isArray(x.items) && Array.isArray(x.targets));
@@ -2145,10 +2207,17 @@ export class AppController extends EventEmitter {
     return Date.now() - this.#extSeen < 60_000;
   }
 
+  /** A page cleaned (it comes from web pages), and the link that opens it at the same spot. */
+  #page(raw: unknown): { page: HandoffState | null; url: string | null } {
+    if (this.#core) return inCore<{ page: HandoffState; url: string | null } | null>('page', { page: raw ?? null }) ?? { page: null, url: null };
+    const page = cleanHandoff(raw);
+    return { page, url: page ? handoffUrl(page) : null };
+  }
+
   /** The extension reports the active tab's place. */
   handoffState(raw: unknown): void {
     this.#extSeen = Date.now();
-    const s = cleanHandoff(raw);
+    const s = this.#page(raw).page;
     if (s) this.#browser = s;
     for (const w of this.#stateWaiters.splice(0)) w();
     this.#changed();
@@ -2187,8 +2256,7 @@ export class AppController extends EventEmitter {
 
   /** "Continue on this phone": the page opens there at the same spot. */
   async handoffSend(to: string, raw?: unknown): Promise<boolean> {
-    const s = raw === undefined ? this.#browser : cleanHandoff(raw);
-    const url = s ? handoffUrl(s) : null;
+    const { page: s, url } = this.#page(raw === undefined ? this.#browser : raw);
     if (!url) throw new Error('No page to hand over: open it in your browser (with the MeshDrop extension).');
     const r = await this.#e.appSend(to, { kind: 'handoff', url, title: s!.title ?? url });
     return r.status === 200;
@@ -2209,8 +2277,7 @@ export class AppController extends EventEmitter {
 
   /** A page from a phone opens here: through the extension (same scroll and video time) or the default browser. */
   async #handoffOpen(raw: unknown): Promise<boolean> {
-    const s = cleanHandoff(raw);
-    const url = s ? handoffUrl(s) : null;
+    const { page: s, url } = this.#page(raw);
     if (!s || !url) return false;
     if (this.#extensionOn) this.#toExtension({ type: 'open', url, ...(s.scroll !== undefined ? { scroll: s.scroll } : {}), ...(s.time !== undefined ? { time: s.time } : {}) });
     else if (this.#platform.openUrl) await this.#platform.openUrl(url);
@@ -2258,9 +2325,13 @@ export class AppController extends EventEmitter {
 
   /** Finds a room by code: here, then the hub's internet address, then other MeshDrop PCs on this network. */
   async watchResolve(raw: string): Promise<string | null> {
+    const e = this.#e;
+    if (this.#core) {
+      const devices = e.devices().map(({ reach, host, deviceType }) => ({ reach, host, deviceType }));
+      return inCoreLater<string | null>('watchFind', { code: raw, rooms: e.watchList(), hubs: e.hubStatus().urls, devices });
+    }
     const code = raw.trim().toUpperCase();
     if (!/^[A-Z0-9]{6}$/.test(code)) throw new Error('A room code has 6 letters or digits.');
-    const e = this.#e;
     const here = e.watchList().find((w) => w.code === code);
     if (here) return here.links[0] ?? null;
     const bases: string[] = [];
@@ -2312,8 +2383,11 @@ export class AppController extends EventEmitter {
   }
 
   async scheduleCancel(id: string): Promise<void> {
-    this.#scheduled = this.#scheduled.filter((j) => j.id !== id);
-    this.#saveScheduled();
+    if (this.#core) this.#schedule('cancel', { id });
+    else {
+      this.#scheduled = this.#scheduled.filter((j) => j.id !== id);
+      this.#saveScheduled();
+    }
     this.#changed();
   }
 
