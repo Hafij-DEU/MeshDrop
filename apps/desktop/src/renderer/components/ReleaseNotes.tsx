@@ -23,6 +23,12 @@ function atOrBefore(a: string, b: string): boolean {
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.3-nightly.20261223.2',
+    changes: [
+      { page: 'Google Drive', kind: 'modified', on: 'phone', text: 'Signing in to Google Drive works again on the phone.' },
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261223.1',
     changes: [
       { page: 'Google Drive', kind: 'modified', text: 'Folder uploads, the folder check, Live Sync and the mounted Drive run in the Rust engine. A folder that could not be read in full is no longer called safe to delete.' },
@@ -536,6 +542,12 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.3-nightly.20261223.2',
+    items: [
+      ['Fixed', 'Phone: Google Drive did not open, because the app was built without its Google sign-in keys. If Drive asks for it, sign in once more on the phone.'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261223.1',
     items: [

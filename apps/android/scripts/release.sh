@@ -17,6 +17,10 @@ fi
 source "$ENV"
 ~/.local/opt/gradle-8.11.1/bin/gradle --offline -q :app:lintRelease :app:assembleRelease
 VERSION=$(sed -n "s/.*versionName '\(.*\)'.*/\1/p" app/build.gradle)
+if grep -rqs 'GDRIVE_CLIENT_ID = "";' app/build/generated/source/buildConfig/release; then
+  echo "WARNING: this APK has no Google Drive keys, so signing in to Drive will not work on the phone." >&2
+  echo "         Set MESHDROP_GDRIVE_CLIENT_ID and MESHDROP_GDRIVE_CLIENT_SECRET, or restore apps/desktop/src/main/gdrive-defaults.local.ts." >&2
+fi
 mkdir -p dist-apk
 cp app/build/outputs/apk/release/app-release.apk "dist-apk/MeshDrop-$VERSION.apk"
 ( cd dist-apk && sha256sum "MeshDrop-$VERSION.apk" > SHA256SUMS )

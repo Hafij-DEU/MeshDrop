@@ -1,3 +1,11 @@
+# MeshDrop v0.13.3-nightly.20261223.2 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261223.2` · Base: `nightly-0.13.3-nightly.20261223.1`
+
+## Fixed (Android): Google Drive
+
+- Fixed: Google Drive did not open on the phone. The app was built without its Google sign-in keys, so signing in could not work. If Drive asks for it, sign in once more on the phone.
+
 # MeshDrop v0.13.3-nightly.20261223.1 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261223.1` · Base: `nightly-0.13.3-nightly.20261222.4`
