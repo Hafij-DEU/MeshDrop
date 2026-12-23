@@ -1,6 +1,7 @@
 // M10 on the PC: remote input through the RemoteDesktop portal (a Python GI helper), the laser dot,
 // PC actions, the app list, ringing (Find my device) and this PC's own status.
 import { BrowserWindow, screen } from 'electron';
+import type { InstalledApp } from './phone-app.ts';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { accessSync, appendFileSync, constants, existsSync, readdirSync, readFileSync, statfsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -140,7 +141,12 @@ export class Laser {
 
 /** Applications in the app grid (.desktop files that are shown), by id. */
 export function listApps(dirs = appDirs()): { id: string; name: string }[] {
-  const out = new Map<string, string>();
+  return pcApps(dirs).map(({ id, name }) => ({ id, name })).slice(0, 400);
+}
+
+/** The installed apps with what starts them, by name. */
+export function pcApps(dirs = appDirs()): InstalledApp[] {
+  const out = new Map<string, InstalledApp>();
   for (const dir of dirs) {
     let names: string[];
     try {
@@ -155,13 +161,14 @@ export function listApps(dirs = appDirs()): { id: string; name: string }[] {
         const main = t.split(/^\[/m).find((s) => s.startsWith('Desktop Entry]')) ?? '';
         const get = (k: string) => new RegExp(`^${k}=(.*)$`, 'm').exec(main)?.[1]?.trim();
         if (get('Type') !== 'Application' || get('NoDisplay') === 'true' || get('Hidden') === 'true' || !get('Name')) continue;
-        out.set(n.slice(0, -8), get('Name')!);
+        const id = n.slice(0, -8);
+        out.set(id, { id, name: get('Name')!, exec: get('Exec') ?? '', browser: (get('Categories') ?? '').split(';').includes('WebBrowser') });
       } catch {
         /* unreadable */
       }
     }
   }
-  return [...out].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 400);
+  return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function appDirs(): string[] {

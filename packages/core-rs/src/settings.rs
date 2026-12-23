@@ -143,6 +143,10 @@ fn desktop(s: &Fields) -> Check {
     if s.get("audioTransport").is_some_and(|t| !one_of(t, &TRANSPORTS)) {
         return bad("Audio transport must be 'classic', 'udp-opus', 'adpcm', or 'ultra'.");
     }
+    let word = |w: &str, max: usize| w.len() <= max && !w.contains('/');
+    if s.get("phoneBrowsers").is_some_and(|m| !m.as_object().is_some_and(|m| m.len() <= 32 && m.iter().all(|(app, b)| word(app, 50) && b.as_str().is_some_and(|b| word(b, 200))))) {
+        return bad("Invalid browser for a phone app.");
+    }
     for k in [
         "discovery", "autostart", "startHidden", "closeToTray", "clipboardReceive", "clipboardSync", "notifications", "openLinks", "phoneNotifications", "phoneMusic",
         "printFromDevices", "sortInbox", "sendReceipts", "bluetooth", "allBluetooth", "tetherNoData",
@@ -276,7 +280,7 @@ mod tests {
             "clipboardSync": false, "notifications": true, "guestMinutes": 60, "remoteFrom": [], "webcam": { "on": false, "camera": "front", "mirror": false, "rotate": 0 },
             "phoneMic": { "on": false }, "phoneMusic": true, "kvm": { "on": false, "targets": [], "speed": 1, "accel": "medium", "rightClick": "back" }, "openLinks": true,
             "shareFiles": true, "phoneNotifications": true, "printFromDevices": true, "sortInbox": false, "sendReceipts": true, "cleanupDays": 0, "bluetooth": true,
-            "allBluetooth": false, "deviceLinks": {}, "tetherNoData": true, "btSoundKbps": 12, "audioTransport": "classic", "audioQos": true
+            "allBluetooth": false, "deviceLinks": {}, "tetherNoData": true, "btSoundKbps": 12, "audioTransport": "classic", "audioQos": true, "phoneBrowsers": {}
         })
     }
 
@@ -299,7 +303,7 @@ mod tests {
         for ok in [
             json!({}), json!({ "port": 0 }), json!({ "alias": "é".repeat(64) }), json!({ "inbox": dir.join("new/inbox") }), json!({ "deviceLinks": { &id: "bt" } }),
             keys(json!({ "targets": [phone("left"), phone("right"), phone("off"), phone("off")] })), keys(json!({ "hotkey": "combo:ctrl+alt+38" })), keys(json!({ "speed": 0.25 })),
-            json!({ "webcam": { "on": true, "deviceId": id, "camera": "back", "mirror": true, "rotate": 270 } }),
+            json!({ "webcam": { "on": true, "deviceId": id, "camera": "back", "mirror": true, "rotate": 270 } }), json!({ "phoneBrowsers": { "whatsapp": "brave_brave" } }),
         ] {
             assert!(preview("desktop", &s, ok.clone())["settings"].is_object(), "{ok}");
         }
@@ -308,7 +312,7 @@ mod tests {
             json!({ "inbox": "/proc/no" }), json!({ "bogus": true }), json!({ "notifications": "yes" }), json!({ "deviceLinks": [] }), json!({ "deviceLinks": { "x": "bt" } }),
             json!({ "btSoundKbps": 20 }), json!({ "audioTransport": "x" }), json!({ "remoteFrom": ["x"] }), keys(json!({ "targets": [phone("left"), phone("left")] })),
             keys(json!({ "hotkey": "combo:ctrl" })), keys(json!({ "hotkey": "combo:ctrl+x" })), keys(json!({ "speed": 9 })), keys(json!({ "accel": null })),
-            json!({ "webcam": { "on": true, "camera": "back", "mirror": true, "rotate": 45 } }),
+            json!({ "webcam": { "on": true, "camera": "back", "mirror": true, "rotate": 45 } }), json!({ "phoneBrowsers": "x" }), json!({ "phoneBrowsers": { "whatsapp": 1 } }), json!({ "phoneBrowsers": { "whatsapp": "../x" } }),
         ] {
             assert!(preview("desktop", &s, no.clone())["invalid"].is_string(), "{no}");
         }

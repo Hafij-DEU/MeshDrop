@@ -17,10 +17,10 @@ import { AppController, type Platform } from './controller.ts';
 import { setDeskHelper, deskApps, deskClose, deskGroupClose, deskGroupOpen, deskIcons, deskKey, deskLaunch, deskOrient, deskStopAll, deskThemeSync, disposeEngines, engineStatus, phoneCalls, phoneDial, phoneQuickSetting, phoneQuickState, phoneSendSms, phoneSms } from './engines.ts';
 import { autostartDir, gnomeShortcutCommands, installNautilusScript, parseStrList, READ_KEYBINDINGS, sendArgs, setAutostart, validBinding } from './desktop.ts';
 import { HistoryStore } from './history.ts';
-import { Laser, listApps, mediaPlatform, remotePlatform } from './remote.ts';
+import { Laser, mediaPlatform, pcApps, remotePlatform } from './remote.ts';
 import { gtkToAccelerator, parseFileNameW, printWin, savedShortcut, saveShortcut, winRemotePlatform, writeClipboardFilesWin } from './windows.ts';
 import { setupPhones } from './phonesetup.ts';
-import { pcAppFor } from './phone-app.ts';
+import { pcAppFor, phoneAppsView } from './phone-app.ts';
 import { onReplaced } from './selfupdate.ts';
 import { HANDOFF_PORT, startHandoffServer } from './handoff.ts';
 import { SettingsStore, defaultSettings } from './settings.ts';
@@ -258,30 +258,44 @@ async function thumbnailOf(p: string): Promise<string | null> {
   return small(await nativeImage.createThumbnailFromPath(p, { width: 192, height: 192 }));
 }
 
+/** Notifications that can still be clicked: one that nothing refers to is cleaned up, and a click on it is lost. */
+const shown = new Set<Notification>();
+const MAX_SHOWN = 100;
+
+function showNote(o: Electron.NotificationConstructorOptions, onClick: () => void): Notification {
+  const n = new Notification({ icon: join(ICONS, 'icon.png'), ...o });
+  shown.add(n);
+  for (const old of shown) {
+    if (shown.size <= MAX_SHOWN) break;
+    shown.delete(old);
+  }
+  n.on('click', () => {
+    shown.delete(n);
+    onClick();
+  });
+  n.on('close', () => shown.delete(n));
+  n.show();
+  return n;
+}
+
 const platform: Platform = {
   notify(title, body, onClick) {
     if (!Notification.isSupported()) return;
-    const n = new Notification({ title, body, icon: join(ICONS, 'icon.png') });
-    n.on('click', onClick ?? showMain); // a plain notification opens MeshDrop ("open MeshDrop to accept")
-    n.show();
+    showNote({ title, body }, onClick ?? showMain); // a plain notification opens MeshDrop ("open MeshDrop to accept")
   },
   notifyCall(title, body, onClick) {
     if (!Notification.isSupported()) return () => {};
     // critical and never: a banner that goes away after some seconds is too short for a call
-    const n = new Notification({ title, body, icon: join(ICONS, 'icon.png'), urgency: 'critical', timeoutType: 'never' });
-    n.on('click', onClick ?? showMain);
-    n.show();
+    const n = showNote({ title, body, urgency: 'critical', timeoutType: 'never' }, onClick ?? showMain);
     return () => n.close();
   },
   openPhoneApp(label) {
-    const to = pcAppFor(label, WIN ? [] : listApps());
+    const to = pcAppFor(label, WIN ? [] : pcApps(), ctl().state().settings.phoneBrowsers);
     if (!to) return showMain();
     const web = pcAppFor(label, []) as { url: string };
     const inBrowser = () => void shell.openExternal(web.url);
-    if (WIN) return inBrowser();
-    // Astra Browser shows a website as an app of its own; without it, the default browser does.
-    const [cmd, args] = 'id' in to ? ['gtk-launch', [to.id]] : ['astra-browser', [`--app=${to.url}`]];
-    const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+    if (!('id' in to)) return inBrowser();
+    const child = spawn('gtk-launch', to.url ? [to.id, to.url] : [to.id], { detached: true, stdio: 'ignore' });
     child.on('error', inBrowser);
     child.unref();
   },
@@ -444,7 +458,7 @@ const sendOpts = (x: unknown): { burn?: boolean; print?: boolean; at?: number } 
 const SETTING_TYPES: Record<keyof Settings, 'string' | 'number' | 'boolean' | 'string[]' | 'links' | 'kvm' | null> = {
   alias: 'string', inbox: 'string', port: 'number', discovery: 'boolean', autostart: 'boolean',
   startHidden: 'boolean', closeToTray: 'boolean', clipboardReceive: 'boolean', clipboardSync: 'boolean', notifications: 'boolean',
-  guestMinutes: 'number', remoteFrom: 'string[]', openLinks: 'boolean', shareFiles: 'boolean', phoneNotifications: 'boolean', notifyTo: null, rustEngine: null,
+  guestMinutes: 'number', remoteFrom: 'string[]', openLinks: 'boolean', shareFiles: 'boolean', phoneNotifications: 'boolean', phoneBrowsers: 'links', notifyTo: null, rustEngine: null,
   printFromDevices: 'boolean', sortInbox: 'boolean', sendReceipts: 'boolean', cleanupDays: 'number',
   bluetooth: 'boolean', allBluetooth: 'boolean', deviceLinks: 'links', tetherNoData: 'boolean', btSoundKbps: 'number', audioTransport: 'string', audioQos: 'boolean', kvm: 'kvm',
   webcam: 'kvm', phoneMic: 'kvm', phoneMusic: 'boolean',
@@ -833,6 +847,7 @@ function wireIpc(): void {
     rebuildTray();
     return s;
   });
+  handle('phoneApps', () => phoneAppsView(WIN ? [] : pcApps()));
   handle('guestStart', (_e) => ctl().guestStart());
   handle('connectStart', (_e) => ctl().connectStart());
   handle('connectEnd', (_e) => ctl().connectEnd());

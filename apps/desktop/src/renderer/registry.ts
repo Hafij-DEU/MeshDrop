@@ -128,6 +128,7 @@ export const FINDABLE: [PageId, string, string][] = [
   ['Clipboard', mark('Put received clipboard text on my clipboard'), 'copy paste receive'],
   ['Notifications', mark('Show notifications'), 'alerts popups sound mute silence'],
   ['Notifications', mark('Show notifications from my phones'), 'phone notifications mirror alerts sms'],
+  ['Notifications', mark('Open phone apps in'), 'browser whatsapp telegram messenger instagram discord click'],
   ['Notifications', mark('Notifications from your phone'), 'mirror phone alerts messages'],
   ['Network', mark('Find devices on this network automatically'), 'discovery scan lan wifi nearby auto'],
   ['Network', mark('A guest link works for'), 'guest expiry time minutes hours'],

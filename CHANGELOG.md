@@ -1,3 +1,12 @@
+# MeshDrop v0.13.6
+
+## Notifications on the PC
+
+- New: choose per app what a click on its notification or call opens on the PC: WhatsApp in one browser, Messenger in another. Automatic uses the installed app, else your default browser. In Settings, Notifications, Open phone apps in (Linux).
+- Fixed: a click on a notification often did nothing. A click on a WhatsApp notification from your phone, a missed call included, opens WhatsApp on the PC.
+
+**All changes, build by build:** [CHANGELOG.md](https://github.com/Hafij-DEU/MeshDrop/blob/v0.13.6/CHANGELOG.md) · [v0.13.5...v0.13.6](https://github.com/Hafij-DEU/MeshDrop/compare/v0.13.5...v0.13.6)
+
 # MeshDrop v0.13.5
 
 Google Drive sign-in is open to everyone, without Google's warning page. Calls that ring on your phone show on the PC, and all four sound modes to the phone work again.

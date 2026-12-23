@@ -23,6 +23,10 @@ function atOrBefore(a: string, b: string): boolean {
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.6',
+    changes: [],
+  },
+  {
     version: '0.13.5',
     changes: [
       { page: 'Google Drive', kind: 'new', text: 'Sign in without Google\u2019s warning page. Full Drive access is under Setup › Advanced.' },
@@ -564,6 +568,15 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.6',
+    date: '2026-12-24',
+    features: [],
+    items: [
+      ['New', "Choose per app what a click on its notification or call opens on the PC: WhatsApp in one browser, Messenger in another. Automatic uses the installed app, else your default browser. In Settings, Notifications, Open phone apps in (Linux)."],
+      ['Fixed', 'A click on a notification often did nothing. A click on a WhatsApp notification from your phone, a missed call included, opens WhatsApp on the PC.'],
+    ],
+  },
   {
     version: '0.13.5',
     date: '2026-12-24',

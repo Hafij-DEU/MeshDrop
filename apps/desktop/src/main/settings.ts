@@ -40,6 +40,7 @@ export function defaultSettings(over: Partial<Settings> = {}): Settings {
     openLinks: true,
     shareFiles: true,
     phoneNotifications: true,
+    phoneBrowsers: {},
     printFromDevices: true,
     sortInbox: false,
     sendReceipts: true,
@@ -131,6 +132,14 @@ function validate(s: Settings): void {
   }
   if (s.audioTransport !== undefined && s.audioTransport !== 'classic' && s.audioTransport !== 'udp-opus' && s.audioTransport !== 'adpcm' && s.audioTransport !== 'ultra' && s.audioTransport !== 'pcm') {
     throw new SettingsError("Audio transport must be 'classic', 'udp-opus', 'adpcm', or 'ultra'.");
+  }
+  const word = (w: unknown, max: number) => typeof w === 'string' && w.length <= max && !w.includes('/');
+  const browsers = s.phoneBrowsers;
+  if (
+    browsers !== undefined &&
+    (typeof browsers !== 'object' || browsers === null || Array.isArray(browsers) || Object.keys(browsers).length > 32 || Object.entries(browsers).some(([app, b]) => !word(app, 50) || !word(b, 200)))
+  ) {
+    throw new SettingsError('Invalid browser for a phone app.');
   }
   for (const k of ['discovery', 'autostart', 'startHidden', 'closeToTray', 'clipboardReceive', 'clipboardSync', 'notifications', 'openLinks', 'phoneNotifications', 'phoneMusic', 'printFromDevices', 'sortInbox', 'sendReceipts', 'bluetooth', 'allBluetooth', 'tetherNoData'] as const) {
     if (typeof s[k] !== 'boolean') throw new SettingsError(`Invalid value for ${k}.`);

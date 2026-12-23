@@ -2,7 +2,7 @@ import { ReleaseNotesList } from '../components/ReleaseNotes.tsx';
 // The settings, one page per subject (General, Appearance, Received files, Clipboard, Notifications,
 // Network, No Wi-Fi), each made of titled groups of rows that save at once.
 import { useEffect, useState } from 'react';
-import type { AppState, Settings as S } from '../../shared/api.ts';
+import type { AppState, PhoneAppsView, Settings as S } from '../../shared/api.ts';
 import type { Run } from '../App.tsx';
 import { QrShareSwitch } from './QrShare.tsx';
 import { mark, t } from '../i18n.ts';
@@ -493,6 +493,13 @@ export function ClipboardPage({ value, set }: { value: S; set: (p: Partial<S>) =
 /** Notifications: MeshDrop's own (the page's switch), and where the phone's ones are. */
 export function NotificationsPage({ state, value, set, go }: { state: AppState; value: S; set: (p: Partial<S>) => void; go: (page: 'Remote') => void }) {
   const notes = (state.phoneNotes ?? []).length;
+  const [phone, setPhone] = useState<PhoneAppsView>({ apps: [], browsers: [] });
+  useEffect(() => void window.meshdrop.phoneApps?.().then(setPhone, () => {}), []);
+  const picked = value.phoneBrowsers ?? {};
+  const pick = (app: string, browser: string) => {
+    const { [app]: _, ...rest } = picked;
+    set({ phoneBrowsers: browser ? { ...rest, [app]: browser } : rest });
+  };
   return (
     <>
       <Group title={mark('MeshDrop')}>
@@ -509,6 +516,22 @@ export function NotificationsPage({ state, value, set, go }: { state: AppState; 
           <button onClick={() => go('Remote')}>{t('Open')}</button>
         </Row>
       </Group>
+      {phone.browsers.length > 0 && (
+        <Group title={mark('Open phone apps in')} hint={t('What a click on a notification or call of the app opens on this PC')}>
+          {phone.apps.map((a) => (
+            <Row key={a.key} label={a.name}>
+              <select aria-label={a.name} value={phone.browsers.some((b) => b.id === picked[a.key]) ? picked[a.key] : ''} onChange={(e) => pick(a.key, e.target.value)}>
+                <option value="">{a.installed ? t('Automatic: {app}', { app: a.installed }) : t('Automatic: default browser')}</option>
+                {phone.browsers.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            </Row>
+          ))}
+        </Group>
+      )}
     </>
   );
 }

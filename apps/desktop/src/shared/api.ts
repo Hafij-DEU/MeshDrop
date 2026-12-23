@@ -145,6 +145,8 @@ export interface Settings {
   shareFiles: boolean;
   /** Show notifications forwarded from your phones. */
   phoneNotifications: boolean;
+  /** Linux: per phone app (`PhoneAppsView` key) the browser, by .desktop id, that a click on its notification opens; none: the installed app, else the default browser. */
+  phoneBrowsers?: Record<string, string>;
   /** M11: print files your devices send with "Print". */
   printFromDevices: boolean;
   /** M11 smart inbox: received files go in Images, Videos, Audio, Documents, Archives or Other. */
@@ -172,6 +174,9 @@ export interface Settings {
   /** Android: the devices this phone forwards its notifications to. */
   notifyTo?: string[];
 }
+
+/** The phone apps whose notifications open something on this PC (`installed`: the PC app of that name), and the web browsers. */
+export interface PhoneAppsView { apps: { key: string; name: string; installed?: string }[]; browsers: { id: string; name: string }[] }
 
 export interface GuestFileView { name: string; size: number; type?: string; thumb?: string }
 
@@ -846,6 +851,8 @@ export interface DesktopApi {
   exportRecovery(path: string, passphrase: string): Promise<void>;
   importRecovery(path: string, passphrase: string): Promise<void>;
   setSettings(patch: Partial<Settings>): Promise<Settings>;
+  /** Linux: what the `phoneBrowsers` setting can choose from. */
+  phoneApps?(): Promise<PhoneAppsView>;
   /** Hands the interface language's table (English → translation) to the native side: tray, notifications. */
   setLang(table: Record<string, string>): Promise<void>;
   guestStart(): Promise<{ url: string; qrSvg: string; expiresAt: number }>;
