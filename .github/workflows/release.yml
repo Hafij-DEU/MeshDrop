@@ -18,6 +18,15 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Google Drive sign-in keys (only when the repository has these secrets)
+        shell: bash
+        env:
+          ID: ${{ secrets.MESHDROP_GDRIVE_CLIENT_ID }}
+          SECRET: ${{ secrets.MESHDROP_GDRIVE_CLIENT_SECRET }}
+        run: |
+          if [ -n "$ID" ] && [ -n "$SECRET" ]; then
+            printf "export const LOCAL_GDRIVE_CLIENT_ID = '%s';\nexport const LOCAL_GDRIVE_CLIENT_SECRET = '%s';\n" "$ID" "$SECRET" > apps/desktop/src/main/gdrive-defaults.local.ts
+          fi
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -35,6 +44,15 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Google Drive sign-in keys (only when the repository has these secrets)
+        shell: bash
+        env:
+          ID: ${{ secrets.MESHDROP_GDRIVE_CLIENT_ID }}
+          SECRET: ${{ secrets.MESHDROP_GDRIVE_CLIENT_SECRET }}
+        run: |
+          if [ -n "$ID" ] && [ -n "$SECRET" ]; then
+            printf "export const LOCAL_GDRIVE_CLIENT_ID = '%s';\nexport const LOCAL_GDRIVE_CLIENT_SECRET = '%s';\n" "$ID" "$SECRET" > apps/desktop/src/main/gdrive-defaults.local.ts
+          fi
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -52,6 +70,15 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Google Drive sign-in keys (only when the repository has these secrets)
+        shell: bash
+        env:
+          ID: ${{ secrets.MESHDROP_GDRIVE_CLIENT_ID }}
+          SECRET: ${{ secrets.MESHDROP_GDRIVE_CLIENT_SECRET }}
+        run: |
+          if [ -n "$ID" ] && [ -n "$SECRET" ]; then
+            printf "export const LOCAL_GDRIVE_CLIENT_ID = '%s';\nexport const LOCAL_GDRIVE_CLIENT_SECRET = '%s';\n" "$ID" "$SECRET" > apps/desktop/src/main/gdrive-defaults.local.ts
+          fi
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -90,6 +117,15 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Google Drive sign-in keys (only when the repository has these secrets)
+        shell: bash
+        env:
+          ID: ${{ secrets.MESHDROP_GDRIVE_CLIENT_ID }}
+          SECRET: ${{ secrets.MESHDROP_GDRIVE_CLIENT_SECRET }}
+        run: |
+          if [ -n "$ID" ] && [ -n "$SECRET" ]; then
+            printf "export const LOCAL_GDRIVE_CLIENT_ID = '%s';\nexport const LOCAL_GDRIVE_CLIENT_SECRET = '%s';\n" "$ID" "$SECRET" > apps/desktop/src/main/gdrive-defaults.local.ts
+          fi
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -97,6 +133,13 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @meshdrop/desktop dist:win
+      - name: The engine's own tests on Windows
+        working-directory: packages/core-rs
+        run: cargo test --release
+      - name: Install MeshDrop, start it, and send it a file
+        shell: pwsh
+        timeout-minutes: 10
+        run: apps/desktop/scripts/check-win.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: windows

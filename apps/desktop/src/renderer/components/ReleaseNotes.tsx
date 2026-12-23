@@ -23,6 +23,19 @@ function atOrBefore(a: string, b: string): boolean {
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.3',
+    changes: [
+      { page: 'Google Drive', kind: 'modified', text: 'Several accounts, three Live Sync modes, Deletion Protection, and transfers in the Rust engine.' },
+      { page: 'Sound', kind: 'modified', text: 'Choose TCP, UDP, ADPCM or Ultra 5 ms; Wi-Fi Voice Priority; no more stutter or long delay.' },
+      { page: 'Sound', kind: 'modified', on: 'phone', text: 'Choose TCP, UDP, ADPCM or Ultra 5 ms, in step with the PC.' },
+      { page: 'Phone mirror', kind: 'new', text: 'Phone screen mirroring has a page of its own, with all its settings and the phone keys.' },
+      { page: 'Android Desk', kind: 'modified', text: 'Choices for codec and resolution, Direct Wi-Fi, and keeping the app on the phone when its window closes.' },
+      { page: 'Webcam', kind: 'modified', text: 'Test preview shows the camera picture here, and the picture no longer lags or stops.' },
+      { page: 'Device files', kind: 'modified', text: 'Opening and copying files sends several pieces at a time.' },
+      { page: 'Network', kind: 'new', on: 'phone', text: 'Engine: turn on the new Rust engine (experimental, off by default).' },
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261223.2',
     changes: [
       { page: 'Google Drive', kind: 'modified', on: 'phone', text: 'Signing in to Google Drive works again on the phone.' },
@@ -542,6 +555,26 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.3',
+    date: '2026-12-23',
+    features: ['androidDesk', 'phoneMusic', 'driveUploads'],
+    items: [
+      ['New', 'Sending, receiving, pairing, guests, links and folder sync run on a new engine written in Rust on Ubuntu and Windows. Your devices, pairings and unfinished sends carry over.'],
+      ['New', 'Phone: Settings › Network › Engine turns the Rust engine on. It is experimental and off by default.'],
+      ['New', 'Google Drive: several accounts, three Live Sync modes, and Deletion Protection before many files are deleted.'],
+      ['New', 'Sound between devices: choose TCP, UDP, ADPCM or Ultra 5 ms. Wi-Fi Voice Priority sends sound ahead of downloads.'],
+      ['New', 'Phone screen mirroring has a page of its own. Android Desk has choices for codec, resolution, Direct Wi-Fi and keeping the app on the phone.'],
+      ['New', 'Phone as webcam: controls on the phone too, and a Test preview on the PC.'],
+      ['Improved', 'Google Drive transfers and Live Sync run in Rust. An interrupted upload goes on from the byte Google already has.'],
+      ['Improved', 'Opening and copying another device’s files sends several pieces at a time.'],
+      ['Improved', 'The meshdrop command starts faster and uses less memory.'],
+      ['Fixed', 'Sound between phone and PC no longer stutters, drops out or falls behind.'],
+      ['Fixed', 'The phone webcam no longer lags in camera apps or stops when you rotate or switch the camera.'],
+      ['Fixed', 'Phone apps: lag over wireless debugging, missing icons, and missing Back, Home and Recents buttons.'],
+      ['Fixed', 'Ring, Vibrate and Silent work on Android 12 phones, and long text messages are no longer cut.'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261223.3',
     items: [
@@ -1108,6 +1141,7 @@ const releases = [
   },
   {
     version: '0.13.2',
+    date: '2026-12-12',
     features: ['androidDesk', 'phoneSignIn'],
     items: [
       ['Phone sign-in', 'The locked screen opens by itself after you approve on the phone. No click or key press on the PC.'],
@@ -1152,6 +1186,7 @@ const releases = [
   },
   {
     version: '0.13.0',
+    date: '2026-12-10',
     features: ['androidDesk', 'withPc', 'driveUploads'],
     items: [
       ['Android Desk', 'Use App Group or Standalone windows, reconnect authorized Android devices, and match the PC theme.'],
@@ -1228,6 +1263,16 @@ const releases = [
   {
     version: '0.12.23-native-test.4',
     items: [['Desktop', 'Folder uploads show the folder name and progress while MeshDrop compares local files with Drive.']],
+  },
+  {
+    version: '0.12.22',
+    date: '2026-12-09',
+    items: [
+      ['New', 'Settings, appearance, received files, clipboard, notifications and network are together in one Settings menu.'],
+      ['New', 'Phone: download a whole Google Drive folder, and see phone uploads and downloads in their own tabs.'],
+      ['Improved', 'Phone: received files are checked faster by a small Rust library.'],
+      ['Improved', 'A clearer layout on small phones and tablets, with Connect another device on Home.'],
+    ],
   },
 ] as const;
 
@@ -1361,9 +1406,9 @@ export function PageChanges({ page }: { page: PageId }) {
   );
 }
 
-/** "0.13.3-nightly.20261219.1" -> "19 Dec 2026" (the build date is part of a nightly version). */
-function releaseDate(version: string): string {
-  const m = /(\d{4})(\d{2})(\d{2})/.exec(version);
+/** The date of a release: "2026-12-23", or the build date in a nightly's version, as "23 Dec 2026". */
+function releaseDate(release: { version: string; date?: string }): string {
+  const m = /(\d{4})-?(\d{2})-?(\d{2})/.exec(release.date ?? release.version);
   if (!m) return '';
   const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
@@ -1372,8 +1417,10 @@ function releaseDate(version: string): string {
 /** The installed release and the 3 before it, newest first. */
 export function ReleaseNotesList() {
   const version = __APP_VERSION__.replace('~', '-');
-  const index = releases.findIndex((release) => release.version === version);
-  const entries = releases.slice(Math.max(0, index), Math.max(0, index) + 4);
+  // a stable release lists the stable releases before it, a nightly every build
+  const list = version.includes('-') ? releases : releases.filter((release) => !release.version.includes('-'));
+  const index = list.findIndex((release) => release.version === version);
+  const entries = list.slice(Math.max(0, index), Math.max(0, index) + 4);
   // red NEW tags on the installed release's changes, for 3 days after it was first opened
   const [fresh, setFresh] = useState(false);
   useEffect(() => {
@@ -1390,7 +1437,7 @@ export function ReleaseNotesList() {
     <div className="release-notes">
       {entries.map((release, i) => {
         const latest = i === 0 && release.version === version;
-        const date = releaseDate(release.version);
+        const date = releaseDate(release);
         return (
           <section key={release.version}>
             <h3>
