@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Builds dist-win/MeshDrop-Setup-<version>.exe, the Windows 11 installer (x64), on Linux. On Windows:
 # scripts/build-win.ps1. electron-builder fetches the Windows Electron and NSIS, checked against checksums it
-# carries. Needs what build-core-win.sh needs, and Wine (sudo apt install wine): NSIS writes the uninstaller by
+# carries. Needs what build-core-win.sh needs, and Wine: NSIS writes the uninstaller by
 # running the installer once. The Wine electron-builder can fetch itself does not start on Linux.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-command -v wine > /dev/null || { echo "Wine is missing: sudo apt install wine" >&2; exit 1; }
+command -v wine > /dev/null || { echo "This needs Wine. Without it, build the installer on Windows: docs/windows.md" >&2; exit 1; }
 bash scripts/build-core-win.sh
 pnpm build
 # on the disk: /tmp is memory on some computers, and this needs about 1.5 GB

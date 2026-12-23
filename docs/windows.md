@@ -5,16 +5,14 @@ The Windows installer carries the Rust engine (`resources\core\meshdrop_core.nod
 
 ## Build
 
-**On Linux** (what the last build used):
+**The engine and the command line, on Linux** (into `apps/desktop/build/core-win`):
 
 ```bash
-sudo apt install gcc-mingw-w64-x86-64 wine    # once, and: rustup target add x86_64-pc-windows-gnu
-bash apps/desktop/scripts/build-win.sh        # apps/desktop/dist-win/MeshDrop-Setup-<version>.exe
+sudo apt install gcc-mingw-w64-x86-64         # once, and: rustup target add x86_64-pc-windows-gnu
+bash apps/desktop/scripts/build-core-win.sh
 ```
 
-`build-core-win.sh` alone builds only the engine and the command line, into `apps/desktop/build/core-win`.
-
-**On Windows**, in a copy of the project of its own (`node_modules` from Linux do not work there):
+**The installer, on Windows**, in a copy of the project of its own (`node_modules` from Linux do not work there):
 
 ```powershell
 pnpm install
@@ -23,6 +21,9 @@ pnpm --filter @meshdrop/desktop dist:win      # apps\desktop\dist-win\MeshDrop-S
 
 `dist:win` builds the engine too when the computer has Rust with the Visual Studio C++ build tools. Otherwise it takes
 `apps\desktop\build\core-win` as Linux left it, so copy that folder along.
+
+`apps/desktop/scripts/build-win.sh` makes the installer on Linux instead, but only on a computer that already has Wine.
+MeshDrop's own PC does not and will not have it.
 
 ## What was tried in Wine
 
