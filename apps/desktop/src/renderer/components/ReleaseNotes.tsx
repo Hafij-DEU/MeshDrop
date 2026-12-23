@@ -23,6 +23,15 @@ function atOrBefore(a: string, b: string): boolean {
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.13.3-nightly.20261223.1',
+    changes: [
+      { page: 'Google Drive', kind: 'modified', text: 'Folder uploads, the folder check, Live Sync and the mounted Drive run in the Rust engine. A folder that could not be read in full is no longer called safe to delete.' },
+      { page: 'Google Drive', kind: 'modified', on: 'phone', text: 'With the Rust engine turned on, signing in runs in it.' },
+      { page: 'Android Desk', kind: 'modified', text: 'Windows, App Groups and the theme link run in Rust.' },
+      { page: 'Keyboard and mouse', kind: 'modified', text: 'Sharing with a phone runs in the Rust engine.' },
+    ],
+  },
+  {
     version: '0.13.3-nightly.20261222.4',
     changes: [
       { page: 'Google Drive', kind: 'modified', text: 'Uploads, downloads and folder lists run in the Rust engine; an interrupted upload goes on from the byte Google already has.' },
@@ -527,6 +536,17 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.3-nightly.20261223.1',
+    items: [
+      ['Improved', 'PC: Google Drive folder uploads, the folder check, Live Sync, the transfer queue and the mounted Drive run in the Rust engine.'],
+      ['Improved', 'PC: Android Desk\'s windows and shared keyboard and mouse run in Rust. Closing MeshDrop closes the windows and gives the phones their settings back.'],
+      ['Improved', 'PC: scheduled sends, sorting received files, and checking requests from other devices run in the Rust engine.'],
+      ['Improved', 'Phone: with the Rust engine turned on (Settings › Network › Engine), settings, Google Drive sign-in, scheduled sends and checking requests from other devices use it too.'],
+      ['Fixed', 'PC: a Google Drive folder with a part that could not be read is no longer called safe to delete.'],
+      ['Fixed', 'PC: Live Sync in mirror mode no longer counts files in a folder it cannot read as deleted, and it tries again when Drive refuses to trash a file.'],
+    ],
+  },
   {
     version: '0.13.3-nightly.20261222.4',
     items: [

@@ -1,3 +1,19 @@
+# MeshDrop v0.13.3-nightly.20261223.1 (local nightly)
+
+Tag: `nightly-0.13.3-nightly.20261223.1` · Base: `nightly-0.13.3-nightly.20261222.4`
+
+## Improved: the rest of the app's work runs in Rust
+
+- Improved (Ubuntu desktop): Google Drive folder uploads, the folder check, Live Sync, the transfer queue and the mounted Drive run in the Rust engine.
+- Improved (Ubuntu desktop): Android Desk's windows and shared keyboard and mouse run in Rust. Closing MeshDrop closes the windows and gives the phones their settings back.
+- Improved (Ubuntu desktop): Scheduled sends, sorting received files, and checking requests from other devices run in the Rust engine.
+- Improved (Android): With the Rust engine turned on (Settings › Network › Engine), settings, Google Drive sign-in, scheduled sends and checking requests from other devices use it too.
+
+## Fixed: Google Drive
+
+- Fixed (Ubuntu desktop): A folder with a part that could not be read is no longer called safe to delete.
+- Fixed (Ubuntu desktop): Live Sync in mirror mode no longer counts files in a folder it cannot read as deleted, and it tries again when Drive refuses to trash a file.
+
 # MeshDrop v0.13.3-nightly.20261222.4 (local nightly)
 
 Tag: `nightly-0.13.3-nightly.20261222.4` · Base: `nightly-0.13.3-nightly.20261222.3`
