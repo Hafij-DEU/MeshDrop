@@ -784,10 +784,7 @@ async fn download(j: &Job, a: &Value) -> Result<Value, Fail> {
             have = 0; // the whole file comes again
         }
         let total = r.header("content-length").and_then(|v| v.parse::<u64>().ok()).map(|n| have + n);
-        let mut f = File::options().create(true).append(true).open(&part)?;
-        if have == 0 {
-            f.set_len(0)?;
-        }
+        let mut f = crate::os::part_file(std::path::Path::new(&part), have)?;
         j.set(|s| s.total = total);
         j.start_at(have);
         let mut told = Instant::now();

@@ -824,11 +824,10 @@ impl Receiver {
         if code != 200 && code != 206 {
             bail!("the sender answered HTTP {code}");
         }
-        let mut f = File::options().create(true).append(true).open(part)?;
         if code == 200 {
-            f.set_len(0)?;
-            have = 0;
+            have = 0; // the whole file again
         }
+        let mut f = crate::os::part_file(part, have)?;
         let mut body = r.into_body();
         let mut told = Instant::now();
         while let Some(frame) = timeout(QUIET, body.frame()).await.context("the sender went quiet")? {
@@ -870,6 +869,7 @@ async fn receive(a: &Value) -> Result<Value> {
     let ip: IpAddr = text(a, "ip").parse().context("no address")?;
     let bind = |port| {
         let s = TcpSocket::new_v4()?;
+        #[cfg(unix)] // on Windows this would share the port with another program
         s.set_reuseaddr(true)?;
         s.bind(SocketAddr::new(ip, port))?;
         s.listen(4)

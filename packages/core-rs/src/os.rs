@@ -46,6 +46,8 @@ pub async fn listen_everywhere(port: u16) -> io::Result<tokio::net::TcpListener>
     };
     match both() {
         Ok(l) => Ok(l),
+        // Windows would let IPv4 alone listen beside the program that has the port
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse => Err(e),
         Err(_) => tokio::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port)).await,
     }
 }
@@ -60,6 +62,15 @@ pub async fn accept(l: &tokio::net::TcpListener) -> (tokio::net::TcpStream, std:
             Err(_) => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
         }
     }
+}
+
+/// The file a download goes into: goes on after the `have` bytes in it, or starts empty at 0. Not `append` and then
+/// `set_len(0)`: Windows refuses to shorten a file that is open for appending.
+pub fn part_file(p: &Path, have: u64) -> io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.create(true);
+    if have > 0 { o.append(true) } else { o.write(true).truncate(true) };
+    o.open(p)
 }
 
 /// `root` with the "/"-separated `rel` below it. Name by name: on Windows `join` would keep the "/" inside,
@@ -554,6 +565,18 @@ mod tests {
             c.unwrap();
         }
         assert!(listen_everywhere(port).await.is_err(), "a port in use is refused");
+    }
+
+    #[test]
+    fn a_download_goes_on_or_starts_again() {
+        use std::io::Write;
+        let d = dir("part");
+        let p = d.join("p");
+        for (have, add, want) in [(0, "abc", "abc"), (3, "def", "abcdef"), (0, "xy", "xy"), (0, "", "")] {
+            part_file(&p, have).unwrap().write_all(add.as_bytes()).unwrap();
+            assert_eq!(std::fs::read_to_string(&p).unwrap(), want);
+        }
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]

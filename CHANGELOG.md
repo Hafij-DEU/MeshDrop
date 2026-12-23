@@ -21,6 +21,8 @@ Everything since 0.13.2. MeshDrop's engine is now written in Rust, Google Drive 
 - Fixed: a resumed download is no longer damaged when Google sends the whole file again.
 - Fixed: a folder with a part that could not be read is no longer called safe to delete, and Live Sync no longer counts its files as deleted.
 
+These downloads can sign in to Google Drive. Until Google has checked MeshDrop, it shows an "app isn't verified" page first and lets a limited number of people sign in.
+
 ## Sound between devices
 
 - New: choose how sound travels: **TCP**, **UDP**, **ADPCM** or **Ultra 5 ms**. The choice follows on the other device at once, and a meter shows the data rate.
