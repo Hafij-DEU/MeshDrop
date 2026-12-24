@@ -48,7 +48,7 @@
     'hotspotStart', 'hotspotJoin', 'hotspotStop',
     'setLang', 'qrShareStatus', 'qrShareSetEnabled', 'qrShareSend', 'qrShareReceive', 'qrShareStop', 'qrShareOpen',
     'fsCall', 'fsGet', 'fsPut', 'fsPermission', 'fsOpenApp', 'fsDavUrl',
-    'gdriveAndroidAuth', 'gdriveAndroidOwnKeys', 'gdriveAndroidSetOwnKeys', 'gdriveAndroidRefresh', 'gdriveAndroidSetToken',
+    'gdriveAndroidAuth', 'gdriveAndroidOwnKeys', 'gdriveAndroidSetOwnKeys', 'gdriveAndroidRequestAccess', 'gdriveAndroidCheckAccess', 'gdriveAndroidRefresh', 'gdriveAndroidSetToken',
     'gdriveAndroidTransfers', 'gdriveAndroidList', 'gdriveAndroidCreateFolder', 'gdriveAndroidUpload', 'gdriveAndroidDownload', 'gdriveAndroidDownloadFolder',
     'gdriveAndroidPause', 'gdriveAndroidResume', 'gdriveAndroidCancel', 'gdriveAndroidClearDone',
     'phoneLoginStatus', 'phoneLoginPair', 'phoneLoginForget', 'phoneKeyringConfigure', 'phoneKeyringForget',

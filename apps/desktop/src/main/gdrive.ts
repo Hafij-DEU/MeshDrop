@@ -215,6 +215,8 @@ export interface GDriveConfig {
   /** The person's own Google keys, for the next sign-ins. */
   ownClientId?: string;
   ownClientSecret?: string;
+  /** Requests for Full Drive access, by account. The developer answers them (apps/user-counter). */
+  access?: Record<string, AccessRequest>;
   accounts?: GDriveSavedAccount[];
   quotaUsageBytes?: number;
   quotaLimitBytes?: number;
@@ -225,6 +227,16 @@ export interface GDriveConfig {
   mountPath: string;
   rcloneRemote: string;
   webdavPort: number;
+}
+
+interface AccessRequest {
+  /** The secret this device asks for the answer with; empty: the account had full access before anyone had to ask. */
+  token: string;
+  state: 'waiting' | 'accepted' | 'declined';
+  asked: number;
+  /** With an accepted request: the Google client for full access. Not set: the app's own. */
+  keyId?: string;
+  keySecret?: string;
 }
 
 /** A person's own Google client, from their own Google Cloud project. */
@@ -322,6 +334,8 @@ export interface GDrivePublicState {
   /** Whether MeshDrop sees the active account's whole Drive, or only the files it put there. */
   fullAccess: boolean;
   accounts?: Array<{ email: string; active: boolean; fullAccess: boolean; ownKeys: boolean; quotaUsageBytes: number; quotaLimitBytes: number }>;
+  /** The active account's request for Full Drive access. */
+  access?: { state: AccessRequest['state']; asked: number };
   quotaUsageBytes: number;
   quotaLimitBytes: number;
   totalFreedBytes: number;
@@ -750,15 +764,17 @@ export class GDriveManager {
         quotaLimitBytes: c.quotaLimitBytes,
       });
     }
+    const asked = c.accountEmail ? c.access?.[c.accountEmail] : undefined;
     const view: GDrivePublicState = {
       authenticated: this.isAuthenticated(),
       accountEmail: c.accountEmail,
       fullAccess: c.fullAccess !== false,
+      access: asked && { state: asked.state, asked: asked.asked },
       accounts: savedAccounts.map((a) => ({
         email: a.email,
         active: a.email === c.accountEmail,
         fullAccess: a.fullAccess !== false,
-        ownKeys: Boolean(a.keyId),
+        ownKeys: Boolean(a.keyId) && !Object.values(c.access ?? {}).some((x) => x.keyId === a.keyId),
         quotaUsageBytes: a.quotaUsageBytes ?? 0,
         quotaLimitBytes: a.quotaLimitBytes ?? 0,
       })),
@@ -953,6 +969,44 @@ export class GDriveManager {
   }
 
   /**
+   * The keys for a sign-in that are not the app's: the person's own, or with `full` those of an accepted request.
+   * Full access needs one of these, or an account that has it already.
+   */
+  private keysFor(full: boolean, email?: string): OwnKeys | undefined {
+    const c = this.state.config;
+    const own = this.ownKeys();
+    if (own || !full) return own;
+    const request = email ? c.access?.[email] : undefined;
+    const has = email && (c.accountEmail === email ? c : c.accounts?.find((a) => a.email === email));
+    const from = request?.state === 'accepted' ? request : has && has.fullAccess !== false && has.refreshToken ? has : undefined;
+    if (!from) throw new Error('Ask for Full Drive access first, or use your own Google keys.');
+    return from.keyId && from.keySecret ? { keyId: from.keyId, keySecret: from.keySecret } : undefined;
+  }
+
+  /** Asks the developer for Full Drive access for the active account. */
+  public async requestAccess(note: string): Promise<GDrivePublicState> {
+    const email = this.state.config.accountEmail;
+    if (!email) throw new Error('Sign in with Google Drive first.');
+    const { token } = await coreAsync<{ token: string }>('driveAskAccess', { email, note });
+    this.state.config.access = { ...this.state.config.access, [email]: { token, state: 'waiting', asked: Date.now() } };
+    this.save();
+    return this.getPublicState();
+  }
+
+  /** Looks whether the developer has answered the account's request. */
+  public async checkAccess(email = this.state.config.accountEmail): Promise<GDrivePublicState> {
+    const request = email ? this.state.config.access?.[email] : undefined;
+    if (!email || !request?.token) return this.getPublicState();
+    const r = await coreAsync<{ state: string; clientId?: string; clientSecret?: string }>('driveAccessState', { token: request.token });
+    const access = { ...this.state.config.access };
+    if (r.state === 'waiting' || r.state === 'accepted' || r.state === 'declined') access[email] = { token: request.token, asked: request.asked, state: r.state, keyId: r.clientId, keySecret: r.clientSecret };
+    else delete access[email]; // deleted by the developer: the person can ask again
+    this.state.config.access = access;
+    this.save();
+    return this.getPublicState();
+  }
+
+  /**
    * Saves the person's own Google keys for the next sign-ins, or forgets them (empty). Accounts already signed in
    * keep the keys they signed in with.
    */
@@ -975,7 +1029,7 @@ export class GDriveManager {
    */
   public startAuthUrl(full = false, email?: string): string {
     const c = this.state.config;
-    const own = this.ownKeys();
+    const own = this.keysFor(full, email);
     const clientId = own?.keyId ?? c.clientId.trim();
     if (!clientId) {
       throw new Error('Google OAuth Client ID is not configured.');
@@ -1015,8 +1069,11 @@ export class GDriveManager {
    * exchange fails, a newer sign-in starts, or after `timeoutMs`.
    */
   public async signIn(open: (url: string) => Promise<void>, timeoutMs = 5 * 60_000, { full = Boolean(this.ownKeys()), email }: { full?: boolean; email?: string } = {}): Promise<GDrivePublicState> {
+    // the newest answer, and its keys; offline: the one from before
+    if (full && email && !this.ownKeys() && this.state.config.access?.[email]) await this.checkAccess(email).catch(() => {});
+    const keys = this.keysFor(full, email);
     const pending = this.signInPending;
-    if (pending && this.pendingPkce && (this.pendingPkce.full !== full || this.pendingPkce.email !== email || this.pendingPkce.own?.keyId !== this.ownKeys()?.keyId || this.pendingPkce.own?.keySecret !== this.ownKeys()?.keySecret)) {
+    if (pending && this.pendingPkce && (this.pendingPkce.full !== full || this.pendingPkce.email !== email || this.pendingPkce.own?.keyId !== keys?.keyId || this.pendingPkce.own?.keySecret !== keys?.keySecret)) {
       this.finishSignIn(new Error('Another Google sign-in was started.'));
     } else if (pending && this.pendingPkce) {
       // Clicked again while the browser page is still open: show the same page again, so either tab finishes it.
@@ -1132,6 +1189,9 @@ export class GDriveManager {
     this.syncActiveAccountToList();
     const previous = { email: c.accountEmail, refreshToken: c.refreshToken, keyId: c.keyId, keySecret: c.keySecret };
     const before = [...(c.accounts ?? [])];
+    const had = pkce.email && !pkce.full && !pkce.own ? before.find((a) => a.email === pkce.email && a.fullAccess !== false && !a.keyId) : undefined;
+    // turned off by somebody who has it: they can turn it on again without asking
+    if (had && !c.access?.[had.email]) c.access = { ...c.access, [had.email]: { token: '', state: 'accepted', asked: Date.now() } };
     const tok = await this.requestToken({ code, verifier: pkce.verifier, redirectUri: pkce.redirectUri }, pkce.own);
     c.accessToken = tok.accessToken;
     // Never let another account's refresh token stand in for this one.

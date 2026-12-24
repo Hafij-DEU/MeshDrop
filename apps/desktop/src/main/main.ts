@@ -15,6 +15,7 @@ import type { EngineOptions } from '@meshdrop/core/src/engine.ts';
 import type { AppState, DeskLaunchOpts, GDriveUploadProgress, LinkCreateInput, ReachInput, ReceivedRecord, SendItemInput, Settings } from '../shared/api.ts';
 import { AppController, type Platform } from './controller.ts';
 import { setDeskHelper, deskApps, deskClose, deskGroupClose, deskGroupOpen, deskIcons, deskKey, deskLaunch, deskOrient, deskStopAll, deskThemeSync, disposeEngines, engineStatus, phoneCalls, phoneDial, phoneQuickSetting, phoneQuickState, phoneSendSms, phoneSms } from './engines.ts';
+import { coreAsync, rustCoreAvailable } from '@meshdrop/core/src/rust-engine.ts';
 import { autostartDir, gnomeShortcutCommands, installNautilusScript, parseStrList, READ_KEYBINDINGS, sendArgs, setAutostart, validBinding } from './desktop.ts';
 import { HistoryStore } from './history.ts';
 import { Laser, mediaPlatform, pcApps, remotePlatform } from './remote.ts';
@@ -459,7 +460,7 @@ const SETTING_TYPES: Record<keyof Settings, 'string' | 'number' | 'boolean' | 's
   alias: 'string', inbox: 'string', port: 'number', discovery: 'boolean', autostart: 'boolean',
   startHidden: 'boolean', closeToTray: 'boolean', clipboardReceive: 'boolean', clipboardSync: 'boolean', notifications: 'boolean',
   guestMinutes: 'number', remoteFrom: 'string[]', openLinks: 'boolean', shareFiles: 'boolean', phoneNotifications: 'boolean', phoneBrowsers: 'links', notifyTo: null, rustEngine: null,
-  printFromDevices: 'boolean', sortInbox: 'boolean', sendReceipts: 'boolean', cleanupDays: 'number',
+  printFromDevices: 'boolean', sortInbox: 'boolean', sendReceipts: 'boolean', countDevice: 'boolean', cleanupDays: 'number',
   bluetooth: 'boolean', allBluetooth: 'boolean', deviceLinks: 'links', tetherNoData: 'boolean', btSoundKbps: 'number', audioTransport: 'string', audioQos: 'boolean', kvm: 'kvm',
   webcam: 'kvm', phoneMic: 'kvm', phoneMusic: 'boolean',
 };
@@ -927,6 +928,8 @@ function wireIpc(): void {
     await shell.openExternal(url);
   }, undefined, { full: typeof full === 'boolean' ? full : undefined, email: email ? str(email, 256) : undefined }));
   handle('gdriveSetOwnKeys', (_e, id, secret) => gd().setOwnKeys(str(id, 256), str(secret, 256)));
+  handle('gdriveRequestAccess', (_e, note) => gd().requestAccess(str(note, 300)));
+  handle('gdriveCheckAccess', () => gd().checkAccess());
   handle('gdriveLogout', () => gd().logout());
   handle('gdriveRefreshAbout', () => gd().refreshAbout());
   handle('gdriveList', (_e, parentId, search, foldersOnly) =>
@@ -1140,6 +1143,7 @@ async function startController(): Promise<void> {
     for (const w of [win, picker]) if (w && !w.isDestroyed()) w.webContents.send('meshdrop:state', s);
   });
   await controller.start();
+  if (!TEST) countThisDevice();
   // Device files for Harbor Files / the file manager: a saved dav:// location works from the start
   void controller.fsDavUrl().catch(() => undefined);
   // the browser extension's door (127.0.0.1 only); tests use their own ports, so not under MESHDROP_TEST
@@ -1155,6 +1159,17 @@ async function startController(): Promise<void> {
       Number(process.env.MESHDROP_HANDOFF_PORT ?? HANDOFF_PORT),
     );
   }
+}
+
+/** Once a day, unless the person turned it off: one more device uses the app (core-rs/src/counter.rs, PRIVACY.md). */
+function countThisDevice(): void {
+  if (!rustCoreAvailable()) return;
+  const tick = (): void => {
+    if (!settings!.get().countDevice) return;
+    void coreAsync('countDevice', { app: 'reefora-drop', version: app.getVersion(), os: WIN ? 'windows' : 'linux', file: join(HOME, 'count.json') }).catch(() => undefined);
+  };
+  setTimeout(tick, 60_000);
+  setInterval(tick, 3_600_000);
 }
 
 // One MeshDrop per config home: the Chromium profile lives beside it, and so does the instance lock.

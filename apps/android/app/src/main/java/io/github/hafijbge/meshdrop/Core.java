@@ -72,6 +72,22 @@ public final class Core {
         if (started) return;
         controller.start();
         started = true;
+        if (RustCore.available()) counter.scheduleWithFixedDelay(this::countDevice, 60, 3600, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    private final java.util.concurrent.ScheduledExecutorService counter = java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+
+    /** Once a day, unless the person turned it off: one more device uses the app (core-rs/src/counter.rs, PRIVACY.md). */
+    private void countDevice() {
+        if (!controller.settingsSnapshot().countDevice) return;
+        try {
+            RustCore.call("drive", RustCore.args("method", "countDevice", "args", RustCore.args(
+                    "app", "reefora-drop", "version", BuildConfig.VERSION_NAME, "os", "android", "file", new File(home, "count.json").getPath(),
+                    // Android's own number for this app on this device; only a hash of it is sent
+                    "machine", android.provider.Settings.Secure.getString(app.getContentResolver(), android.provider.Settings.Secure.ANDROID_ID))));
+        } catch (IOException | RuntimeException ignored) {
+            // no network: the next hour
+        }
     }
 
     public synchronized boolean started() {

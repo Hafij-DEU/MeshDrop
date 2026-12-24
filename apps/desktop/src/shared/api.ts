@@ -153,6 +153,8 @@ export interface Settings {
   sortInbox: boolean;
   /** M11 read receipts: tell the sender when you open what it sent. */
   sendReceipts: boolean;
+  /** Tell the developer's counter once a day that this device uses the app (no name, no permanent number). */
+  countDevice: boolean;
   /** M11 smart inbox clean-up: received files older than this many days are deleted (0: never). */
   cleanupDays: number;
   /** M14 No Wi-Fi: Bluetooth links to trusted devices when there is no shared network (default on). */
@@ -645,12 +647,19 @@ export interface GDriveAccountView {
   quotaLimitBytes: number;
 }
 
+export interface GDriveAccessView {
+  state: 'waiting' | 'accepted' | 'declined';
+  asked: number;
+}
+
 export interface GDriveStateView {
   authenticated: boolean;
   accountEmail?: string;
   /** false: MeshDrop sees only the files it put on this account's Drive. */
   fullAccess: boolean;
   accounts?: GDriveAccountView[];
+  /** The active account's request for Full Drive access; the developer answers it. */
+  access?: GDriveAccessView;
   quotaUsageBytes: number;
   quotaLimitBytes: number;
   totalFreedBytes: number;
@@ -958,6 +967,8 @@ export interface DesktopApi {
   gdriveAuthStart?(full?: boolean, email?: string): Promise<GDriveStateView>;
   /** Saves the person's own Google keys for the next sign-ins; two empty texts forget them. */
   gdriveSetOwnKeys?(clientId: string, clientSecret: string): Promise<GDriveStateView>;
+  gdriveRequestAccess?(note: string): Promise<GDriveStateView>;
+  gdriveCheckAccess?(): Promise<GDriveStateView>;
   gdriveLogout?(): Promise<GDriveStateView>;
   gdriveRefreshAbout?(): Promise<GDriveStateView>;
   gdriveList?(parentId: string, search?: string, foldersOnly?: boolean): Promise<GDriveFileView[]>;

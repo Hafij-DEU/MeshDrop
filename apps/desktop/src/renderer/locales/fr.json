@@ -1380,5 +1380,7 @@
   "Tap to allow it once. No USB debugging needed.": "Touchez pour l’autoriser une fois. Pas besoin de débogage USB.",
   "Engine": "Moteur",
   "Use the new Rust engine (experimental)": "Utiliser le nouveau moteur Rust (expérimental)",
-  "The engine of the desktop app. Turn it off if something stops working.": "Le moteur de l’application de bureau. Désactivez-le si quelque chose ne fonctionne plus."
+  "The engine of the desktop app. Turn it off if something stops working.": "Le moteur de l’application de bureau. Désactivez-le si quelque chose ne fonctionne plus.",
+  "Count this device": "Compter cet appareil",
+  "Once a day, tells the developer that one more device uses Reefora Drop. It sends the version, the system and a code that changes every month, no name and no files.": "Une fois par jour, indique au développeur qu’un appareil de plus utilise Reefora Drop. Envoie la version, le système et un code qui change chaque mois, ni nom ni fichiers."
 }

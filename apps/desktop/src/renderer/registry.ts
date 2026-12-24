@@ -113,6 +113,7 @@ export const FINDABLE: [PageId, string, string][] = [
   ['General', mark('Keyboard shortcut'), 'hotkey keybinding ctrl alt clipboard'],
   ['General', mark('Devices that may control this PC'), 'remote control touchpad keyboard allow phone'],
   ['General', mark('Open links my devices send with "Open on device"'), 'links browser url open'],
+  ['General', mark('Count this device'), 'statistics users privacy telemetry anonymous'],
   ['General', mark('Open config folder'), 'keys configuration files data'],
   ['General', mark('Show the setup again'), 'first start wizard welcome permissions'],
   ['Appearance', mark('Language'), 'translate english turkish bangla'],

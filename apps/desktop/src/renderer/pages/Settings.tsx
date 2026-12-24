@@ -329,6 +329,7 @@ export function GeneralPage({ state, run }: PageProps) {
         </Group>
       )}
       <Group title={mark('Advanced')}>
+        <SettingSwitch k="countDevice" label={mark('Count this device')} hint={t('Once a day, tells the developer that one more device uses Reefora Drop. It sends the version, the system and a code that changes every month, no name and no files.')} value={value} set={set} />
         <Row label={mark('Show the setup again')} hint={t('The first-start screen with every permission')}>
           <button onClick={showSetup}>{t('Show')}</button>
         </Row>

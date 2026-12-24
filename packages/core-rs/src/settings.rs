@@ -149,7 +149,7 @@ fn desktop(s: &Fields) -> Check {
     }
     for k in [
         "discovery", "autostart", "startHidden", "closeToTray", "clipboardReceive", "clipboardSync", "notifications", "openLinks", "phoneNotifications", "phoneMusic",
-        "printFromDevices", "sortInbox", "sendReceipts", "bluetooth", "allBluetooth", "tetherNoData",
+        "printFromDevices", "sortInbox", "sendReceipts", "bluetooth", "allBluetooth", "tetherNoData", "countDevice",
     ] {
         if !f(k).is_boolean() {
             return bad(format!("Invalid value for {k}."));
@@ -190,7 +190,7 @@ fn android(k: &str, v: &Value) -> std::result::Result<Value, String> {
         "audioTransport" if one_of(v, &TRANSPORTS) => {}
         "audioTransport" => return bad("audioTransport must be 'classic', 'udp-opus', 'adpcm', or 'ultra'."),
         "discovery" | "autostart" | "startHidden" | "closeToTray" | "clipboardReceive" | "clipboardSync" | "notifications" | "bluetooth" | "allBluetooth" | "tetherNoData"
-        | "openLinks" | "phoneNotifications" | "sendReceipts" | "printFromDevices" | "sortInbox" | "shareFiles" | "rustEngine"
+        | "openLinks" | "phoneNotifications" | "sendReceipts" | "printFromDevices" | "sortInbox" | "shareFiles" | "rustEngine" | "countDevice"
             if v.is_boolean() => {}
         _ => return Err(invalid()),
     }
@@ -280,7 +280,7 @@ mod tests {
             "clipboardSync": false, "notifications": true, "guestMinutes": 60, "remoteFrom": [], "webcam": { "on": false, "camera": "front", "mirror": false, "rotate": 0 },
             "phoneMic": { "on": false }, "phoneMusic": true, "kvm": { "on": false, "targets": [], "speed": 1, "accel": "medium", "rightClick": "back" }, "openLinks": true,
             "shareFiles": true, "phoneNotifications": true, "printFromDevices": true, "sortInbox": false, "sendReceipts": true, "cleanupDays": 0, "bluetooth": true,
-            "allBluetooth": false, "deviceLinks": {}, "tetherNoData": true, "btSoundKbps": 12, "audioTransport": "classic", "audioQos": true, "phoneBrowsers": {}
+            "allBluetooth": false, "deviceLinks": {}, "tetherNoData": true, "btSoundKbps": 12, "audioTransport": "classic", "audioQos": true, "phoneBrowsers": {}, "countDevice": true
         })
     }
 

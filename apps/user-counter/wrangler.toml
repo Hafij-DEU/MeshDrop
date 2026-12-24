@@ -1,0 +1,31 @@
+name = "app-counter"
+main = "worker.mjs"
+compatibility_date = "2026-10-01"
+workers_dev = true
+preview_urls = false
+
+# At most 5 access requests a minute from one address.
+[[ratelimits]]
+name = "LIMIT"
+namespace_id = "1001"
+simple = { limit = 5, period = 60 }
+
+# No request logs: PRIVACY.md says that network addresses are not stored.
+[observability]
+enabled = false
+
+# Once a day: turn finished months into plain totals and delete their device codes.
+[triggers]
+crons = ["17 3 * * *"]
+
+# The apps that may count. Anything else is refused.
+[vars]
+APPS = "reefora-drop, reefora-files, reefora-tasks, reefora-settings, reefora-hub, reefora-player, reefora-pdf, reefora-scan, reefora-translate, house-cost, reefora-fetch, reefora-writer, reefora-slides, reefora-sheets, extendo, android-desk, keyboard-toggle"
+# Reefora Hub may ask about the releases of these GitHub accounts, public repositories only
+REPO_OWNERS = "Hafij-DEU, Hafij-BGE, storytold"
+
+# The id "wrangler d1 create app-counter" printed; it is no secret.
+[[d1_databases]]
+binding = "DB"
+database_name = "app-counter"
+database_id = "3bafdccb-2532-4cad-990e-5fa97fc33d79"

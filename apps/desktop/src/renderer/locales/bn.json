@@ -1380,5 +1380,7 @@
   "Tap to allow it once. No USB debugging needed.": "একবার অনুমতি দিতে ট্যাপ করুন। USB ডিবাগিং লাগবে না।",
   "Engine": "ইঞ্জিন",
   "Use the new Rust engine (experimental)": "নতুন Rust ইঞ্জিন ব্যবহার করুন (পরীক্ষামূলক)",
-  "The engine of the desktop app. Turn it off if something stops working.": "ডেস্কটপ অ্যাপের ইঞ্জিন। কিছু কাজ না করলে এটি বন্ধ করুন।"
+  "The engine of the desktop app. Turn it off if something stops working.": "ডেস্কটপ অ্যাপের ইঞ্জিন। কিছু কাজ না করলে এটি বন্ধ করুন।",
+  "Count this device": "এই ডিভাইসটি গণনা করুন",
+  "Once a day, tells the developer that one more device uses Reefora Drop. It sends the version, the system and a code that changes every month, no name and no files.": "দিনে একবার ডেভেলপারকে জানায় যে আরও একটি ডিভাইস Reefora Drop ব্যবহার করছে। এটি সংস্করণ, সিস্টেম এবং প্রতি মাসে বদলানো একটি কোড পাঠায়, কোনো নাম বা ফাইল নয়।"
 }

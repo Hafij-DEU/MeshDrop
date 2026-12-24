@@ -111,6 +111,43 @@ final class AndroidGDriveTransfer {
         return keys(KEYS_TOKEN);
     }
 
+    /** The keys for full access that came with an accepted request; null: none, so the app's. */
+    String[] accessKeys() {
+        return "accepted".equals(prefs.getString("access_state", "")) ? keys("access") : null;
+    }
+
+    /** Asks the developer for Full Drive access. The answer comes with {@link #checkAccess}. */
+    Map<String, Object> requestAccess(String email, String note) throws java.io.IOException {
+        String token = String.valueOf(AndroidGDriveAuth.core("driveAskAccess", "email", email, "note", note).get("token"));
+        putKeys("access", null);
+        prefs.edit().putString("access_token", token).putString("access_state", "waiting").putLong("access_asked", System.currentTimeMillis()).apply();
+        return access();
+    }
+
+    /** The request with the developer's newest answer; null: there is none. */
+    Map<String, Object> checkAccess() throws java.io.IOException {
+        String token = prefs.getString("access_token", "");
+        if (token.isEmpty()) return null;
+        Map<?, ?> r = AndroidGDriveAuth.core("driveAccessState", "token", token);
+        String state = String.valueOf(r.get("state"));
+        if ("unknown".equals(state)) { // deleted by the developer: the person can ask again
+            putKeys("access", null);
+            prefs.edit().remove("access_token").remove("access_state").remove("access_asked").apply();
+            return null;
+        }
+        putKeys("access", r.get("clientId") == null || r.get("clientSecret") == null ? null
+                : new String[] {String.valueOf(r.get("clientId")), String.valueOf(r.get("clientSecret"))});
+        prefs.edit().putString("access_state", state).apply();
+        return access();
+    }
+
+    private Map<String, Object> access() {
+        Map<String, Object> m = new HashMap<>();
+        m.put("state", prefs.getString("access_state", ""));
+        m.put("asked", prefs.getLong("access_asked", 0));
+        return m;
+    }
+
     /** Two empty texts forget the keys. The current sign-in keeps the keys it was made with. */
     String setOwnKeys(String clientId, String clientSecret) {
         String id = clientId.trim();

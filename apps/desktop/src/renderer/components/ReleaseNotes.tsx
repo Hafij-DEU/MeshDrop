@@ -24,6 +24,13 @@ function atOrBefore(a: string, b: string): boolean {
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.16.0',
+    changes: [
+      { page: 'Google Drive', kind: 'new', text: 'Free access and Full Drive access explained; ask for Full Drive access here, or use your own Google keys.' },
+      { page: 'Google Drive', kind: 'new', on: 'phone', text: 'Free access and Full Drive access explained; ask for Full Drive access here, or use your own Google keys.' },
+    ],
+  },
+  {
     version: '0.15.0',
     changes: [
       { page: 'Google Drive', kind: 'new', text: 'Use your own Google keys for Full Drive access, with a guide: Setup › Use your own Google keys.' },
@@ -584,6 +591,17 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.16.0',
+    date: '2026-12-24',
+    features: [],
+    items: [
+      ['New', 'Google Drive explains Free access and Full Drive access side by side: what each one includes and how to get it.'],
+      ['New', 'Ask for Full Drive access inside the app. The developer answers, and the app tells you when you can sign in. There is room for 100 people.'],
+      ['Improved', 'Using your own Google keys, which is free and has no limit of people, is offered in the same window, with the step-by-step guide.'],
+      ['New', 'Reefora Drop counts how many devices use it. Once a day it sends its version, the system and a code that changes every month, no name and no files. Turn it off in Settings › General › Count this device.'],
+    ],
+  },
   {
     version: '0.15.0',
     date: '2026-12-24',

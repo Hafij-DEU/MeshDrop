@@ -184,7 +184,7 @@ final class AndroidGDriveAuth {
         return result;
     }
 
-    private static Map<?, ?> core(String method, Object... kv) throws java.io.IOException {
+    static Map<?, ?> core(String method, Object... kv) throws java.io.IOException {
         return (Map<?, ?>) RustCore.call("drive", RustCore.args("method", method, "args", RustCore.args(kv)));
     }
 

@@ -32,6 +32,8 @@ public final class Settings implements Cloneable {
     public boolean phoneNotifications = true;
     /** M11 read receipts; printing and the smart inbox are PC settings (kept for the shared shape). */
     public boolean sendReceipts = true;
+    /** Tell the developer's counter once a day that this device uses the app. */
+    public boolean countDevice = true;
     public boolean printFromDevices = true;
     public boolean sortInbox = false;
     /** Device files: paired devices may open this phone's files. */
@@ -85,6 +87,7 @@ public final class Settings implements Cloneable {
         m.put("remoteFrom", new java.util.ArrayList<Object>(remoteFrom));
         m.put("phoneNotifications", phoneNotifications);
         m.put("sendReceipts", sendReceipts);
+        m.put("countDevice", countDevice);
         m.put("printFromDevices", printFromDevices);
         m.put("sortInbox", sortInbox);
         m.put("shareFiles", shareFiles);

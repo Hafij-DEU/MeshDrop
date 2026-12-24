@@ -1380,5 +1380,7 @@
   "Tap to allow it once. No USB debugging needed.": "点按即可一次性允许。无需 USB 调试。",
   "Engine": "引擎",
   "Use the new Rust engine (experimental)": "使用新的 Rust 引擎（实验性）",
-  "The engine of the desktop app. Turn it off if something stops working.": "桌面应用的引擎。如果有功能失灵，请将其关闭。"
+  "The engine of the desktop app. Turn it off if something stops working.": "桌面应用的引擎。如果有功能失灵，请将其关闭。",
+  "Count this device": "统计此设备",
+  "Once a day, tells the developer that one more device uses Reefora Drop. It sends the version, the system and a code that changes every month, no name and no files.": "每天一次告诉开发者又有一台设备在使用 Reefora Drop。会发送版本、系统和一个每月更换的代码，不含名称和文件。"
 }

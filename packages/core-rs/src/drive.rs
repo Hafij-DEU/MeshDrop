@@ -936,6 +936,12 @@ async fn hashes(a: &Value) -> Result<Value> {
 }
 
 pub async fn call(m: &str, a: &Value) -> Result<Value> {
+    match m {
+        "countDevice" => return crate::counter::tick(a).await,
+        "driveAskAccess" => return crate::drive_access::request(a).await,
+        "driveAccessState" => return crate::drive_access::state(a).await,
+        _ => {}
+    }
     if let Some(r) = crate::drive_auth::call(m, a).await {
         return r;
     }

@@ -1380,5 +1380,7 @@
   "Tap to allow it once. No USB debugging needed.": "एक बार अनुमति देने के लिए टैप करें। USB डीबगिंग की ज़रूरत नहीं।",
   "Engine": "इंजन",
   "Use the new Rust engine (experimental)": "नया Rust इंजन इस्तेमाल करें (प्रायोगिक)",
-  "The engine of the desktop app. Turn it off if something stops working.": "डेस्कटॉप ऐप का इंजन। कुछ काम करना बंद कर दे तो इसे बंद करें।"
+  "The engine of the desktop app. Turn it off if something stops working.": "डेस्कटॉप ऐप का इंजन। कुछ काम करना बंद कर दे तो इसे बंद करें।",
+  "Count this device": "इस डिवाइस को गिनें",
+  "Once a day, tells the developer that one more device uses Reefora Drop. It sends the version, the system and a code that changes every month, no name and no files.": "दिन में एक बार डेवलपर को बताता है कि एक और डिवाइस Reefora Drop का उपयोग कर रहा है। यह संस्करण, सिस्टम और हर महीने बदलने वाला एक कोड भेजता है, कोई नाम या फ़ाइल नहीं।"
 }

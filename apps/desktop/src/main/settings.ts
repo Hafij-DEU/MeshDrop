@@ -52,6 +52,7 @@ export function defaultSettings(over: Partial<Settings> = {}): Settings {
     btSoundKbps: 12,
     audioTransport: 'classic',
     audioQos: true,
+    countDevice: true,
     ...over,
   };
 }
@@ -141,7 +142,7 @@ function validate(s: Settings): void {
   ) {
     throw new SettingsError('Invalid browser for a phone app.');
   }
-  for (const k of ['discovery', 'autostart', 'startHidden', 'closeToTray', 'clipboardReceive', 'clipboardSync', 'notifications', 'openLinks', 'phoneNotifications', 'phoneMusic', 'printFromDevices', 'sortInbox', 'sendReceipts', 'bluetooth', 'allBluetooth', 'tetherNoData'] as const) {
+  for (const k of ['discovery', 'autostart', 'startHidden', 'closeToTray', 'clipboardReceive', 'clipboardSync', 'notifications', 'openLinks', 'phoneNotifications', 'phoneMusic', 'printFromDevices', 'sortInbox', 'sendReceipts', 'bluetooth', 'allBluetooth', 'tetherNoData', 'countDevice'] as const) {
     if (typeof s[k] !== 'boolean') throw new SettingsError(`Invalid value for ${k}.`);
   }
 }

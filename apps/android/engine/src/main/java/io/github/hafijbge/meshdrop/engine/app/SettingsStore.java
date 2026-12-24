@@ -135,6 +135,7 @@ public final class SettingsStore {
             case "sortInbox":
             case "shareFiles":
             case "rustEngine":
+            case "countDevice":
                 if (!(v instanceof Boolean)) throw new SettingsError("Invalid value for " + k + ".");
                 if (k.equals("openLinks")) s.openLinks = (Boolean) v;
                 else if (k.equals("phoneNotifications")) s.phoneNotifications = (Boolean) v;
@@ -142,6 +143,7 @@ public final class SettingsStore {
                 else if (k.equals("printFromDevices")) s.printFromDevices = (Boolean) v;
                 else if (k.equals("shareFiles")) s.shareFiles = (Boolean) v;
                 else if (k.equals("rustEngine")) s.rustEngine = (Boolean) v;
+                else if (k.equals("countDevice")) s.countDevice = (Boolean) v;
                 else s.sortInbox = (Boolean) v;
                 break;
             case "cleanupDays": {

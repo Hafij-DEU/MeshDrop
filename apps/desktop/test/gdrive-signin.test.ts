@@ -4,6 +4,20 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { GDriveManager } from '../src/main/gdrive.ts';
 
+// the developer's answers to requests for Full Drive access
+const answers = vi.hoisted(() => ({ next: {} as Record<string, unknown>, asked: [] as unknown[] }));
+vi.mock('@meshdrop/core/src/rust-engine.ts', async (original) => {
+  const real = await original<typeof import('@meshdrop/core/src/rust-engine.ts')>();
+  return {
+    ...real,
+    coreAsync: (method: string, args: object) => {
+      if (method === 'driveAskAccess') return answers.asked.push(args), Promise.resolve({ token: 'device-token' });
+      if (method === 'driveAccessState') return answers.next ? Promise.resolve(answers.next) : Promise.reject(new Error('offline'));
+      return real.coreAsync(method, args as never);
+    },
+  };
+});
+
 // Google Drive sign-in: gdriveAuthStart resolves with the new state once the browser comes back to
 // the local OAuth callback, and a new account joins the list instead of replacing the old one.
 
@@ -190,7 +204,7 @@ it('adding an account that is here with full access does not take it away', asyn
 it('asking for another access ends the sign-in that is open', async () => {
   google(FULL, 'a@example.com');
   const first = manager.signIn(async () => {});
-  const second = signIn({ full: true });
+  const second = signIn({ full: true, email: 'a@example.com' });
   await expect(first).rejects.toThrow('Another Google sign-in was started.');
   expect((await second).asked).toBe(FULL);
 });
@@ -229,4 +243,35 @@ it('own Google keys: used for the sign-in and its refresh, kept with their accou
   expect(await keysOfRefresh()).toEqual(['client', 'secret']);
   manager.switchAccount('b@example.com');
   expect(await keysOfRefresh()).toEqual([id, 'own-secret']);
+});
+
+it('full access needs an accepted request, and then uses the keys that came with it', async () => {
+  google(OWN, 'b@example.com');
+  await signIn();
+  google(FULL, 'b@example.com');
+  await expect(signIn({ full: true, email: 'b@example.com' })).rejects.toThrow('Ask for Full Drive access first');
+  await expect(signIn({ full: true })).rejects.toThrow('Ask for Full Drive access first');
+
+  expect((await manager.requestAccess('Hi')).access?.state).toBe('waiting');
+  expect(answers.asked).toEqual([{ email: 'b@example.com', note: 'Hi' }]);
+  answers.next = { state: 'waiting' };
+  await expect(signIn({ full: true, email: 'b@example.com' })).rejects.toThrow('Ask for Full Drive access first');
+  answers.next = { state: 'declined' };
+  expect((await manager.checkAccess()).access?.state).toBe('declined');
+
+  answers.next = { state: 'accepted', clientId: 'full-project', clientSecret: 'full-secret' };
+  const accepted = await manager.checkAccess();
+  expect(accepted.access?.state).toBe('accepted');
+  expect(JSON.stringify(accepted)).not.toMatch(/full-secret|device-token/);
+  answers.next = null as never; // offline: the answer from before counts
+  let opened = '';
+  const on = await manager.signIn(async (url) => {
+    opened = url;
+    setTimeout(() => void callback(`code=c&state=${new URL(url).searchParams.get('state')}`), 5);
+  }, 5000, { full: true, email: 'b@example.com' });
+  expect(new URL(opened).searchParams.get('client_id')).toBe('full-project');
+  expect([on.fullAccess, on.accounts?.find((a) => a.email === 'b@example.com')?.ownKeys]).toEqual([true, false]);
+
+  answers.next = { state: 'unknown' }; // the developer deleted it
+  expect((await manager.checkAccess()).access).toBeUndefined();
 });

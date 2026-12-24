@@ -203,6 +203,9 @@ pub async fn call(req: Value) -> Result<Value> {
     if m.starts_with("drive") {
         return crate::drive::call(m, a).await;
     }
+    if m == "countDevice" {
+        return crate::counter::tick(a).await;
+    }
     if m == "app" {
         return crate::appcore::call(a).await;
     }
