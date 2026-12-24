@@ -33,9 +33,10 @@ final class AndroidGDriveAuth {
 
     private AndroidGDriveAuth() {}
 
-    static Map<String, Object> signIn(Activity activity, boolean full) throws Exception {
-        String clientId = BuildConfig.GDRIVE_CLIENT_ID;
-        String clientSecret = BuildConfig.GDRIVE_CLIENT_SECRET;
+    /** `own`: the person's own Google keys {id, secret}; null: the app's. */
+    static Map<String, Object> signIn(Activity activity, boolean full, String[] own) throws Exception {
+        String clientId = own != null ? own[0] : BuildConfig.GDRIVE_CLIENT_ID;
+        String clientSecret = own != null ? own[1] : BuildConfig.GDRIVE_CLIENT_SECRET;
         if (clientId == null || clientId.isEmpty() || clientSecret == null || clientSecret.isEmpty()) {
             throw new IllegalStateException("Google Drive OAuth client is not configured in this build. Use Manual Token in Setup.");
         }
@@ -144,9 +145,10 @@ final class AndroidGDriveAuth {
         }
     }
 
-    static Map<String, Object> refresh(String refreshToken) throws Exception {
-        String clientId = BuildConfig.GDRIVE_CLIENT_ID;
-        String clientSecret = BuildConfig.GDRIVE_CLIENT_SECRET;
+    /** `own`: the person's own Google keys {id, secret} the sign-in was made with; null: the app's. */
+    static Map<String, Object> refresh(String refreshToken, String[] own) throws Exception {
+        String clientId = own != null ? own[0] : BuildConfig.GDRIVE_CLIENT_ID;
+        String clientSecret = own != null ? own[1] : BuildConfig.GDRIVE_CLIENT_SECRET;
         if (clientId == null || clientId.isEmpty() || clientSecret == null || clientSecret.isEmpty() || refreshToken == null || refreshToken.isEmpty()) {
             throw new IllegalStateException("Cannot refresh Google Drive token.");
         }

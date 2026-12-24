@@ -13,7 +13,7 @@ use tokio::time::timeout;
 use crate::drive::{ask, base, enc, need, send, text};
 
 /// What belongs to one account, in the settings of the active one and in the list.
-const OF_ACCOUNT: [&str; 6] = ["accessToken", "refreshToken", "expiresAt", "fullAccess", "quotaUsageBytes", "quotaLimitBytes"];
+const OF_ACCOUNT: [&str; 8] = ["accessToken", "refreshToken", "expiresAt", "fullAccess", "keyId", "keySecret", "quotaUsageBytes", "quotaLimitBytes"];
 
 /// Everything on the Drive. Google shows a warning and counts the people who allow it until it has verified the app.
 const FULL: &str = "https://www.googleapis.com/auth/drive";
@@ -181,7 +181,7 @@ fn account(a: &Value) -> Result<Value> {
         }
         "signOut" => {
             revoke.extend(all.iter().filter_map(token));
-            for k in ["accountEmail", "accessToken", "refreshToken", "expiresAt", "fullAccess"] {
+            for k in ["accountEmail", "accessToken", "refreshToken", "expiresAt", "fullAccess", "keyId", "keySecret"] {
                 c.remove(k);
             }
             c.insert("accounts".into(), json!([]));
@@ -228,6 +228,18 @@ mod tests {
         assert_eq!((&none["revoke"], none["config"].get("accessToken"), &none["config"]["clientId"]), (&json!(["a2"]), None, &json!("x")));
         let out = go("signOut", "", &on_b);
         assert_eq!((&out["revoke"], &out["config"]["accounts"], out["config"].get("accountEmail")), (&json!(["b1", "a2"]), &json!([]), None));
+    }
+
+    #[test]
+    fn own_keys_stay_with_their_account() {
+        let go = |change: &str, email: &str, c: &Value| account(&json!({ "change": change, "email": email, "config": c })).unwrap()["config"].clone();
+        let c = json!({ "ownClientId": "own", "accountEmail": "a", "refreshToken": "a2", "keyId": "own", "keySecret": "s", "accounts": [{ "email": "b", "refreshToken": "b2" }] });
+        let on_b = go("switch", "b", &c);
+        assert_eq!((on_b.get("keyId"), on_b.get("keySecret"), &on_b["ownClientId"]), (None, None, &json!("own")));
+        let on_a = go("switch", "a", &on_b);
+        assert_eq!((&on_a["keyId"], &on_a["keySecret"]), (&json!("own"), &json!("s")));
+        let out = go("signOut", "", &on_a);
+        assert_eq!((out.get("keyId"), out.get("keySecret"), &out["ownClientId"]), (None, None, &json!("own")));
     }
 
     #[test]

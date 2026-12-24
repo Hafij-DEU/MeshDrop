@@ -195,6 +195,9 @@ export interface GDriveSavedAccount {
   expiresAt?: number;
   /** false: only the files MeshDrop put on the Drive. Not set: signed in before 0.13.4, with full access. */
   fullAccess?: boolean;
+  /** The person's own Google keys this account signed in with; not set: the app's keys. A token works only with its keys. */
+  keyId?: string;
+  keySecret?: string;
   quotaUsageBytes?: number;
   quotaLimitBytes?: number;
 }
@@ -207,6 +210,11 @@ export interface GDriveConfig {
   expiresAt?: number;
   accountEmail?: string;
   fullAccess?: boolean;
+  keyId?: string;
+  keySecret?: string;
+  /** The person's own Google keys, for the next sign-ins. */
+  ownClientId?: string;
+  ownClientSecret?: string;
   accounts?: GDriveSavedAccount[];
   quotaUsageBytes?: number;
   quotaLimitBytes?: number;
@@ -217,6 +225,12 @@ export interface GDriveConfig {
   mountPath: string;
   rcloneRemote: string;
   webdavPort: number;
+}
+
+/** A person's own Google client, from their own Google Cloud project. */
+interface OwnKeys {
+  keyId: string;
+  keySecret: string;
 }
 
 interface FolderUpload {
@@ -307,13 +321,14 @@ export interface GDrivePublicState {
   accountEmail?: string;
   /** Whether MeshDrop sees the active account's whole Drive, or only the files it put there. */
   fullAccess: boolean;
-  accounts?: Array<{ email: string; active: boolean; fullAccess: boolean; quotaUsageBytes: number; quotaLimitBytes: number }>;
+  accounts?: Array<{ email: string; active: boolean; fullAccess: boolean; ownKeys: boolean; quotaUsageBytes: number; quotaLimitBytes: number }>;
   quotaUsageBytes: number;
   quotaLimitBytes: number;
   totalFreedBytes: number;
   config: {
     clientId: string;
     hasClientSecret: boolean;
+    ownClientId?: string;
     smallConcurrency: number;
     largeConcurrency: number;
     chunkSizeMb: number;
@@ -506,7 +521,7 @@ export class GDriveManager {
   private state: PersistedState;
   private server: Server | null = null;
   private stopMountPaste?: () => void;
-  private pendingPkce: { verifier: string; state: string; redirectUri: string; full: boolean; email?: string } | null = null;
+  private pendingPkce: { verifier: string; state: string; redirectUri: string; full: boolean; email?: string; own?: OwnKeys } | null = null;
   /** The sign-in the app is waiting for: settled by the OAuth callback, a newer sign-in or the timeout. */
   private signInWait: { resolve: (s: GDrivePublicState) => void; reject: (e: Error) => void } | null = null;
   /** The sign-in in progress: another click reopens its page instead of starting over. */
@@ -729,6 +744,8 @@ export class GDriveManager {
         refreshToken: c.refreshToken,
         expiresAt: c.expiresAt,
         fullAccess: c.fullAccess,
+        keyId: c.keyId,
+        keySecret: c.keySecret,
         quotaUsageBytes: c.quotaUsageBytes,
         quotaLimitBytes: c.quotaLimitBytes,
       });
@@ -741,6 +758,7 @@ export class GDriveManager {
         email: a.email,
         active: a.email === c.accountEmail,
         fullAccess: a.fullAccess !== false,
+        ownKeys: Boolean(a.keyId),
         quotaUsageBytes: a.quotaUsageBytes ?? 0,
         quotaLimitBytes: a.quotaLimitBytes ?? 0,
       })),
@@ -750,6 +768,7 @@ export class GDriveManager {
       config: {
         clientId: c.clientId,
         hasClientSecret: Boolean(c.clientSecret),
+        ownClientId: c.ownClientId,
         smallConcurrency: c.smallConcurrency,
         largeConcurrency: c.largeConcurrency,
         chunkSizeMb: c.chunkSizeMb,
@@ -928,31 +947,55 @@ export class GDriveManager {
     return this.getPublicState(mode);
   }
 
+  private ownKeys(): OwnKeys | undefined {
+    const { ownClientId: keyId, ownClientSecret: keySecret } = this.state.config;
+    return keyId && keySecret ? { keyId, keySecret } : undefined;
+  }
+
+  /**
+   * Saves the person's own Google keys for the next sign-ins, or forgets them (empty). Accounts already signed in
+   * keep the keys they signed in with.
+   */
+  public setOwnKeys(clientId: string, clientSecret: string): GDrivePublicState {
+    const id = clientId.trim();
+    const secret = clientSecret.trim();
+    if (id || secret) {
+      if (!/^[\w-]+\.apps\.googleusercontent\.com$/.test(id)) throw new Error('This is not a Google client ID. It ends with .apps.googleusercontent.com.');
+      if (!secret || /\s/.test(secret)) throw new Error('Paste the client secret that belongs to this client ID.');
+    }
+    this.state.config.ownClientId = id || undefined;
+    this.state.config.ownClientSecret = secret || undefined;
+    this.save();
+    return this.getPublicState();
+  }
+
   /**
    * Google's sign-in page. It asks for the files MeshDrop puts on the Drive only, or with `full` for the whole Drive,
    * where Google shows a warning and counts the people until it has verified MeshDrop. `email` picks the account.
    */
   public startAuthUrl(full = false, email?: string): string {
     const c = this.state.config;
-    if (!c.clientId.trim()) {
+    const own = this.ownKeys();
+    const clientId = own?.keyId ?? c.clientId.trim();
+    if (!clientId) {
       throw new Error('Google OAuth Client ID is not configured.');
     }
     const redirect = `http://127.0.0.1:${c.webdavPort}/oauth/callback`;
     if (inCore) {
       const page = coreCall<{ url: string; verifier: string; state: string }>('drive', {
-        method: 'driveSignIn', args: { clientId: c.clientId, redirectUri: redirect, prompt: email ? 'consent' : 'consent select_account', full, email },
+        method: 'driveSignIn', args: { clientId, redirectUri: redirect, prompt: email ? 'consent' : 'consent select_account', full, email },
       });
-      this.pendingPkce = { verifier: page.verifier, state: page.state, redirectUri: redirect, full, email };
+      this.pendingPkce = { verifier: page.verifier, state: page.state, redirectUri: redirect, full, email, own };
       return page.url;
     }
     const verifier = b64url(randomBytes(32));
     const state = b64url(randomBytes(16));
     const challenge = b64url(createHash('sha256').update(verifier).digest());
     const redirectUri = redirect;
-    this.pendingPkce = { verifier, state, redirectUri, full, email };
+    this.pendingPkce = { verifier, state, redirectUri, full, email, own };
 
     const u = new URL(OAUTH_AUTH_URL);
-    u.searchParams.set('client_id', c.clientId.trim());
+    u.searchParams.set('client_id', clientId);
     u.searchParams.set('redirect_uri', redirectUri);
     u.searchParams.set('response_type', 'code');
     u.searchParams.set('scope', full ? FULL_SCOPE : `${FULL_SCOPE}.file`);
@@ -971,9 +1014,9 @@ export class GDriveManager {
    * comes back to the local callback and the code is exchanged. Rejects when the person cancels, the
    * exchange fails, a newer sign-in starts, or after `timeoutMs`.
    */
-  public async signIn(open: (url: string) => Promise<void>, timeoutMs = 5 * 60_000, { full = false, email }: { full?: boolean; email?: string } = {}): Promise<GDrivePublicState> {
+  public async signIn(open: (url: string) => Promise<void>, timeoutMs = 5 * 60_000, { full = Boolean(this.ownKeys()), email }: { full?: boolean; email?: string } = {}): Promise<GDrivePublicState> {
     const pending = this.signInPending;
-    if (pending && this.pendingPkce && (this.pendingPkce.full !== full || this.pendingPkce.email !== email)) {
+    if (pending && this.pendingPkce && (this.pendingPkce.full !== full || this.pendingPkce.email !== email || this.pendingPkce.own?.keyId !== this.ownKeys()?.keyId || this.pendingPkce.own?.keySecret !== this.ownKeys()?.keySecret)) {
       this.finishSignIn(new Error('Another Google sign-in was started.'));
     } else if (pending && this.pendingPkce) {
       // Clicked again while the browser page is still open: show the same page again, so either tab finishes it.
@@ -1032,6 +1075,8 @@ export class GDriveManager {
     this.state.config.expiresAt = undefined;
     this.state.config.accountEmail = undefined;
     this.state.config.fullAccess = undefined;
+    this.state.config.keyId = undefined;
+    this.state.config.keySecret = undefined;
     this.save();
     return this.getPublicState();
   }
@@ -1049,20 +1094,21 @@ export class GDriveManager {
     return true;
   }
 
-  /** New tokens from Google, for a sign-in's code or a refresh token. */
-  private async requestToken(args: { code: string; verifier: string; redirectUri: string } | { refreshToken: string }): Promise<{ accessToken: string; refreshToken?: string; expiresIn: number; fullAccess?: boolean }> {
+  /** New tokens from Google, for a sign-in's code or a refresh token; `own`: the keys it belongs to, if not the app's. */
+  private async requestToken(args: { code: string; verifier: string; redirectUri: string } | { refreshToken: string }, own?: Partial<OwnKeys>): Promise<{ accessToken: string; refreshToken?: string; expiresIn: number; fullAccess?: boolean }> {
     const c = this.state.config;
+    const { clientId, clientSecret } = own?.keyId ? { clientId: own.keyId, clientSecret: own.keySecret ?? '' } : c;
     if (inCore) {
-      const r = await coreAsync<{ accessToken: string; refreshToken: string | null; expiresIn: number; fullAccess: boolean | null }>('driveToken', { clientId: c.clientId, clientSecret: c.clientSecret, ...args });
+      const r = await coreAsync<{ accessToken: string; refreshToken: string | null; expiresIn: number; fullAccess: boolean | null }>('driveToken', { clientId, clientSecret, ...args });
       return { ...r, refreshToken: r.refreshToken ?? undefined, fullAccess: r.fullAccess ?? undefined };
     }
     const body = new URLSearchParams({
-      client_id: c.clientId.trim(),
+      client_id: clientId.trim(),
       ...('code' in args
         ? { code: args.code, code_verifier: args.verifier, grant_type: 'authorization_code', redirect_uri: args.redirectUri }
         : { refresh_token: args.refreshToken, grant_type: 'refresh_token' }),
     });
-    if (c.clientSecret.trim()) body.set('client_secret', c.clientSecret.trim());
+    if (clientSecret.trim()) body.set('client_secret', clientSecret.trim());
     const resp = await fetch(OAUTH_TOKEN_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -1084,26 +1130,30 @@ export class GDriveManager {
     const c = this.state.config;
     // Keep the account that was active: a new sign-in replaces it as the active one, not in the list.
     this.syncActiveAccountToList();
-    const previous = { email: c.accountEmail, refreshToken: c.refreshToken };
+    const previous = { email: c.accountEmail, refreshToken: c.refreshToken, keyId: c.keyId, keySecret: c.keySecret };
     const before = [...(c.accounts ?? [])];
-    const tok = await this.requestToken({ code, verifier: pkce.verifier, redirectUri: pkce.redirectUri });
+    const tok = await this.requestToken({ code, verifier: pkce.verifier, redirectUri: pkce.redirectUri }, pkce.own);
     c.accessToken = tok.accessToken;
     // Never let another account's refresh token stand in for this one.
     c.refreshToken = tok.refreshToken;
     c.expiresAt = Date.now() + (tok.expiresIn - 60) * 1000;
     c.accountEmail = undefined;
     c.fullAccess = tok.fullAccess ?? pkce.full;
+    c.keyId = pkce.own?.keyId;
+    c.keySecret = pkce.own?.keySecret;
     this.save();
     await this.refreshAbout();
     // "Add" with an account that is here already with full access: it keeps that. Only the switch takes it away.
-    const old = pkce.full || pkce.email ? undefined : before.find((a) => a.email === c.accountEmail && a.fullAccess !== false && a.refreshToken);
+    const old = pkce.full || pkce.email || pkce.own ? undefined : before.find((a) => a.email === c.accountEmail && a.fullAccess !== false && a.refreshToken);
     if (old) {
-      const still = await this.requestToken({ refreshToken: old.refreshToken! }).catch(() => null); // expired: the new sign-in stays
+      const still = await this.requestToken({ refreshToken: old.refreshToken! }, old).catch(() => null); // expired: the new sign-in stays
       if (still) {
         c.accessToken = still.accessToken;
         c.refreshToken = old.refreshToken;
         c.expiresAt = Date.now() + (still.expiresIn - 60) * 1000;
         c.fullAccess = true;
+        c.keyId = old.keyId;
+        c.keySecret = old.keySecret;
         this.syncActiveAccountToList();
         this.save();
       }
@@ -1111,6 +1161,8 @@ export class GDriveManager {
     if (!c.refreshToken && previous.refreshToken && c.accountEmail === previous.email) {
       // the same account again, and Google sent no new refresh token: the old one still works
       c.refreshToken = previous.refreshToken;
+      c.keyId = previous.keyId;
+      c.keySecret = previous.keySecret;
       this.syncActiveAccountToList();
       this.save();
     }
@@ -1127,7 +1179,7 @@ export class GDriveManager {
     const c = this.state.config;
     if (c.accessToken && c.expiresAt && c.expiresAt > Date.now()) return c.accessToken;
     if (!c.refreshToken) throw new Error('Not connected to Google Drive');
-    const tok = await this.requestToken({ refreshToken: c.refreshToken });
+    const tok = await this.requestToken({ refreshToken: c.refreshToken }, c);
     c.accessToken = tok.accessToken;
     c.expiresAt = Date.now() + (tok.expiresIn - 60) * 1000;
     this.save();
@@ -1171,6 +1223,8 @@ export class GDriveManager {
       refreshToken: c.refreshToken,
       expiresAt: c.expiresAt,
       fullAccess: c.fullAccess,
+      keyId: c.keyId,
+      keySecret: c.keySecret,
       quotaUsageBytes: c.quotaUsageBytes,
       quotaLimitBytes: c.quotaLimitBytes,
     };
@@ -1190,6 +1244,8 @@ export class GDriveManager {
     c.refreshToken = target.refreshToken;
     c.expiresAt = target.expiresAt;
     c.fullAccess = target.fullAccess;
+    c.keyId = target.keyId;
+    c.keySecret = target.keySecret;
     c.quotaUsageBytes = target.quotaUsageBytes;
     c.quotaLimitBytes = target.quotaLimitBytes;
     this.save();
@@ -1221,6 +1277,8 @@ export class GDriveManager {
         c.refreshToken = next.refreshToken;
         c.expiresAt = next.expiresAt;
         c.fullAccess = next.fullAccess;
+        c.keyId = next.keyId;
+        c.keySecret = next.keySecret;
         c.quotaUsageBytes = next.quotaUsageBytes;
         c.quotaLimitBytes = next.quotaLimitBytes;
       } else {
@@ -1229,6 +1287,8 @@ export class GDriveManager {
         delete c.refreshToken;
         delete c.expiresAt;
         delete c.fullAccess;
+        delete c.keyId;
+        delete c.keySecret;
         c.quotaUsageBytes = 0;
         c.quotaLimitBytes = 0;
       }

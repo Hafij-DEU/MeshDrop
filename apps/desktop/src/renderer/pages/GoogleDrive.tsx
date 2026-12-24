@@ -34,6 +34,9 @@ type AndroidDriveJob = {
 type AndroidDriveBridge = {
   /** `full`: the whole Drive; without it only the files MeshDrop put there. */
   gdriveAndroidAuth?: (full: boolean) => Promise<{ accessToken?: string; refreshToken?: string; expiresIn?: number; fullAccess?: boolean }>;
+  /** The client ID of the person's own Google keys; '' without them. */
+  gdriveAndroidOwnKeys?: () => Promise<string>;
+  gdriveAndroidSetOwnKeys?: (clientId: string, clientSecret: string) => Promise<string>;
   gdriveAndroidRefresh?: (refreshToken: string) => Promise<{ accessToken?: string; expiresIn?: number }>;
   gdriveAndroidSetToken?: (accessToken: string, refreshToken: string) => Promise<boolean>;
   gdriveAndroidList?: (parentId: string, search: string) => Promise<GDriveFileView[]>;
@@ -584,7 +587,7 @@ function DriveAccess({ full, onChange }: { full: boolean; onChange: () => void }
 }
 
 /** Says what changes before the person signs in again with more or less access. */
-function AccessDialog({ full, onCancel, onConfirm }: { full: boolean; onCancel: () => void; onConfirm: () => void }) {
+function AccessDialog({ full, own, onCancel, onConfirm }: { full: boolean; own: boolean; onCancel: () => void; onConfirm: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onCancel();
@@ -599,10 +602,17 @@ function AccessDialog({ full, onCancel, onConfirm }: { full: boolean; onCancel: 
         {full ? (
           <>
             <p>Reefora Drop can then show, download, sync and mount everything on your Drive, not only what it put there. You sign in with Google once more.</p>
-            <p>
-              Google has not checked Reefora Drop yet, so it first shows “Google hasn’t verified this app”. Choose <strong>Advanced</strong>, then{' '}
-              <strong>Go to MeshDrop</strong>. Only a limited number of people can do this until Google has checked it.
-            </p>
+            {own ? (
+              <p>
+                You use your own Google keys. If Google shows “Google hasn’t verified this app”, choose <strong>Advanced</strong>, then{' '}
+                <strong>Go to</strong> the name you gave your project.
+              </p>
+            ) : (
+              <p>
+                Google has not checked Reefora Drop yet, so it first shows “Google hasn’t verified this app”. Choose <strong>Advanced</strong>, then{' '}
+                <strong>Go to MeshDrop</strong>. Only a limited number of people can do this until Google has checked it.
+              </p>
+            )}
           </>
         ) : (
           <p>
@@ -616,6 +626,94 @@ function AccessDialog({ full, onCancel, onConfirm }: { full: boolean; onCancel: 
         </div>
       </div>
     </div>
+  );
+}
+
+/** The person's own Google client instead of the app's: full access without the app's limit on people. */
+function OwnKeys({ saved, onSave, onSignIn, onRemove }: { saved: string; onSave: (clientId: string, clientSecret: string) => void; onSignIn: () => void; onRemove: () => void }) {
+  const [id, setId] = useState('');
+  const [secret, setSecret] = useState('');
+  const [many, setMany] = useState(false);
+  // saved: the secret does not stay in the form, also when the sign-in after it is cancelled
+  useEffect(() => {
+    if (!saved) return;
+    setId('');
+    setSecret('');
+  }, [saved]);
+  const link = (href: string, text: string) => <a href={href} target="_blank" rel="noreferrer">{text}</a>;
+  const driveApi = link('https://console.cloud.google.com/apis/library/drive.googleapis.com', 'Google Drive API');
+  const copyNow = <><strong>Copy both into the boxes below before you close that window.</strong> Google shows the full secret only once.</>;
+  return (
+    <details className="gd-access">
+      <summary>Use your own Google keys{saved && <span className="gd-account-badge">On</span>}</summary>
+      {saved ? (
+        <>
+          <p className="muted">New sign-ins use your own Google project, with Full Drive access.</p>
+          <p className="gd-keys-id"><code>{saved}</code></p>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="primary" onClick={onSignIn}>Sign in with my keys</button>
+            <button type="button" onClick={onRemove}>Remove my keys</button>
+          </div>
+          <p className="muted">If you remove them, new sign-ins use Reefora Drop’s keys again. Accounts already signed in stay signed in.</p>
+        </>
+      ) : (
+        <>
+          <p className="muted">Get Full Drive access through a free Google project of your own. Nobody has to approve it. The keys stay on this device.</p>
+          <div className="gd-keys-ways" role="group" aria-label="Who will sign in">
+            <button type="button" aria-pressed={!many} onClick={() => setMany(false)}>One Google account (easiest)</button>
+            <button type="button" aria-pressed={many} onClick={() => setMany(true)}>Several accounts</button>
+          </div>
+          {many ? (
+            <ol className="gd-keys-steps">
+              <li>Open {link('https://console.cloud.google.com/projectcreate', 'Google Cloud')} and sign in. Type any project name and choose <strong>Create</strong>.</li>
+              <li>Open the {driveApi}. Check that your project’s name is at the top, then choose <strong>Enable</strong>.</li>
+              <li>Open {link('https://console.cloud.google.com/auth/overview', 'Google Auth Platform')} and choose <strong>Get started</strong>. Type any app name, pick your own email and choose <strong>Next</strong>.</li>
+              <li>Under Audience, pick <strong>External</strong>. Then type your email as the contact, accept Google’s policy and choose <strong>Create</strong>.</li>
+              <li>Open {link('https://console.cloud.google.com/auth/audience', 'Audience')} and choose <strong>Publish app</strong>. Without this, Google signs you out every 7 days.</li>
+              <li>Open {link('https://console.cloud.google.com/auth/clients', 'Clients')} and choose <strong>Create client</strong>. As the application type pick <strong>Desktop app</strong>, also for a phone. Choose <strong>Create</strong>.</li>
+              <li>Google now shows the client ID and the client secret. {copyNow}</li>
+              <li>Choose <strong>Save and sign in</strong>. If Google shows “Google hasn’t verified this app”, choose <strong>Advanced</strong>, then <strong>Go to</strong> your app’s name.</li>
+            </ol>
+          ) : (
+            <ol className="gd-keys-steps">
+              <li>Open {link('https://console.cloud.google.com/auth/overview/personal', 'Google’s Personal mode page')}. Sign in with the account whose Drive you want here: only that account can use these keys.</li>
+              <li>Select a project or create one. Any name is fine.</li>
+              <li>As the application type pick <strong>Desktop app</strong>, also for a phone.</li>
+              <li>Accept Google’s terms and choose <strong>Continue</strong>.</li>
+              <li>Google now shows the client ID and the client secret. {copyNow}</li>
+              <li>Open the {driveApi}. Check that your project’s name is at the top, then choose <strong>Enable</strong>.</li>
+              <li>Choose <strong>Save and sign in</strong> and pick the same Google account.</li>
+            </ol>
+          )}
+          <form
+            className="gd-keys-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              onSave(id, secret);
+            }}
+          >
+            <label>
+              Client ID
+              <input value={id} onChange={(e) => setId(e.target.value)} placeholder="….apps.googleusercontent.com" autoComplete="off" spellCheck={false} />
+            </label>
+            <label>
+              Client secret
+              <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" />
+            </label>
+            <button type="submit" className="primary" disabled={!id.trim() || !secret.trim()}>Save and sign in</button>
+          </form>
+          <div className="gd-keys-help">
+            <strong>If it does not work</strong>
+            <ul>
+              <li><strong>invalid_client:</strong> one of the two keys is not copied completely. Paste both again.</li>
+              <li><strong>access_denied:</strong> you picked a Google account that may not use these keys, or you did not allow the access.</li>
+              <li><strong>“API has not been used” or “disabled”:</strong> the Google Drive API is still off for this project. Turn it on, wait a few minutes and try again.</li>
+              <li><strong>Lost the secret?</strong> Create a new client in {link('https://console.cloud.google.com/auth/clients', 'Clients')} and use its two keys.</li>
+            </ul>
+          </div>
+        </>
+      )}
+    </details>
   );
 }
 
@@ -739,6 +837,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
   const [mountPath, setMountPath] = useState('');
   const [rcloneRemote, setRcloneRemote] = useState('gdrive:');
   const [androidToken, setAndroidToken] = useState(() => localStorage.getItem(ANDROID_TOKEN_KEY) ?? '');
+  const [androidOwnId, setAndroidOwnId] = useState('');
   const [androidJobs, setAndroidJobs] = useState<AndroidDriveJob[]>([]);
   const [androidListErr, setAndroidListErr] = useState('');
   const androidBridge = !desktopApi ? (window.meshdrop as AndroidDriveBridge) : null;
@@ -748,6 +847,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
     const at = localStorage.getItem(ANDROID_TOKEN_KEY)?.trim() ?? '';
     const rt = localStorage.getItem(ANDROID_REFRESH_KEY)?.trim() ?? '';
     if (at || rt) void androidBridge.gdriveAndroidSetToken?.(at, rt).catch(() => {});
+    void androidBridge.gdriveAndroidOwnKeys?.().then(setAndroidOwnId, () => {});
     const poll = () => void androidBridge.gdriveAndroidTransfers?.().then(setAndroidJobs, () => {});
     poll();
     const id = setInterval(poll, 1500);
@@ -872,6 +972,28 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
     ? Boolean(gd?.liveRules.some((r) => hidden(r.lastStatus)) || gd?.transfers.some((x) => x.status === 'failed' && hidden(x.message)))
     : androidJobs.some((j) => j.status === 'failed' && hidden(j.error)));
   const fullAccess = desktopApi ? gd?.fullAccess !== false : androidFull;
+  const ownId = desktopApi ? gd?.config.ownClientId ?? '' : androidOwnId;
+  const saveOwnKeys = async (id: string, secret: string) => {
+    if (desktopApi) setGd(await desktopApi.gdriveSetOwnKeys!(id, secret));
+    else setAndroidOwnId((await androidBridge!.gdriveAndroidSetOwnKeys!(id, secret)) ?? '');
+  };
+  const signInOwn = async () => {
+    if (desktopApi) setGd(await desktopApi.gdriveAuthStart!());
+    else if (!(await androidSignIn(true))) return;
+    setCrumbs([{ id: 'root', name: 'My Drive' }]);
+    return 'Signed in with your own Google keys';
+  };
+  const ownKeys = (desktopApi ? desktopApi.gdriveSetOwnKeys : androidBridge?.gdriveAndroidSetOwnKeys) ? (
+    <OwnKeys
+      saved={ownId}
+      onSave={(id, secret) => void run(async () => {
+        await saveOwnKeys(id, secret);
+        return signInOwn();
+      })}
+      onSignIn={() => void run(signInOwn)}
+      onRemove={() => void run(() => saveOwnKeys('', ''), 'Your keys are removed')}
+    />
+  ) : null;
   /** Signs the same account in again with the other access. */
   const changeAccess = (full: boolean) => {
     setAccessTo(null);
@@ -1044,7 +1166,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
 
   return (
     <section className="gd-compact">
-      {accessTo !== null && <AccessDialog full={accessTo} onCancel={() => setAccessTo(null)} onConfirm={() => changeAccess(accessTo)} />}
+      {accessTo !== null && <AccessDialog own={Boolean(ownId)} full={accessTo} onCancel={() => setAccessTo(null)} onConfirm={() => changeAccess(accessTo)} />}
       {/* Compact Account & Storage Quota Strip */}
       {gd?.authenticated && (
         <div className="gd-top-meta">
@@ -1317,7 +1439,9 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                 <strong>Sign in with Google</strong> to run parallel uploads &amp; downloads that survive restarts, live-sync folders, and mount Drive in
                 Reefora Files.
               </p>
-              <p className="muted">Reefora Drop sees only the files it puts on your Drive.</p>
+              <p className="muted">
+                {ownId ? 'You use your own Google keys, with Full Drive access.' : 'Reefora Drop sees only the files it puts on your Drive.'}
+              </p>
               <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                 {desktopApi?.gdriveAuthStart ? (
                   <button
@@ -1336,7 +1460,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                     className="primary"
                     onClick={() =>
                       void run(async () => {
-                        if (await androidSignIn(false)) return 'Signed in with Google Drive';
+                        if (await androidSignIn(Boolean(ownId))) return 'Signed in with Google Drive';
                         setSubTab('setup');
                         return 'Sign in on the Setup tab';
                       })
@@ -2659,6 +2783,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                         {acc.email}
                         {acc.active && <span className="gd-account-badge">Active</span>}
                         {acc.fullAccess && <span className="gd-account-badge">Full access</span>}
+                        {acc.ownKeys && <span className="gd-account-badge">Own keys</span>}
                       </span>
                       <span className="muted gd-account-quota">
                         {fmtBytes(acc.quotaUsageBytes)} of {fmtBytes(acc.quotaLimitBytes)}
@@ -2675,6 +2800,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                 </div>
               )}
               {gd?.authenticated && <DriveAccess full={fullAccess} onChange={() => setAccessTo(!fullAccess)} />}
+              {ownKeys}
               {signOut && (
                 <SignOutDialog
                   target={signOut}
@@ -2797,6 +2923,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
             <>
               <h3 style={{ marginTop: 0 }}>Android Google Drive Access</h3>
               {androidToken.trim() && <DriveAccess full={fullAccess} onChange={() => setAccessTo(!fullAccess)} />}
+              {ownKeys}
               <p className="muted">Paste a Google Drive OAuth access token to browse your 5 TB Drive directly from Reefora Drop on Android.</p>
               <div className="row" style={{ gap: 8 }}>
                 <input

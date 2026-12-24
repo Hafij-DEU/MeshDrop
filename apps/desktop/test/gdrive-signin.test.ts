@@ -194,3 +194,39 @@ it('asking for another access ends the sign-in that is open', async () => {
   await expect(first).rejects.toThrow('Another Google sign-in was started.');
   expect((await second).asked).toBe(FULL);
 });
+
+it('own Google keys: used for the sign-in and its refresh, kept with their account, never shown', async () => {
+  const id = '123-abc.apps.googleusercontent.com';
+  expect(() => manager.setOwnKeys('nonsense', 's')).toThrow('not a Google client ID');
+  expect(() => manager.setOwnKeys(id, '')).toThrow('client secret');
+  const saved = manager.setOwnKeys(` ${id} `, 'own-secret');
+  expect(saved.config.ownClientId).toBe(id);
+  expect(JSON.stringify(saved)).not.toContain('own-secret');
+
+  let opened = '';
+  const s = await manager.signIn(async (url) => {
+    opened = url;
+    const state = new URL(url).searchParams.get('state')!;
+    setTimeout(() => void callback(`code=own&state=${state}`), 10);
+  });
+  const page = new URL(opened).searchParams;
+  expect([page.get('client_id'), page.get('scope')]).toEqual([id, 'https://www.googleapis.com/auth/drive']);
+  expect(s.accounts?.map((a) => [a.email, a.ownKeys]).sort()).toEqual([['a@example.com', false], ['b@example.com', true]]);
+
+  const keysOfRefresh = async () => {
+    const m = manager as unknown as { state: { config: { expiresAt?: number } }; getAccessToken(): Promise<string> };
+    m.state.config.expiresAt = 0;
+    vi.mocked(fetch).mockClear();
+    await m.getAccessToken();
+    const body = vi.mocked(fetch).mock.calls.find(([u]) => String(u).includes('/token'))![1]!.body as URLSearchParams;
+    return [body.get('client_id'), body.get('client_secret')];
+  };
+  expect(await keysOfRefresh()).toEqual([id, 'own-secret']);
+  // forgetting the keys leaves the account that signed in with them working
+  expect(manager.setOwnKeys('', '').config.ownClientId).toBeUndefined();
+  expect(await keysOfRefresh()).toEqual([id, 'own-secret']);
+  manager.switchAccount('a@example.com');
+  expect(await keysOfRefresh()).toEqual(['client', 'secret']);
+  manager.switchAccount('b@example.com');
+  expect(await keysOfRefresh()).toEqual([id, 'own-secret']);
+});

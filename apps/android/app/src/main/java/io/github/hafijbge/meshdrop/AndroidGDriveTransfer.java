@@ -39,6 +39,9 @@ final class AndroidGDriveTransfer {
     private static final String KEY_JOBS = "jobs_v1";
     private static final String KEY_ACCESS = "access_token";
     private static final String KEY_REFRESH = "refresh_token";
+    /** The person's own Google keys: "own" for the next sign-in, "token" the ones the current sign-in was made with. */
+    private static final String KEYS_OWN = "own_client";
+    private static final String KEYS_TOKEN = "token_client";
     private static final int CHUNK_SIZE = 2 * 1024 * 1024; // 2 MiB (multiple of 256 KiB)
 
     private static AndroidGDriveTransfer INSTANCE;
@@ -87,11 +90,56 @@ final class AndroidGDriveTransfer {
         autoResumeAll();
     }
 
+    private String[] keys(String which) {
+        String id = prefs.getString(which + "_id", "");
+        String secret = prefs.getString(which + "_secret", "");
+        return id.isEmpty() || secret.isEmpty() ? null : new String[] {id, secret};
+    }
+
+    private void putKeys(String which, String[] keys) {
+        prefs.edit()
+                .putString(which + "_id", keys == null ? "" : keys[0])
+                .putString(which + "_secret", keys == null ? "" : keys[1])
+                .apply();
+    }
+
+    String[] ownKeys() {
+        return keys(KEYS_OWN);
+    }
+
+    String[] tokenKeys() {
+        return keys(KEYS_TOKEN);
+    }
+
+    /** Two empty texts forget the keys. The current sign-in keeps the keys it was made with. */
+    String setOwnKeys(String clientId, String clientSecret) {
+        String id = clientId.trim();
+        String secret = clientSecret.trim();
+        if (id.isEmpty() && secret.isEmpty()) {
+            putKeys(KEYS_OWN, null);
+            return "";
+        }
+        if (!id.matches("[\\w-]+\\.apps\\.googleusercontent\\.com")) {
+            throw new IllegalArgumentException("This is not a Google client ID. It ends with .apps.googleusercontent.com.");
+        }
+        if (secret.isEmpty() || secret.matches(".*\\s.*")) {
+            throw new IllegalArgumentException("Paste the client secret that belongs to this client ID.");
+        }
+        putKeys(KEYS_OWN, new String[] {id, secret});
+        return id;
+    }
+
+    /** The tokens of a new sign-in, and the keys it was made with (null: the app's). */
+    synchronized void signedIn(Map<String, Object> tok, String[] keys) {
+        putKeys(KEYS_TOKEN, keys);
+        setTokens(String.valueOf(tok.get("accessToken")), String.valueOf(tok.get("refreshToken")));
+    }
+
     private String getAccessToken(boolean forceRefresh) throws Exception {
         String tok = prefs.getString(KEY_ACCESS, "");
         String rt = prefs.getString(KEY_REFRESH, "");
         if ((forceRefresh || tok.isEmpty()) && !rt.isEmpty()) {
-            Map<String, Object> r = AndroidGDriveAuth.refresh(rt);
+            Map<String, Object> r = AndroidGDriveAuth.refresh(rt, tokenKeys());
             String fresh = String.valueOf(r.get("accessToken"));
             if (!fresh.isEmpty()) {
                 prefs.edit().putString(KEY_ACCESS, fresh).apply();

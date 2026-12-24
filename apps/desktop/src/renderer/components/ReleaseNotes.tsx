@@ -24,6 +24,13 @@ function atOrBefore(a: string, b: string): boolean {
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.15.0',
+    changes: [
+      { page: 'Google Drive', kind: 'new', text: 'Use your own Google keys for Full Drive access, with a guide: Setup › Use your own Google keys.' },
+      { page: 'Google Drive', kind: 'new', on: 'phone', text: 'Use your own Google keys for Full Drive access, with a guide: Setup › Use your own Google keys.' },
+    ],
+  },
+  {
     version: '0.14.0',
     changes: [],
   },
@@ -577,6 +584,16 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.15.0',
+    date: '2026-12-24',
+    features: [],
+    items: [
+      ['New', 'Google Drive can use your own Google keys. You then get Full Drive access through a free Google project of your own. See Google Drive › Setup › Use your own Google keys, on the PC and on the phone.'],
+      ['New', 'A step-by-step guide in the app shows how to make the keys, for one Google account or for several, with help for common errors.'],
+      ['Improved', 'Each Google account keeps the keys it signed in with. Accounts you already use stay signed in.'],
+    ],
+  },
   {
     version: '0.14.0',
     date: '2026-12-24',

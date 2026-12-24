@@ -639,6 +639,8 @@ export interface GDriveAccountView {
   email: string;
   active: boolean;
   fullAccess: boolean;
+  /** Signed in with the person's own Google keys instead of the app's. */
+  ownKeys: boolean;
   quotaUsageBytes: number;
   quotaLimitBytes: number;
 }
@@ -655,6 +657,8 @@ export interface GDriveStateView {
   config: {
     clientId: string;
     hasClientSecret: boolean;
+    /** The person's own Google client ID, once they saved one; the secret never leaves the main process. */
+    ownClientId?: string;
     smallConcurrency: number;
     largeConcurrency: number;
     chunkSizeMb: number;
@@ -950,7 +954,10 @@ export interface DesktopApi {
   }, mode?: 'summary'): Promise<GDriveStateView>;
   /** Opens Google sign-in in the browser; resolves with the new state once it has finished. */
   /** Signs in for the files MeshDrop puts on the Drive, or with `full` for the whole Drive; `email`: this account, changing what it allows. */
+  /** Without `full`: the whole Drive with the person's own keys, else only the app's files. */
   gdriveAuthStart?(full?: boolean, email?: string): Promise<GDriveStateView>;
+  /** Saves the person's own Google keys for the next sign-ins; two empty texts forget them. */
+  gdriveSetOwnKeys?(clientId: string, clientSecret: string): Promise<GDriveStateView>;
   gdriveLogout?(): Promise<GDriveStateView>;
   gdriveRefreshAbout?(): Promise<GDriveStateView>;
   gdriveList?(parentId: string, search?: string, foldersOnly?: boolean): Promise<GDriveFileView[]>;

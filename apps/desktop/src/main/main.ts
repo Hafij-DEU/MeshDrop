@@ -925,7 +925,8 @@ function wireIpc(): void {
       new Notification({ title: 'Google Drive sign-in', body: 'Opening Google sign-in in your browser. No page? Paste the copied link into any browser.' }).show();
     }
     await shell.openExternal(url);
-  }, undefined, { full: full === true, email: email ? str(email, 256) : undefined }));
+  }, undefined, { full: typeof full === 'boolean' ? full : undefined, email: email ? str(email, 256) : undefined }));
+  handle('gdriveSetOwnKeys', (_e, id, secret) => gd().setOwnKeys(str(id, 256), str(secret, 256)));
   handle('gdriveLogout', () => gd().logout());
   handle('gdriveRefreshAbout', () => gd().refreshAbout());
   handle('gdriveList', (_e, parentId, search, foldersOnly) =>

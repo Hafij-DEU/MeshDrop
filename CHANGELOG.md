@@ -1,3 +1,13 @@
+# Reefora Drop v0.15.0
+
+## Google Drive
+
+- New: Google Drive can use your own Google keys. You then get Full Drive access through a free Google project of your own. See Google Drive › Setup › Use your own Google keys, on the PC and on the phone.
+- New: A step-by-step guide in the app shows how to make the keys, for one Google account or for several, with help for common errors.
+- Improved: Each Google account keeps the keys it signed in with. Accounts you already use stay signed in.
+
+**All changes, build by build:** [CHANGELOG.md](https://github.com/Hafij-DEU/MeshDrop/blob/v0.15.0/CHANGELOG.md) · [v0.14.0...v0.15.0](https://github.com/Hafij-DEU/MeshDrop/compare/v0.14.0...v0.15.0)
+
 # Reefora Drop v0.14.0
 
 ## New name and icon

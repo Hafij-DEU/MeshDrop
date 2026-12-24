@@ -732,6 +732,17 @@ button.ext-key-card:hover { transform: translateY(-1px); border-color: color-mix
 .gd-access summary { cursor: pointer; font-size: 13px; color: var(--muted); }
 .gd-access-row { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
 .gd-access p { margin: 2px 0 0; font-size: 13px; }
+.gd-access summary .gd-account-badge { margin-left: 8px; }
+.gd-keys-steps { margin: 10px 0; padding-left: 20px; font-size: 13px; display: grid; gap: 6px; }
+.gd-keys-ways { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.gd-keys-ways button[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.gd-keys-help { font-size: 13px; }
+.gd-keys-help ul { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 4px; color: var(--muted); }
+.gd-keys-form { display: grid; gap: 10px; max-width: 520px; margin: 12px 0; }
+.gd-keys-form label { display: grid; gap: 4px; font-size: 13px; }
+.gd-keys-form input { width: 100%; min-width: 0; }
+.gd-keys-form button { justify-self: start; }
+.gd-access .gd-keys-id { margin: 8px 0; overflow-wrap: anywhere; }
 .gd-access-note { margin-bottom: 10px; font-size: 13px; }
 .gd-accounts { display: flex; flex-direction: column; gap: 6px; margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); }
 .gd-accounts-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 2px; }
