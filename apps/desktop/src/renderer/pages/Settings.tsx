@@ -1,4 +1,4 @@
-import { ReleaseNotesList } from '../components/ReleaseNotes.tsx';
+import { ReleaseNotesButton } from '../components/ReleaseNotes.tsx';
 // The settings, one page per subject (General, Appearance, Received files, Clipboard, Notifications,
 // Network, No Wi-Fi), each made of titled groups of rows that save at once.
 import { useEffect, useState } from 'react';
@@ -208,34 +208,43 @@ export function About() {
       () => undefined,
     );
   }, []);
-  const link = (href: string, text = href) => (
-    <a href={href} target="_blank" rel="noreferrer">{text}</a>
+  const link = (href: string, text: string) => (
+    <a className="about-link" href={href} target="_blank" rel="noreferrer">{text}</a>
   );
   return (
     <>
-      <h2>{t('About')}</h2>
-      <p><b>MeshDrop</b> {__APP_VERSION__}</p>
-      {nativeInfo?.engine && (
-        <p>
-          <b>{t('Native Engine:')}</b>{' '}
-          {nativeInfo.engine === 'rust'
-            ? `Rust (${nativeInfo.arch ?? 'aarch64'}, ${nativeInfo.threads ?? 1} threads · SHA-256/MD5/UDP)`
-            : nativeInfo.engine}
-        </p>
-      )}
-      <p>{t('Developed by Md. Hafijur Rahman')}</p>
-      <p>{t('GitHub:')} {link('https://github.com/Hafij-DEU/MeshDrop')}</p>
-      <p>{t('License: GPL-3.0')}</p>
-      <p>{t('Privacy:')} {link('https://github.com/Hafij-DEU/MeshDrop/blob/main/PRIVACY.md', 'PRIVACY.md')}</p>
-      <p className="muted">
-        {t('Third-party software: Electron, React, ws, qrcode (MIT/ISC), ZXing and AndroidX (Apache-2.0). Speaks the LocalSend protocol (MIT) to talk to LocalSend apps.')}{' '}
-        {link('https://github.com/Hafij-DEU/MeshDrop/blob/main/THIRD_PARTY_NOTICES.md', t('Full notices'))}
-      </p>
-      <details>
-        <summary>What’s new</summary>
-        <ReleaseNotesList />
-      </details>
-      <p className="muted">{t('This app was generated with AI. Developer support may not be available.')}</p>
+      <div className="about-hero">
+        <span className="logo" aria-hidden="true" />
+        <div>
+          <p className="about-name">MeshDrop</p>
+          <p className="muted">{t('Developed by Md. Hafijur Rahman')}</p>
+        </div>
+        <span className="about-version">{__APP_VERSION__}</span>
+      </div>
+      <Group>
+        <Row label={mark('What’s new')} hint={t('The last releases and what changed')}>
+          <ReleaseNotesButton />
+        </Row>
+        {nativeInfo?.engine && (
+          <Row label={mark('Engine')} hint={nativeInfo.engine === 'rust' ? `Rust (${nativeInfo.arch ?? 'aarch64'}, ${nativeInfo.threads ?? 1} threads · SHA-256/MD5/UDP)` : nativeInfo.engine} />
+        )}
+        <Row label={mark('Licence')} hint="GPL-3.0">
+          {link('https://github.com/Hafij-DEU/MeshDrop/blob/main/LICENSE', t('Open'))}
+        </Row>
+        <Row label={mark('Source code')} hint="github.com/Hafij-DEU/MeshDrop">
+          {link('https://github.com/Hafij-DEU/MeshDrop', t('Open'))}
+        </Row>
+        <Row label={mark('Privacy')} hint="PRIVACY.md">
+          {link('https://github.com/Hafij-DEU/MeshDrop/blob/main/PRIVACY.md', t('Open'))}
+        </Row>
+        <Row
+          label={mark('Third-party software')}
+          hint={t('Third-party software: Electron, React, ws, qrcode (MIT/ISC), ZXing and AndroidX (Apache-2.0). Speaks the LocalSend protocol (MIT) to talk to LocalSend apps.')}
+        >
+          {link('https://github.com/Hafij-DEU/MeshDrop/blob/main/THIRD_PARTY_NOTICES.md', t('Full notices'))}
+        </Row>
+      </Group>
+      <p className="muted about-note">{t('This app was generated with AI. Developer support may not be available.')}</p>
     </>
   );
 }

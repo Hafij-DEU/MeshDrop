@@ -138,6 +138,10 @@ export const FINDABLE: [PageId, string, string][] = [
   ['No Wi-Fi', mark("When MeshDrop joins a phone's hotspot, never use the phone's mobile data"), 'tether mobile data hotspot'],
   ['No Wi-Fi', mark('Sound over Bluetooth'), 'audio quality bitrate kbit'],
   ['No Wi-Fi', mark('Hotspot'), 'tethering access point wifi direct'],
+  ['About', mark('What’s new'), "what's new changelog version release notes update"],
+  ['About', mark('Licence'), 'license gpl open source'],
+  ['About', mark('Source code'), 'github repository'],
+  ['About', mark('Privacy'), 'policy data'],
 ];
 
 /** Things on the feature pages the search box also finds (picking one opens the page). */

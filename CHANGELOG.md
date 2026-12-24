@@ -1,3 +1,13 @@
+# MeshDrop v0.13.7
+
+## Settings
+
+- New: Settings opens as a window over the page you are on: the sections and a Find a setting box on the left, the settings on the right. Esc or ✕ takes you back. On phones, Settings stays a page.
+- Improved: About shows the version, licence, source code and privacy as cards, and What’s new opens with one button.
+- Improved: What’s new has one card per release. The latest is open, the older ones open with a click.
+
+**All changes, build by build:** [CHANGELOG.md](https://github.com/Hafij-DEU/MeshDrop/blob/v0.13.7/CHANGELOG.md) · [v0.13.6...v0.13.7](https://github.com/Hafij-DEU/MeshDrop/compare/v0.13.6...v0.13.7)
+
 # MeshDrop v0.13.6
 
 ## Notifications on the PC

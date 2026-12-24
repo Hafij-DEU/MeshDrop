@@ -15,7 +15,7 @@ interface Hit {
   sub?: boolean;
 }
 
-export function Search({ pages, onPick }: { pages: PageInfo[]; onPick: (page: PageId, key?: string) => void }) {
+export function Search({ pages, onPick, placeholder = 'Search' }: { pages: PageInfo[]; onPick: (page: PageId, key?: string) => void; placeholder?: string }) {
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
   const box = useRef<HTMLInputElement>(null);
@@ -55,7 +55,7 @@ export function Search({ pages, onPick }: { pages: PageInfo[]; onPick: (page: Pa
         ref={box}
         type="search"
         aria-label={t('Search settings')}
-        placeholder={t('Search')}
+        placeholder={t(placeholder)}
         value={q}
         onChange={(e) => {
           setQ(e.target.value);
@@ -65,7 +65,7 @@ export function Search({ pages, onPick }: { pages: PageInfo[]; onPick: (page: Pa
           if (e.key === 'ArrowDown') setSel((s) => Math.min(s + 1, hits.length - 1));
           else if (e.key === 'ArrowUp') setSel((s) => Math.max(s - 1, 0));
           else if (e.key === 'Enter' && hits[sel]) pick(hits[sel]);
-          else if (e.key === 'Escape') setQ('');
+          else if (e.key === 'Escape') q ? setQ('') : box.current?.blur();
           else return;
           e.preventDefault();
         }}

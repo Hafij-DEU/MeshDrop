@@ -9,6 +9,7 @@ import { GuestOffer } from './components/GuestOffer.tsx';
 import { QuickPrefs } from './components/QuickPrefs.tsx';
 import { Glyph, GoogleDriveLogo, Intro, PageHead, PageIcon, Row, Group, Switch, useSettings } from './components/Kit.tsx';
 import { Search } from './components/Search.tsx';
+import { SETTINGS_IDS, SettingsWindow } from './components/SettingsWindow.tsx';
 import { SETUP_EVENT, Setup, permissionsMissing, setupPending } from './components/Permissions.tsx';
 import { GROUP_NAME, PAGE, PAGES, type PageId, type PageInfo } from './registry.ts';
 import { Devices } from './pages/Devices.tsx';
@@ -126,6 +127,28 @@ const SETTINGS_TABS: { id: Sub; label: string }[] = [
   { id: 'No Wi-Fi', label: mark('No Wi-Fi') },
 ];
 const SETTINGS_TAB_IDS = new Set<Sub>(SETTINGS_TABS.map((x) => x.id));
+
+/** The body of one settings section (a page on a phone, the right side of the settings window on a PC). */
+function SettingsSection({ sub, state, run, go }: { sub: Sub; state: AppState; run: Run; go: (s: Sub) => void }) {
+  const [value, set] = useSettings(state, run);
+  return sub === 'About' ? (
+    <About />
+  ) : sub === 'General' ? (
+    <GeneralPage state={state} run={run} />
+  ) : sub === 'Appearance' ? (
+    <AppearancePage />
+  ) : sub === 'Files' ? (
+    <FilesPage state={state} run={run} />
+  ) : sub === 'Clipboard' ? (
+    <ClipboardPage value={value} set={set} />
+  ) : sub === 'Notifications' ? (
+    <NotificationsPage state={state} value={value} set={set} go={go} />
+  ) : sub === 'Network' ? (
+    <NetworkPage state={state} run={run} value={value} set={set} />
+  ) : (
+    <NoWifiPage state={state} run={run} value={value} set={set} />
+  );
+}
 
 /** One sub page: its head (with the central on/off switch), picture and body. */
 function SubPage({
@@ -396,24 +419,8 @@ function SubPage({
         <Mesh state={state} run={run} />
       ) : sub === 'Transfers' ? (
         <Transfers state={state} run={run} />
-      ) : sub === 'About' ? (
-        <section className="about sgroup-card sgroup-pad">
-          <About />
-        </section>
-      ) : sub === 'General' ? (
-        <GeneralPage state={state} run={run} />
-      ) : sub === 'Appearance' ? (
-        <AppearancePage />
-      ) : sub === 'Files' ? (
-        <FilesPage state={state} run={run} />
-      ) : sub === 'Clipboard' ? (
-        <ClipboardPage value={value} set={set} />
-      ) : sub === 'Notifications' ? (
-        <NotificationsPage state={state} value={value} set={set} go={go} />
-      ) : sub === 'Network' ? (
-        <NetworkPage state={state} run={run} value={value} set={set} />
       ) : (
-        <NoWifiPage state={state} run={run} value={value} set={set} />
+        <SettingsSection sub={sub} state={state} run={run} go={go} />
       )}
     </div>
   );
@@ -433,7 +440,11 @@ export function App() {
     window.addEventListener(SETUP_EVENT, on);
     return () => window.removeEventListener(SETUP_EVENT, on);
   }, []);
+  // The page the settings window covers, and goes back to when it closes.
+  const [under, setUnder] = useState<{ tab: Tab; sub: Sub | null; backTo: 'Home' | 'More'; device: string | null }>({ tab: 'Home', sub: null, backTo: 'More', device: null });
+  const inSettings = tab === 'More' && sub !== null && SETTINGS_IDS.includes(sub);
   const open = (to: Tab, s: Sub | null = null, from: 'Home' | 'More' = 'More') => {
+    if (s && SETTINGS_IDS.includes(s) && !inSettings) setUnder({ tab, sub, backTo, device: pickedDevice });
     setPickedDevice(null);
     setTab(to);
     setSub(s);
@@ -538,9 +549,16 @@ export function App() {
   // asks window.__mdBack).
   const nav = useRef({ tab, sub, backTo });
   nav.current = { tab, sub, backTo };
+  const closeWindow = useRef<(() => void) | null>(null);
   useEffect(() => {
     const w = window as unknown as { __mdBack?: () => boolean };
     w.__mdBack = () => {
+      // The settings window (tablet) closes first, back to the page under it.
+      if (closeWindow.current) {
+        closeWindow.current();
+        closeWindow.current = null;
+        return true;
+      }
       const { tab: cur, sub: s, backTo: b } = nav.current;
       // nav.current moves at once too: a second back before the next render must see this step.
       if (s !== null && b === 'More') {
@@ -714,7 +732,17 @@ export function App() {
   const sideDevices = [...trusted]
     .filter((d) => state?.platform === 'android' || d.role !== 'hub')
     .sort((a, b) => Number(a.reach === 'offline') - Number(b.reach === 'offline'));
-  const activeDeviceView = pickedDevice ? (sideDevices.find((d) => d.deviceId === pickedDevice) ?? null) : null;
+  const settingsWindow = wide && inSettings && !pickedDevice;
+  const view = settingsWindow ? under : { tab, sub, backTo, device: pickedDevice };
+  const closeSettings = () => {
+    setTab(under.tab);
+    setSub(under.sub);
+    setBackTo(under.backTo);
+    setPickedDevice(under.device);
+    nav.current = { tab: under.tab, sub: under.sub, backTo: under.backTo };
+  };
+  closeWindow.current = settingsWindow ? closeSettings : null;
+  const activeDeviceView = view.device ? (sideDevices.find((d) => d.deviceId === view.device) ?? null) : null;
   const hasDesktopDrive = Boolean(window.meshdrop.gdriveState);
   const drivePinnedTop = hasDesktopDrive && (driveSummary.isSyncing || driveSummary.hasPaused);
   const driveActiveNav = isActive('Google Drive');
@@ -903,7 +931,7 @@ export function App() {
           <Glyph d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
         </button>
       </header>
-      <main className="content">
+      <main className="content" inert={settingsWindow}>
         {state?.error && (
           <div className="banner error" role="alert">
             {state.error}
@@ -913,7 +941,7 @@ export function App() {
           <p className="muted">{t('Starting…')}</p>
         ) : activeDeviceView ? (
           <DeviceControlView key={activeDeviceView.deviceId} state={state} run={run} device={activeDeviceView} onBack={() => setPickedDevice(null)} />
-        ) : tab === 'Home' ? (
+        ) : view.tab === 'Home' ? (
           <Home
             state={state}
             run={run}
@@ -924,7 +952,7 @@ export function App() {
             onOpenDrive={(driveTab) => openDrive(driveTab, 'Home')}
             go={(to) => ('tab' in to ? open(to.tab) : openPage(to.sub === 'Settings' ? 'General' : (to.sub as PageId), 'Home'))}
           />
-        ) : tab === 'Send' ? (
+        ) : view.tab === 'Send' ? (
           state.platform !== 'android' && wide ? (
             <Devices state={state} run={run} />
           ) : (
@@ -937,9 +965,9 @@ export function App() {
               <Inbox state={state} run={run} />
             </div>
           )
-        ) : tab === 'Received' ? (
+        ) : view.tab === 'Received' ? (
           <Inbox state={state} run={run} />
-        ) : sub === null ? (
+        ) : view.sub === null ? (
           <>
             <h1 className="page-title">{t('More')}</h1>
             <div className="more-search">{search}</div>
@@ -972,17 +1000,30 @@ export function App() {
           </>
         ) : (
           <SubPage
-            key={sub}
-            sub={sub}
+            key={view.sub}
+            sub={view.sub}
             state={state}
             run={run}
-            back={wide ? undefined : backTo === 'Home' ? mark('Home') : mark('More')}
-            onBack={() => (backTo === 'Home' ? open('Home') : setSub(null))}
+            back={wide ? undefined : view.backTo === 'Home' ? mark('Home') : mark('More')}
+            onBack={() => (view.backTo === 'Home' ? open('Home') : setSub(null))}
             go={(s) => open('More', s)}
             driveTabReq={driveTabReq}
           />
         )}
       </main>
+      {state && settingsWindow && (
+        <SettingsWindow
+          page={sub}
+          onPick={(id, key) => {
+            openPage(id);
+            if (key) flash(key);
+          }}
+          onClose={closeSettings}
+          dot={dot}
+        >
+          <SettingsSection sub={sub} state={state} run={run} go={(s) => open('More', s)} />
+        </SettingsWindow>
+      )}
       {tablet && tabletDock !== 'off' && (
         <nav className="tablet-float-dock" aria-label={t('Quick navigation')}>
           <button className={`nav-item${tab === 'Home' ? ' active' : ''}`} onClick={() => open('Home')}>

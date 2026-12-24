@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { t } from '../i18n.ts';
 import type { PageId } from '../registry.ts';
 
 /** What a nightly build changed on a page: shown as a New or Modified tag in the sidebar and on the page. */
@@ -22,6 +23,10 @@ function atOrBefore(a: string, b: string): boolean {
 
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
+  {
+    version: '0.13.7',
+    changes: [],
+  },
   {
     version: '0.13.6',
     changes: [],
@@ -568,6 +573,16 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.13.7',
+    date: '2026-12-24',
+    features: [],
+    items: [
+      ['New', 'Settings opens as a window over the page you are on: the sections and a Find a setting box on the left, the settings on the right. Esc or ✕ takes you back. On phones, Settings stays a page.'],
+      ['Improved', 'About shows the version, licence, source code and privacy as cards, and What’s new opens with one button.'],
+      ['Improved', 'What’s new has one card per release. The latest is open, the older ones open with a click.'],
+    ],
+  },
   {
     version: '0.13.6',
     date: '2026-12-24',
@@ -1480,23 +1495,42 @@ export function ReleaseNotesList() {
         const latest = i === 0 && release.version === version;
         const date = releaseDate(release);
         return (
-          <section key={release.version}>
-            <h3>
-              {release.version}
-              {date && <span className="muted release-date"> · {date}</span>}
-            </h3>
+          <details key={release.version} className="release-card" open={i === 0}>
+            <summary>
+              <b>{release.version}</b>
+              {date && <span className="muted release-date">{date}</span>}
+            </summary>
             <ul>
               {release.items.map(([label, description]) => (
                 <li key={description}>
                   {latest && fresh && <span className="release-new">New</span>}
-                  <span className="muted">{label} · </span>{description}
+                  <span className={`release-kind ${label.toLowerCase()}`}>{label}</span> {description}
                 </li>
               ))}
             </ul>
-          </section>
+          </details>
         );
       })}
     </div>
+  );
+}
+
+/** About: opens the same list whenever the user wants it. */
+export function ReleaseNotesButton() {
+  const dialog = useRef<HTMLDialogElement>(null);
+  return (
+    <>
+      <button type="button" onClick={() => { dialog.current?.showModal(); if (dialog.current) dialog.current.scrollTop = 0; }}>
+        {t('Show')}
+      </button>
+      <dialog ref={dialog} className="modal release-dialog" aria-label={t('What’s new')} onClick={(e) => e.target === e.currentTarget && dialog.current?.close()}>
+        <h2>{t('What’s new')}</h2>
+        <ReleaseNotesList />
+        <form method="dialog" className="row">
+          <button className="primary" autoFocus>{t('Close')}</button>
+        </form>
+      </dialog>
+    </>
   );
 }
 
