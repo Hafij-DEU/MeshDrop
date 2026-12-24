@@ -1440,8 +1440,8 @@ export class GDriveManager {
   }
 
   public async manageMountedDrive(action: MountedDriveAction): Promise<string> {
-    if (action.port !== this.state.config.webdavPort) throw new Error('This Drive mount belongs to a different MeshDrop session.');
-    if (!this.isAuthenticated()) throw new Error('Connect Google Drive in MeshDrop first.');
+    if (action.port !== this.state.config.webdavPort) throw new Error('This Drive mount belongs to a different Reefora Drop session.');
+    if (!this.isAuthenticated()) throw new Error('Connect Google Drive in Reefora Drop first.');
     if (inCore) return (await this.mountJob<{ message: string }>('driveMountManage', { ...action })).message;
     const sources = 'sources' in action
       ? await Promise.all(action.sources.map((path) => this.resolveMountedDrivePath(path)))
@@ -1533,8 +1533,8 @@ export class GDriveManager {
 
   /** A single Harbor paste into MeshDrop's own WebDAV mount. */
   public async uploadMountedPaste({ port, destination, paths, cut, conflict }: MountedPaste): Promise<string> {
-    if (port !== this.state.config.webdavPort) throw new Error('This Drive mount belongs to a different MeshDrop session.');
-    if (!this.isAuthenticated()) throw new Error('Connect Google Drive in MeshDrop first.');
+    if (port !== this.state.config.webdavPort) throw new Error('This Drive mount belongs to a different Reefora Drop session.');
+    if (!this.isAuthenticated()) throw new Error('Connect Google Drive in Reefora Drop first.');
 
     const queued = this.state.transfers
       .filter((t) => t.direction === 'upload' && (t.status === 'active' || t.status === 'paused'))
@@ -1542,10 +1542,10 @@ export class GDriveManager {
     const pasted = inCore
       ? await this.mountJob<Pasted>('driveMountPaste', { destination, paths, cut, conflict, active: queued })
       : await this.comparePaste({ destination, paths, cut, conflict }, queued);
-    if (this.stopped) throw new Error('MeshDrop quit before the paste was queued.');
+    if (this.stopped) throw new Error('Reefora Drop quit before the paste was queued.');
 
     const batchId = randomUUID();
-    const batchName = paths.length === 1 ? basename(paths[0]!) : `${paths.length} items from Harbor Files`;
+    const batchName = paths.length === 1 ? basename(paths[0]!) : `${paths.length} items from Reefora Files`;
     const upload = (f: PastedFile) => this.newFileUpload({
       localPath: f.path, totalBytes: f.size, driveId: f.parentId, driveFolderName: f.label,
       batchId, batchName, fileName: f.fileName, deleteLocalAfter: cut,
@@ -1571,14 +1571,14 @@ export class GDriveManager {
       else for (const dir of pasted.emptyDirs) pruneMountedCut(dir.path, dir.root);
     }
     this.pumpQueue();
-    if (uploads.length) return `Queued ${uploads.length.toLocaleString()} file(s) in MeshDrop.`;
+    if (uploads.length) return `Queued ${uploads.length.toLocaleString()} file(s) in Reefora Drop.`;
     return matches.length ? 'Already available on Google Drive.' : 'Folder created on Google Drive.';
   }
 
   /** Runs a job of the mounted Drive (core-rs/src/drive_mount.rs). */
   private async mountJob<End>(method: string, args: Record<string, unknown>): Promise<End> {
     const end = await this.coreJob<End & MountEnd>(method, args, () => this.stopped);
-    if (!end) throw new Error('MeshDrop quit before the paste was queued.');
+    if (!end) throw new Error('Reefora Drop quit before the paste was queued.');
     if (end.conflict) throw new MountedDriveConflict(end.conflict.name, end.conflict.canMerge);
     return end;
   }
@@ -1643,7 +1643,7 @@ export class GDriveManager {
       const cutRoot = root.info.isDirectory() ? root.path : undefined;
       const stack = [{ ...root, parent, label }];
       while (stack.length) {
-        if (this.stopped) throw new Error('MeshDrop quit before the paste was queued.');
+        if (this.stopped) throw new Error('Reefora Drop quit before the paste was queued.');
         const { path, parent, label, info, name } = stack.pop()!;
         if (info.isDirectory()) {
           const id = await folder(parent, name, true);
@@ -1742,7 +1742,7 @@ export class GDriveManager {
   public async requireUploadSource(batchId: string): Promise<void> {
     const path = this.state.folderUploads.find((item) => item.batchId === batchId)?.localDir
       ?? this.state.transfers.find((item) => item.batchId === batchId && item.direction === 'upload' && item.batchRootLocal)?.batchRootLocal;
-    if (!path) throw new Error('MeshDrop no longer has a source folder for this upload.');
+    if (!path) throw new Error('Reefora Drop no longer has a source folder for this upload.');
     await this.requireLocalUploadFolder(path);
   }
 
@@ -1945,7 +1945,7 @@ export class GDriveManager {
     remaining?: { batchId: string; expected: number; completedPaths: ReadonlySet<string>; rootDriveId?: string },
   ): Promise<{ queued: number; batchId: string; deferred?: boolean }> {
     const key = JSON.stringify([localDir, driveParentId]);
-    if (this.preparingFolders.has(key)) throw new Error('MeshDrop is already checking this folder for upload.');
+    if (this.preparingFolders.has(key)) throw new Error('Reefora Drop is already checking this folder for upload.');
     const batchId = remaining?.batchId ?? randomUUID();
     this.preparingFolders.set(key, batchId);
     let saved = this.state.folderUploads.find((item) => item.batchId === batchId);
@@ -2633,7 +2633,7 @@ export class GDriveManager {
     if (inCore) {
       const found = await this.coreJob<Omit<GDriveVerifyReport, 'localDir' | 'driveFolderId' | 'driveFolderName' | 'checkedAt'>>(
         'driveFolderVerify', { localPath: localDir, driveFolderId }, () => this.stopped);
-      if (!found) throw new Error('MeshDrop is closing.');
+      if (!found) throw new Error('Reefora Drop is closing.');
       return { localDir, driveFolderId, driveFolderName, checkedAt: Date.now(), ...found };
     }
     if (!existsSync(localDir)) throw new Error(`Local folder not found: ${localDir}`);
@@ -3396,7 +3396,7 @@ export class GDriveManager {
 
   public startMount(): GDrivePublicState {
     if (!this.hasRclone(true)) {
-      throw new Error('rclone is not installed. Use the built-in WebDAV URL in Harbor Files, or install rclone first.');
+      throw new Error('rclone is not installed. Use the built-in WebDAV URL in Reefora Files, or install rclone first.');
     }
     if (this.rcloneProc && this.rcloneProc.exitCode === null) return this.getPublicState();
     const { rcloneRemote, mountPath } = this.state.config;
@@ -3474,7 +3474,7 @@ export class GDriveManager {
       this.finishSignIn(this.getPublicState());
       res.writeHead(200, { 'Content-Type': 'text/html' });
       res.end(
-        `<html><body style="font-family:sans-serif;background:#0b0f19;color:#f1f5f9;padding:40px"><h2>Google Drive Connected!</h2><p>Signed in as <b>${xmlEscape(email)}</b>. You can close this tab and return to MeshDrop.</p></body></html>`,
+        `<html><body style="font-family:sans-serif;background:#0b0f19;color:#f1f5f9;padding:40px"><h2>Google Drive Connected!</h2><p>Signed in as <b>${xmlEscape(email)}</b>. You can close this tab and return to Reefora Drop.</p></body></html>`,
       );
       return;
     }

@@ -905,7 +905,7 @@ public final class Engine implements MeshEngine {
         last.put("at", System.currentTimeMillis());
         try {
             io.github.hafijbge.meshdrop.engine.sync.SyncFolder f = openSyncFolder(name);
-            if (f == null) throw new IOException("MeshDrop lost access to this folder: choose it again");
+            if (f == null) throw new IOException("Reefora Drop lost access to this folder: choose it again");
             touch();
             io.github.hafijbge.meshdrop.engine.sync.SyncRound.Result r = io.github.hafijbge.meshdrop.engine.sync.SyncRound.run(f, name, syncState,
                     new LanTransport(identity, new Sender.Target(partner, p.host, p.port, t.key), 10_000), identity.deviceId(), partner, t.alias,

@@ -14,7 +14,7 @@ const closers: (() => void)[] = [];
 afterEach(() => {
   for (const c of closers.splice(0)) c();
 });
-const me: LsInfo = { alias: 'MeshDrop PC', version: '2.0', deviceModel: 'Linux', deviceType: 'desktop', fingerprint: 'a'.repeat(64), port: 53317, protocol: 'https', download: false };
+const me: LsInfo = { alias: 'Reefora Drop PC', version: '2.0', deviceModel: 'Linux', deviceType: 'desktop', fingerprint: 'a'.repeat(64), port: 53317, protocol: 'https', download: false };
 
 async function receiver() {
   const d = mkdtempSync(join(tmpdir(), 'md-lsc-'));

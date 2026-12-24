@@ -26,7 +26,7 @@ const WAYS: { id: Way; title: string; sub: string; icon: string }[] = [
     sub: 'One QR: a web page, or the app',
     icon: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM18 18h3v3h-3zM14 18h2M18 14h3',
   },
-  { id: 'app', title: 'MeshDrop app', sub: 'Paired with this PC, no mesh', icon: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2' },
+  { id: 'app', title: 'Reefora Drop app', sub: 'Paired with this PC, no mesh', icon: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2' },
   { id: 'mesh', title: 'Mesh', sub: 'Joins all your devices at once', icon: 'M12 5a2 2 0 1 0 0-.01M5 19a2 2 0 1 0 0-.01M19 19a2 2 0 1 0 0-.01M12 7l-6 10M12 7l6 10M7 19h10' },
 ];
 
@@ -155,7 +155,7 @@ export function Connection({ state, run, onOpen }: { state: AppState; run: Run; 
                   <strong>{t('Scan it with the camera.')}</strong> {t('The page opens in the browser: send and get files and text right away, nothing to install.')}
                 </li>
                 <li>
-                  <strong>{t('Have the MeshDrop app?')}</strong> {t('Tap "Open in the MeshDrop app" on that page: the app pairs with this PC for good.')}
+                  <strong>{t('Have the Reefora Drop app?')}</strong> {t('Tap "Open in the Reefora Drop app" on that page: the app pairs with this PC for good.')}
                 </li>
                 <li>
                   <strong>{t('Want it in your mesh?')}</strong> {t('Add it from the list below, one click, any time later.')}
@@ -170,9 +170,9 @@ export function Connection({ state, run, onOpen }: { state: AppState; run: Run; 
           )}
           {way === 'app' && (
             <>
-              <p className="conn-steps-title">{t('Pair the MeshDrop app directly')}</p>
+              <p className="conn-steps-title">{t('Pair the Reefora Drop app directly')}</p>
               <ol>
-                <li>{t('Open MeshDrop on the phone and tap Scan (or use the camera: it opens the app).')}</li>
+                <li>{t('Open Reefora Drop on the phone and tap Scan (or use the camera: it opens the app).')}</li>
                 <li>{t('Check the name it shows, then tap Pair.')}</li>
                 <li>{t('Paired devices send files, share the clipboard, and use calls, messages and the phone tools. They are not in your mesh until you add them.')}</li>
               </ol>
@@ -183,7 +183,7 @@ export function Connection({ state, run, onOpen }: { state: AppState; run: Run; 
             <>
               <p className="conn-steps-title">{t('Join your mesh')}</p>
               <ol>
-                <li>{t('Scan it with the MeshDrop app on each new device (up to 20 devices, 15 minutes).')}</li>
+                <li>{t('Scan it with the Reefora Drop app on each new device (up to 20 devices, 15 minutes).')}</li>
                 <li>{t('Each one joins the whole mesh: it reaches all your devices, also through the hub when away from home.')}</li>
               </ol>
               <p className="muted conn-note">{t('A device already paired here? Use Add to mesh below instead: no scanning.')}</p>

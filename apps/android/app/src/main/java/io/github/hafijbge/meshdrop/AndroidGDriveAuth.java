@@ -84,8 +84,8 @@ final class AndroidGDriveAuth {
                 }
                 if (page != null && !page.get("state").equals(state)) code = null; // not the answer to this sign-in
                 String html = code != null
-                        ? "<html><body style='font-family:sans-serif;text-align:center;padding:40px'><h2>Signed in to MeshDrop!</h2><p>You can close this tab and return to MeshDrop.</p></body></html>"
-                        : "<html><body style='font-family:sans-serif;text-align:center;padding:40px'><h2>Sign-in cancelled</h2><p>Return to MeshDrop and try again.</p></body></html>";
+                        ? "<html><body style='font-family:sans-serif;text-align:center;padding:40px'><h2>Signed in to Reefora Drop!</h2><p>You can close this tab and return to Reefora Drop.</p></body></html>"
+                        : "<html><body style='font-family:sans-serif;text-align:center;padding:40px'><h2>Sign-in cancelled</h2><p>Return to Reefora Drop and try again.</p></body></html>";
                 byte[] body = html.getBytes(StandardCharsets.UTF_8);
                 String resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
                 OutputStream out = s.getOutputStream();

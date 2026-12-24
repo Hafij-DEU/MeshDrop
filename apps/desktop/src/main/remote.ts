@@ -295,7 +295,7 @@ export function cameraArgs(name: string, node = 'meshdrop-camera', device: strin
     // an app that closed the camera (or reopened it to pick a format) made the default sink fail with "all buffers
     // have been removed", which ended the phone's stream: provide the stream and copy frames, so the next app gets it
     // gst-launch re-parses its arguments: the description's quotes must be escaped inside the quoted value
-    'pipewiresink', 'mode=provide', 'use-bufferpool=false', `stream-properties="props,media.class=Video/Source,media.role=Camera,node.name=${node},node.description=\\"${label(name)} camera (MeshDrop)\\""`,
+    'pipewiresink', 'mode=provide', 'use-bufferpool=false', `stream-properties="props,media.class=Video/Source,media.role=Camera,node.name=${node},node.description=\\"${label(name)} camera (Reefora Drop)\\""`,
   ];
   return [
     '-q', 'fdsrc', 'fd=0', 'do-timestamp=true', '!', 'jpegparse', '!',
@@ -314,7 +314,7 @@ export function helperCameraArgs(device: string | null, look?: CameraLook, name?
     'camera-sink',
     ...(device ? ['--device', device] : []),
     '--node', 'meshdrop-camera',
-    '--description', `${label(name ?? 'Phone')} camera (MeshDrop)`,
+    '--description', `${label(name ?? 'Phone')} camera (Reefora Drop)`,
     ...(look?.mirror ? ['--mirror'] : []), ...(look?.rotate ? ['--rotate', String(look.rotate)] : [])];
 }
 
@@ -342,7 +342,7 @@ export function mediaPlatform(helper?: string): Required<Pick<Platform, 'capture
     micSink: (name) => {
       const loop = spawn('pw-loopback', [
         '--capture-props', 'media.class=Audio/Sink node.name=meshdrop-mic-in node.description="MeshDrop mic input" audio.position=[MONO]',
-        '--playback-props', `media.class=Audio/Source node.name=meshdrop-mic node.description="${label(name)} microphone (MeshDrop)" audio.position=[MONO]`,
+        '--playback-props', `media.class=Audio/Source node.name=meshdrop-mic node.description="${label(name)} microphone (Reefora Drop)" audio.position=[MONO]`,
       ], { stdio: 'ignore' });
       const cat = mediaPipe('pw-cat', ['--playback', '--raw', '--latency', '20ms', '--target', 'meshdrop-mic-in', '--format', 's16', '--rate', '48000', '--channels', '1', '-'], 'in', { stallMs: STALL_MS });
       return {

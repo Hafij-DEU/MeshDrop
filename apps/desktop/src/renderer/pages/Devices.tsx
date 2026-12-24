@@ -102,7 +102,7 @@ function OneQr({ state, run }: { state: AppState; run: Run }) {
               const code = await window.meshdrop.scanQr!();
               if (!code) return;
               const link = meshLink(code);
-              if (!link) throw new Error(t('That QR code is not a MeshDrop QR.'));
+              if (!link) throw new Error(t('That QR code is not a Reefora Drop QR.'));
               const r = await window.meshdrop.join(link);
               if (r === 'paired') return t('Paired with {name}', { name: pairLinkName(link) || t('this PC') });
               return r === 'member' ? t('Joined: your devices are connected.') : t('Joined: it completes when the PC is reachable.');
@@ -390,7 +390,7 @@ export function Devices({ state, run, compact }: { state: AppState; run: Run; co
               </li>
             ))}
           </ul>
-          {state.platform === 'android' && <p className="muted hint">{t('Keep MeshDrop running: scheduled sends go out from this device.')}</p>}
+          {state.platform === 'android' && <p className="muted hint">{t('Keep Reefora Drop running: scheduled sends go out from this device.')}</p>}
         </>
       )}
 
@@ -406,9 +406,9 @@ export function Devices({ state, run, compact }: { state: AppState; run: Run; co
       <details className="add-device" open={adding} onToggle={(e) => setAdding((e.target as HTMLDetailsElement).open)}>
         <summary>{t('Add a device')}</summary>
         <OneQr state={state} run={run} />
-        <p className="muted">{t('Open MeshDrop on the other device too. Press Pair on both: each side must trust the other.')}</p>
+        <p className="muted">{t('Open Reefora Drop on the other device too. Press Pair on both: each side must trust the other.')}</p>
         {nearby.length === 0 ? (
-          <p className="muted">{t('No other MeshDrop devices seen on this network yet.')}</p>
+          <p className="muted">{t('No other Reefora Drop devices seen on this network yet.')}</p>
         ) : (
           <div className="cards">
             {nearby.map((d) => (

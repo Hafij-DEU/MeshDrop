@@ -41,11 +41,11 @@ const KEY_SCROLL_LOCK: u32 = 70;
 const KEY_CAPS: u32 = 58;
 const KEY_BACK: u32 = 158;
 
-const NO_ACCESS: &str = "MeshDrop may not read this PC's mouse and keyboard yet. Press Set up once (it asks for your password one time; apps you run can then read the keyboard too).";
-const NOT_ALLOWED: &str = "Allow this PC on the phone first: MeshDrop on the phone › Remote › \"A PC's mouse and keyboard\".";
-const NO_ADB: &str = "No USB cable or wireless debugging to this phone. Plug it in, turn on Wireless debugging, or turn on \"MeshDrop: PC mouse and keyboard\" in its Accessibility settings.";
-const A11Y_STOPPED: &str = "Android on the phone stopped \"MeshDrop: PC mouse and keyboard\" although it is switched on. On the phone, turn it off and on again in Accessibility; on Xiaomi, also allow Autostart for MeshDrop.";
-const A11Y_OFF: &str = "Turn on \"MeshDrop: PC mouse and keyboard\" in the phone's Accessibility settings, or use Wireless debugging.";
+const NO_ACCESS: &str = "Reefora Drop may not read this PC's mouse and keyboard yet. Press Set up once (it asks for your password one time; apps you run can then read the keyboard too).";
+const NOT_ALLOWED: &str = "Allow this PC on the phone first: Reefora Drop on the phone › Remote › \"A PC's mouse and keyboard\".";
+const NO_ADB: &str = "No USB cable or wireless debugging to this phone. Plug it in, turn on Wireless debugging, or turn on \"Reefora Drop: PC mouse and keyboard\" in its Accessibility settings.";
+const A11Y_STOPPED: &str = "Android on the phone stopped \"Reefora Drop: PC mouse and keyboard\" although it is switched on. On the phone, turn it off and on again in Accessibility; on Xiaomi, also allow Autostart for Reefora Drop.";
+const A11Y_OFF: &str = "Turn on \"Reefora Drop: PC mouse and keyboard\" in the phone's Accessibility settings, or use Wireless debugging.";
 
 // ---- where the pointer is ---------------------------------------------------------------------------
 
@@ -364,7 +364,7 @@ async fn injector(bin: &str, serial: &str) -> Result<Proc> {
     match tokio::time::timeout(Duration::from_secs(10), told.recv()).await {
         Ok(Some(Ok(()))) => Ok(p),
         Ok(Some(Err(e))) => Err(anyhow!(e.or_else(|| last.lock().unwrap().take()).unwrap_or_else(|| "Wireless debugging ended.".into()))),
-        _ => bail!("The phone did not start MeshDrop over wireless debugging."),
+        _ => bail!("The phone did not start Reefora Drop over wireless debugging."),
     }
 }
 
@@ -443,7 +443,7 @@ impl Asker {
         self.waiting.lock().unwrap().insert(n, tx);
         v["ask"] = json!(n);
         self.emit(v);
-        rx.await.unwrap_or_else(|_| Err(anyhow!("MeshDrop is closing.")))
+        rx.await.unwrap_or_else(|_| Err(anyhow!("Reefora Drop is closing.")))
     }
 
     /// An app message to a phone: `{status, body}`.
@@ -475,7 +475,7 @@ async fn open_session(asker: Asker, a: Adb, target: Value, no: u64) -> Result<Op
     let r = asker.send(device, json!({ "kind": "kvm-start", "key": STANDARD.encode(&key), "mode": if serial.is_some() { "adb" } else { "a11y" } })).await?;
     let b = &r["body"];
     ensure!(r["status"] != 403, NOT_ALLOWED);
-    let port = b["port"].as_u64().and_then(|p| u16::try_from(p).ok()).filter(|_| r["status"] == 200).context("The phone did not answer. Update MeshDrop on the phone.")?;
+    let port = b["port"].as_u64().and_then(|p| u16::try_from(p).ok()).filter(|_| r["status"] == 200).context("The phone did not answer. Update Reefora Drop on the phone.")?;
     if serial.is_none() && b["inject"] != true {
         if asked_adb {
             let (asker, device) = (asker.clone(), device.to_owned());

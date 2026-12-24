@@ -105,8 +105,8 @@ public final class Bridge {
         if (activity.checkSelfPermission(perms[0]) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             activity.runOnUiThread(() -> activity.requestPermissions(perms, 13));
             throw new IllegalStateException(android.os.Build.VERSION.SDK_INT >= 33
-                    ? "Allow MeshDrop to find nearby devices, then try again."
-                    : "Allow MeshDrop to use location (Android needs it for hotspots), then try again.");
+                    ? "Allow Reefora Drop to find nearby devices, then try again."
+                    : "Allow Reefora Drop to use location (Android needs it for hotspots), then try again.");
         }
     }
 
@@ -120,7 +120,7 @@ public final class Bridge {
                 Object value = args.isEmpty() ? null : args.get(0);
                 if (!(value instanceof String code) || !code.startsWith(PhoneLogin.PREFIX)
                         || !code.substring(PhoneLogin.PREFIX.length()).matches("[A-Za-z0-9_-]{43}")) {
-                    throw new IllegalArgumentException("Scan the Phone sign-in code from MeshDrop on Ubuntu.");
+                    throw new IllegalArgumentException("Scan the Phone sign-in code from Reefora Drop on Ubuntu.");
                 }
                 activity.runOnUiThread(() -> activity.startActivity(
                         new android.content.Intent(activity, PhoneLoginActivity.class)
@@ -202,8 +202,8 @@ public final class Bridge {
                 if (activity.checkSelfPermission(perms[0]) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     activity.runOnUiThread(() -> activity.requestPermissions(perms, 13));
                     throw new IllegalStateException(android.os.Build.VERSION.SDK_INT >= 33
-                            ? "Allow MeshDrop to find nearby devices, then try again."
-                            : "Allow MeshDrop to use location (Android needs it for hotspots), then try again.");
+                            ? "Allow Reefora Drop to find nearby devices, then try again."
+                            : "Allow Reefora Drop to use location (Android needs it for hotspots), then try again.");
                 }
                 return core.controller.call(method, args);
             }

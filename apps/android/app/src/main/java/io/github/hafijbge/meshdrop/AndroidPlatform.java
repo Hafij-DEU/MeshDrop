@@ -164,7 +164,7 @@ public class AndroidPlatform implements Platform {
         android.app.PendingIntent open = android.app.PendingIntent.getActivity(ctx, 9605, settings,
                 android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
         String body = detected
-                ? "MeshDrop found " + name + " on Wi-Fi. Tap to turn on Wireless debugging and approve or pair the computer."
+                ? "Reefora Drop found " + name + " on Wi-Fi. Tap to turn on Wireless debugging and approve or pair the computer."
                 : name + " opened a feature that needs Wireless debugging. Tap to turn it on and approve or pair the computer.";
         android.app.Notification request = new android.app.Notification.Builder(ctx, DEBUGGING_REQUESTS)
                 .setSmallIcon(R.drawable.ic_notify)
@@ -399,7 +399,7 @@ public class AndroidPlatform implements Platform {
         android.app.Notification n = new android.app.Notification.Builder(ctx, FILES)
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle(Tr.t("{name} wants to open this phone's files", "name", who == null ? "Your PC" : who))
-                .setContentText(Tr.t("Tap to let MeshDrop open your files for your paired devices (once)."))
+                .setContentText(Tr.t("Tap to let Reefora Drop open your files for your paired devices (once)."))
                 .setContentIntent(pi)
                 .setAutoCancel(true)
                 .build();
@@ -720,7 +720,7 @@ public class AndroidPlatform implements Platform {
                 break;
             case "battery-saver":
                 i = new Intent().setClassName("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity")
-                        .putExtra("package_name", pkg).putExtra("package_label", "MeshDrop");
+                        .putExtra("package_name", pkg).putExtra("package_label", "Reefora Drop");
                 break;
             default:
                 throw new IllegalArgumentException("unknown step " + id);
@@ -1061,9 +1061,9 @@ public class AndroidPlatform implements Platform {
         if (on && "a11y".equals(mode) && KvmService.running == null) {
             String who = pcName == null ? Tr.t("A PC") : pcName;
             if (kvmA11yStopped())
-                notify(Tr.t("Turn PC mouse and keyboard off and on"), Tr.t("{name} wants to use this phone. Android stopped \"MeshDrop: PC mouse and keyboard\": in Settings › Accessibility, turn it off and on again. On Xiaomi, also allow Autostart for MeshDrop.", "name", who), null);
+                notify(Tr.t("Turn PC mouse and keyboard off and on"), Tr.t("{name} wants to use this phone. Android stopped \"Reefora Drop: PC mouse and keyboard\": in Settings › Accessibility, turn it off and on again. On Xiaomi, also allow Autostart for Reefora Drop.", "name", who), null);
             else
-                notify(Tr.t("Turn on PC mouse and keyboard"), Tr.t("{name} wants to use this phone. In Settings › Accessibility, turn on \"MeshDrop: PC mouse and keyboard\".", "name", who), null);
+                notify(Tr.t("Turn on PC mouse and keyboard"), Tr.t("{name} wants to use this phone. In Settings › Accessibility, turn on \"Reefora Drop: PC mouse and keyboard\".", "name", who), null);
         }
     }
 

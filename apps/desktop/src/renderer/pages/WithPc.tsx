@@ -28,7 +28,7 @@ export function WithPc({ state, run, onOpen }: { state: AppState; run: Run; onOp
           await connect(h.host, h.port, h.name);
           return t('Connecting to {name}…', { name: h.name });
         }
-        return list.length > 0 ? t('Found {n} PC(s)', { n: list.length }) : t('No PC found on Wi-Fi. Start Second screen in MeshDrop on your PC.');
+        return list.length > 0 ? t('Found {n} PC(s)', { n: list.length }) : t('No PC found on Wi-Fi. Start Second screen in Reefora Drop on your PC.');
       } finally {
         setScanning(false);
       }
@@ -75,7 +75,7 @@ export function WithPc({ state, run, onOpen }: { state: AppState; run: Run; onOp
         icon="M3 5h12v9H3zM17 8h4v11h-9v-3"
         hue={100}
         title={t('Second screen')}
-        text={t('Start Second screen in MeshDrop on your PC, then connect over Wi-Fi or USB.')}
+        text={t('Start Second screen in Reefora Drop on your PC, then connect over Wi-Fi or USB.')}
       >
         <div className="row wrap" style={{ gap: 8 }}>
           <button className="primary" disabled={scanning || !discover || !connect} onClick={scanWifi}>

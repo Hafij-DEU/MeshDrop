@@ -291,7 +291,7 @@ public class AppControllerTest {
         assertTrue(a.p.published.mkdirs());
         // b has not allowed it yet: it asks there, and the caller hears why
         Exception no = org.junit.Assert.assertThrows(Exception.class, () -> a.c.call("fsCall", List.of(bId, Map.of("op", "roots"))));
-        assertTrue(no.getMessage(), no.getMessage().startsWith("Allow MeshDrop to open files on that phone first"));
+        assertTrue(no.getMessage(), no.getMessage().startsWith("Allow Reefora Drop to open files on that phone first"));
         assertEquals(List.of("ay"), b.p.asked);
         b.p.shared = tmp.newFolder("shared");
         assertEquals(Map.of("roots", List.of(Map.of("name", "Phone", "path", "/Phone"))), a.c.call("fsCall", List.of(bId, Map.of("op", "roots"))));

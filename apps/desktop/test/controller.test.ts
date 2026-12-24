@@ -189,7 +189,7 @@ describe('AppController', () => {
     expect(S.c.state().mode).toBe('serving');
     expect(JSON.parse(readFileSync(join(h1, 'listen.pid'), 'utf8'))).toEqual({ pid: process.pid, port: S.c.state().self.port });
 
-    const h0 = tmpDir(); // a reused pid: alive, but not a MeshDrop listener
+    const h0 = tmpDir(); // a reused pid: alive, but not a Reefora Drop listener
     writeFileSync(join(h0, 'listen.pid'), JSON.stringify({ pid: process.ppid, port: 9 }));
     expect((await make('r', {}, h0)).c.state().mode).toBe('serving');
 

@@ -42,7 +42,7 @@ final class A2dpKeepAlive implements AutoCloseable {
         this.sound = sound;
         route();
         am.registerAudioDeviceCallback(watch, null);
-        thread = new Thread(this::silence, "MeshDrop A2DP keep-alive");
+        thread = new Thread(this::silence, "Reefora Drop A2DP keep-alive");
         thread.setDaemon(true);
         thread.start();
     }

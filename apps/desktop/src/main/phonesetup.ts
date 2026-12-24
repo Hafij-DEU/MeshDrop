@@ -123,11 +123,11 @@ export async function setupPhones(adb = 'adb', helper?: string): Promise<PhoneSe
         await shell(adb, d.serial, args);
         r.steps.push({ label, ok: true });
       } catch {
-        r.steps.push({ label, ok: false }); // not on this phone (e.g. a Xiaomi step elsewhere), or an older MeshDrop
+        r.steps.push({ label, ok: false }); // not on this phone (e.g. a Xiaomi step elsewhere), or an older Reefora Drop
       }
     }
     try {
-      if (/xiaomi|redmi|poco/i.test(await shell(adb, d.serial, ['getprop', 'ro.product.manufacturer']))) r.hint = 'On the phone: Settings > Apps > MeshDrop > Battery saver > No restrictions.';
+      if (/xiaomi|redmi|poco/i.test(await shell(adb, d.serial, ['getprop', 'ro.product.manufacturer']))) r.hint = 'On the phone: Settings > Apps > Reefora Drop > Battery saver > No restrictions.';
     } catch {
       /* unknown maker */
     }

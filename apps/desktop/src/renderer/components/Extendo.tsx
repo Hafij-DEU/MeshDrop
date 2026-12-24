@@ -323,7 +323,7 @@ export function ExtendoView({ state, run, status, onChange, section = 'second-sc
               <p>
                 {running
                   ? t('{mode} · {fps} Hz · {bitrate} Mbit/s', { mode: modeLabel, fps: o.fps, bitrate: o.bitrate })
-                  : t('Start here, then open Second screen in MeshDrop on the phone or tablet.')}
+                  : t('Start here, then open Second screen in Reefora Drop on the phone or tablet.')}
               </p>
               <div className="ext2-hero-btns">
                 <button type="button" className={running ? 'ext2-btn-ghost' : 'ext2-btn-main'} disabled={!window.meshdrop.extendoStart} onClick={() => (running ? stop() : start())}>
@@ -349,7 +349,7 @@ export function ExtendoView({ state, run, status, onChange, section = 'second-sc
               <h2 id="second-screen-security">{t('Security')}</h2>
               <p>{t("This PC's pairing code")}</p>
               <output className="ext2-pair-code">{code.replace(/^(\d{3})(\d{3})$/, '$1 $2')}</output>
-              <p className="muted">{t('Compare this code with the one shown in MeshDrop on your phone or tablet.')}</p>
+              <p className="muted">{t('Compare this code with the one shown in Reefora Drop on your phone or tablet.')}</p>
               {pairing && (
                 <div role="group" aria-label={t('Pairing request')}>
                   <p role="status">{t('{device} wants to connect from {address}.', { device: pairing.name, address: pairing.address })}</p>

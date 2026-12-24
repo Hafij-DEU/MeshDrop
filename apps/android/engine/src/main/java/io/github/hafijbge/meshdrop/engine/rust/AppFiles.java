@@ -21,7 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /** Files the Rust core cannot open by path: finished files go to an InboxSink, sources come from a Resolver. */
 final class AppFiles implements RustEngineCore.Files {
-    static final String NO_FOLDER = "MeshDrop lost access to this folder: choose it again";
+    static final String NO_FOLDER = "Reefora Drop lost access to this folder: choose it again";
     private final InboxSink sink;
     private final Source.Resolver resolver;
     private final EngineConfig.SyncFolders syncFolders;

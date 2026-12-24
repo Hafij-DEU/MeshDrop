@@ -573,8 +573,8 @@ function DriveAccess({ full, onChange }: { full: boolean; onChange: () => void }
           <strong>Full Drive access</strong>
           <p className="muted">
             {full
-              ? 'On. MeshDrop can show, download, sync and mount everything on this Drive.'
-              : 'Off. MeshDrop sees only the files and folders that MeshDrop put on this Drive.'}
+              ? 'On. Reefora Drop can show, download, sync and mount everything on this Drive.'
+              : 'Off. Reefora Drop sees only the files and folders that Reefora Drop put on this Drive.'}
           </p>
         </div>
         <Switch checked={full} onChange={onChange} label="Full Drive access" />
@@ -598,15 +598,15 @@ function AccessDialog({ full, onCancel, onConfirm }: { full: boolean; onCancel: 
         <h2 id="gd-access-title">{full ? 'Turn on Full Drive access?' : 'Turn off Full Drive access?'}</h2>
         {full ? (
           <>
-            <p>MeshDrop can then show, download, sync and mount everything on your Drive, not only what it put there. You sign in with Google once more.</p>
+            <p>Reefora Drop can then show, download, sync and mount everything on your Drive, not only what it put there. You sign in with Google once more.</p>
             <p>
-              Google has not checked MeshDrop yet, so it first shows “Google hasn’t verified this app”. Choose <strong>Advanced</strong>, then{' '}
+              Google has not checked Reefora Drop yet, so it first shows “Google hasn’t verified this app”. Choose <strong>Advanced</strong>, then{' '}
               <strong>Go to MeshDrop</strong>. Only a limited number of people can do this until Google has checked it.
             </p>
           </>
         ) : (
           <p>
-            You sign in once more, and MeshDrop then sees only the files and folders it put on this Drive. Live Sync and uploads into other folders stop
+            You sign in once more, and Reefora Drop then sees only the files and folders it put on this Drive. Live Sync and uploads into other folders stop
             working. Nothing on your Drive is deleted.
           </p>
         )}
@@ -648,7 +648,7 @@ function SignOutDialog({ target, onCancel, onConfirm }: { target: SignOutTarget;
           <>
             <h2 id="gd-signout-title">Sign out of {who}?</h2>
             <p>
-              MeshDrop will forget this sign-in and ask Google to cancel it. Uploads, downloads and Live Sync for
+              Reefora Drop will forget this sign-in and ask Google to cancel it. Uploads, downloads and Live Sync for
               {target.all ? ' these accounts' : ' this account'} stop until you sign in again. Files already on Drive or on this PC are not touched.
             </p>
             <div className="row gd-signout-actions">
@@ -1127,7 +1127,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                 Online
               </span>
             </span>
-            <span className="gd-hero-drive-sub">High-speed upload, live sync &amp; Harbor Files</span>
+            <span className="gd-hero-drive-sub">High-speed upload, live sync &amp; Reefora Files</span>
           </span>
         </button>
 
@@ -1224,7 +1224,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
             </svg>
           </span>
           <span className="gd-stat-text">
-            <strong>Harbor Files</strong>
+            <strong>Reefora Files</strong>
             <span>Setup &amp; Mount</span>
           </span>
         </button>
@@ -1315,9 +1315,9 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
             <div className="card">
               <p>
                 <strong>Sign in with Google</strong> to run parallel uploads &amp; downloads that survive restarts, live-sync folders, and mount Drive in
-                Harbor Files.
+                Reefora Files.
               </p>
-              <p className="muted">MeshDrop sees only the files it puts on your Drive.</p>
+              <p className="muted">Reefora Drop sees only the files it puts on your Drive.</p>
               <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                 {desktopApi?.gdriveAuthStart ? (
                   <button
@@ -1346,14 +1346,14 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                   </button>
                 )}
                 {desktopApi && <button onClick={() => void run(() => refreshState(), 'Refreshed')}>Refresh</button>}
-                <button onClick={() => setSubTab('setup')}>{desktopApi ? 'Setup & Harbor Files' : 'Manual Token / Setup'}</button>
+                <button onClick={() => setSubTab('setup')}>{desktopApi ? 'Setup & Reefora Files' : 'Manual Token / Setup'}</button>
               </div>
             </div>
           ) : (
             <>
               {accessTrouble && (
                 <div className="gd-access gd-access-note" role="note">
-                  A folder in use here was not put on Drive by MeshDrop, so MeshDrop cannot see it.
+                  A folder in use here was not put on Drive by Reefora Drop, so Reefora Drop cannot see it.
                 </div>
               )}
               <div className="gdrive-toolbar">
@@ -1386,7 +1386,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                         await refreshState();
                         setSelectedUploadBatch(r.batchId);
                         setSubTab('uploads');
-                        if (r.deferred) return 'Waiting for Drive. MeshDrop will retry automatically.';
+                        if (r.deferred) return 'Waiting for Drive. Reefora Drop will retry automatically.';
                         return `Started upload tab (${r.queued} files) into "${currentFolder.name}"`;
                       })
                     }
@@ -1536,7 +1536,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                     <input type="checkbox" checked={deleteAfter} onChange={(e) => setDeleteAfter(e.target.checked)} />
                     <span>Delete local offline copies after SHA-256 verification (keep online-only on Drive)</span>
                   </label>
-                  <HelpTip text="Off by default for safety. When enabled, MeshDrop verifies every file's SHA-256 checksum against Google Drive BEFORE deleting the local copy, and saves a full verification receipt in History." />
+                  <HelpTip text="Off by default for safety. When enabled, Reefora Drop verifies every file's SHA-256 checksum against Google Drive BEFORE deleting the local copy, and saves a full verification receipt in History." />
                 </div>
               )}
 
@@ -1900,7 +1900,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                 <span><strong>{item.name}</strong>{' · '}
                   {uploadSourceWarnings[item.batchId]
                     ? <span role="status" style={{ color: 'var(--bad)' }}>{uploadSourceWarnings[item.batchId]}</span>
-                    : item.error || (item.paused ? 'Paused' : 'Preparing uploads or waiting for Drive. MeshDrop will retry automatically.')}
+                    : item.error || (item.paused ? 'Paused' : 'Preparing uploads or waiting for Drive. Reefora Drop will retry automatically.')}
                 </span>
                 <div className="row" style={{ gap: 6 }}>
                   {(item.error || item.paused) && <button type="button" onClick={() => void run(async () => {
@@ -1932,7 +1932,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                         await refreshState();
                         if (!result.queued && !result.deferred) return;
                         setSelectedUploadBatch(result.batchId);
-                        return result.deferred ? 'Waiting for Drive. MeshDrop will retry automatically.' : `Queued ${result.queued.toLocaleString()} remaining files.`;
+                        return result.deferred ? 'Waiting for Drive. Reefora Drop will retry automatically.' : `Queued ${result.queued.toLocaleString()} remaining files.`;
                       })}>Upload remaining</button>
                     )}
                   </div>
@@ -2208,7 +2208,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
               <div>
                 <div className="row" style={{ gap: 6, alignItems: 'center', marginBottom: 6 }}>
                   <strong style={{ fontSize: 12.5 }}>3. Local Folder to Sync</strong>
-                  <HelpTip text="Pick the folder on your PC that MeshDrop will watch in real time." />
+                  <HelpTip text="Pick the folder on your PC that Reefora Drop will watch in real time." />
                 </div>
                 <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   <button
@@ -2389,7 +2389,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                         ⚠️ Deletion Protection: {r.pendingDelete.count} of {r.pendingDelete.totalTracked} files removed locally
                       </div>
                       <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
-                        {r.pendingDelete.reason} Nothing has been deleted from Google Drive yet. Should MeshDrop move these files to Google Drive Trash?
+                        {r.pendingDelete.reason} Nothing has been deleted from Google Drive yet. Should Reefora Drop move these files to Google Drive Trash?
                       </div>
                       <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                         <button
@@ -2753,12 +2753,12 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
 
               <hr />
               <h3>
-                Harbor Files Virtual Drive{' '}
-                <HelpTip text="Lets Harbor Files (or any file manager) browse and open all 5 TB of your online Google Drive without storing offline copies on your SSD." />
+                Reefora Files Virtual Drive{' '}
+                <HelpTip text="Lets Reefora Files (or any file manager) browse and open all 5 TB of your online Google Drive without storing offline copies on your SSD." />
               </h3>
               <p className="muted">
                 <strong>Option 1 — Built-in WebDAV (works immediately):</strong> Open{' '}
-                <code>{gd?.config.webdavUrl ?? 'dav://127.0.0.1:47295/webdav/'}</code> in Harbor Files (or click <em>Google Drive</em> in Harbor Files&apos; sidebar).
+                <code>{gd?.config.webdavUrl ?? 'dav://127.0.0.1:47295/webdav/'}</code> in Reefora Files (or click <em>Google Drive</em> in Reefora Files&apos; sidebar).
               </p>
               <div className="row" style={{ marginBottom: 10, gap: 8, flexWrap: 'wrap' }}>
                 <button
@@ -2773,13 +2773,13 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
                   onClick={() =>
                     void run(async () => {
                       setGd(await desktopApi.gdriveMountStop!());
-                      return 'Unmounted Google Drive from Harbor Files';
+                      return 'Unmounted Google Drive from Reefora Files';
                     })
                   }
                 >
                   Unmount Drive
                 </button>
-                <HelpTip text="Cleanly unmounts Google Drive from Harbor Files (both WebDAV GVFS mount and rclone FUSE mount)." />
+                <HelpTip text="Cleanly unmounts Google Drive from Reefora Files (both WebDAV GVFS mount and rclone FUSE mount)." />
               </div>
               <p className="muted">
                 <strong>Option 2 — Native FUSE Folder (rclone):</strong>{' '}
@@ -2788,8 +2788,8 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
               <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                 <input value={rcloneRemote} onChange={(e) => setRcloneRemote(e.target.value)} style={{ width: 110 }} />
                 <input className="grow" value={mountPath} onChange={(e) => setMountPath(e.target.value)} />
-                <button onClick={() => void run(async () => setGd(await desktopApi.gdriveMountStart!()), 'Mounted for Harbor Files')}>
-                  Mount for Harbor Files
+                <button onClick={() => void run(async () => setGd(await desktopApi.gdriveMountStart!()), 'Mounted for Reefora Files')}>
+                  Mount for Reefora Files
                 </button>
               </div>
             </>
@@ -2797,7 +2797,7 @@ export function GoogleDrive({ run, initialTab }: { run: Run; initialTab?: { tab:
             <>
               <h3 style={{ marginTop: 0 }}>Android Google Drive Access</h3>
               {androidToken.trim() && <DriveAccess full={fullAccess} onChange={() => setAccessTo(!fullAccess)} />}
-              <p className="muted">Paste a Google Drive OAuth access token to browse your 5 TB Drive directly from MeshDrop on Android.</p>
+              <p className="muted">Paste a Google Drive OAuth access token to browse your 5 TB Drive directly from Reefora Drop on Android.</p>
               <div className="row" style={{ gap: 8 }}>
                 <input
                   className="grow"

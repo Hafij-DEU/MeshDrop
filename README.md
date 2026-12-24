@@ -2,7 +2,9 @@
 
 <img src="docs/media/icon.webp" width="96" height="96" alt="MeshDrop">
 
-# MeshDrop
+# Reefora Drop
+
+Formerly **MeshDrop**. The package, the `meshdrop` command and this repository keep the old name.
 
 **Your devices, one private mesh.** Send files, text and your clipboard between your Ubuntu PC and Android
 phones, control the PC from the phone, watch videos together, and pick up a page on another device where you
@@ -21,7 +23,7 @@ left off. End-to-end encrypted, no account, no third-party server.
 [**Download for Android**](https://github.com/Hafij-DEU/MeshDrop/releases) ·
 [Features](#features) · [Screenshots](#screenshots) · [Guide](#guide)
 
-<img src="docs/media/demo.gif" width="800" alt="MeshDrop on the PC: Home, Send, Watch party, Remote, Continue, then switching to the light theme">
+<img src="docs/media/demo.gif" width="800" alt="Reefora Drop on the PC: Home, Send, Watch party, Remote, Continue, then switching to the light theme">
 
 <sub>12-second tour ([MP4](docs/media/demo.mp4)): Home → Send → Watch party → Remote → Continue → Settings → light theme.</sub>
 
@@ -110,7 +112,7 @@ grab the PC clipboard, a party drop board, LocalSend compatible, light & dark th
 <td colspan="2" align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/desktop-home-dark.webp">
-  <img src="docs/media/desktop-home-light.webp" alt="MeshDrop Home on the PC" width="820">
+  <img src="docs/media/desktop-home-light.webp" alt="Reefora Drop Home on the PC" width="820">
 </picture>
 <br><sub>Home on the PC: every feature one click away (light or dark follows your GitHub theme)</sub>
 </td>
@@ -134,12 +136,12 @@ grab the PC clipboard, a party drop board, LocalSend compatible, light & dark th
 
 | | |
 |---|---|
-| **Ubuntu** | Download `meshdrop_<version>_amd64.deb` from the newest release that has one on [Releases](https://github.com/Hafij-DEU/MeshDrop/releases), then `sudo apt install ./meshdrop_*_amd64.deb`. Or install and update it with **App Hub**. |
-| **Windows 11** | Download `MeshDrop-Setup-<version>.exe` from [Releases](https://github.com/Hafij-DEU/MeshDrop/releases/latest) and run it (it asks for administrator once). It adds MeshDrop to the Start menu, a firewall rule so your phone can reach it, the `meshdrop` command and Explorer's right-click **Send to → MeshDrop**. Sound, camera and microphone streaming are Linux-only for now. |
+| **Ubuntu** | Download `meshdrop_<version>_amd64.deb` from the newest release that has one on [Releases](https://github.com/Hafij-DEU/MeshDrop/releases), then `sudo apt install ./meshdrop_*_amd64.deb`. Or install and update it with **Reefora Hub**. |
+| **Windows 11** | Download `MeshDrop-Setup-<version>.exe` from [Releases](https://github.com/Hafij-DEU/MeshDrop/releases/latest) and run it (it asks for administrator once). It adds Reefora Drop to the Start menu, a firewall rule so your phone can reach it, the `meshdrop` command and Explorer's right-click **Send to → Reefora Drop**. Sound, camera and microphone streaming are Linux-only for now. |
 | **Android 10+** | Download `MeshDrop-<version>.apk` from the newest release that has one on [Releases](https://github.com/Hafij-DEU/MeshDrop/releases) and open it on the phone. |
-| **Browser extension** | `meshdrop-extension-<version>.zip` (for *Continue*). App Hub installs it too: MeshDrop card → **Extension**. |
+| **Browser extension** | `meshdrop-extension-<version>.zip` (for *Continue*). Reefora Hub installs it too: Reefora Drop card → **Extension**. |
 
-1. **Open MeshDrop** on the PC and the phone. On the same Wi-Fi they appear under *Nearby*.
+1. **Open Reefora Drop** on the PC and the phone. On the same Wi-Fi they appear under *Nearby*.
 2. **Pair:** tap the device's card (or *Add by address*). Both screens show the same 6-digit code. Pair only if
    they match.
 3. **Send:** tick devices, add files, press **Send**. Files land in `~/Downloads/MeshDrop` on the PC and
@@ -155,26 +157,26 @@ grab the PC clipboard, a party drop board, LocalSend compatible, light & dark th
 <details>
 <summary><b>🖥️ The PC app</b></summary>
 
-The package installs the app (MeshDrop in the app grid, `/opt/MeshDrop`) and the `meshdrop` command line in
+The package installs the app (Reefora Drop in the app grid, `/opt/MeshDrop`) and the `meshdrop` command line in
 `/usr/bin`.
 
-- Closing the window keeps MeshDrop running in the tray, so it keeps receiving.
+- Closing the window keeps Reefora Drop running in the tray, so it keeps receiving.
 - Settings has autostart at login and a GNOME keyboard shortcut (default Ctrl+Alt+C) that sends your
   clipboard. The shared clipboard carries text, copied images and copied files.
-- After an update MeshDrop restarts itself as the new version.
+- After an update Reefora Drop restarts itself as the new version.
 
 </details>
 
 <details>
 <summary><b>📱 The Android app</b></summary>
 
-1. Open MeshDrop. It starts a background service with a small notification, so it keeps receiving.
-2. Settings → "Keep MeshDrop alive": allow the battery exemption and notifications. On Xiaomi and Tecno
+1. Open Reefora Drop. It starts a background service with a small notification, so it keeps receiving.
+2. Settings → "Keep Reefora Drop alive": allow the battery exemption and notifications. On Xiaomi and Tecno
    phones, also follow the Autostart steps.
 3. Send from Send (Add files / Add folder / Text), from any app's Share menu, or send the clipboard with the
    notification's "Send clipboard" button or the quick-settings tile.
 4. Join the mesh to reach your devices away from home. On the PC, Mesh → "Invite a device" shows a QR code.
-   Scan it with the phone's camera: it opens MeshDrop with the invite filled in. Tap Join. Files for a device
+   Scan it with the phone's camera: it opens Reefora Drop with the invite filled in. Tap Join. Files for a device
    that is off wait on the hub until it comes back.
 
 Some phones (Xiaomi/HyperOS above all) still stop apps in the background. With the phone on USB and USB
@@ -199,22 +201,22 @@ More → Remote, on the phone and on the PC:
 - **Link handoff:** Send → Text → "Open link on device" opens a link in the other device's browser.
 - **PC sound on the phone, phone as webcam and microphone** (same Wi-Fi): the phone's Remote page has
   "Play PC sound here", "Use as webcam" and "Use as microphone". The camera and microphone appear on the
-  PC as "<phone> camera (MeshDrop)" and "<phone> microphone (MeshDrop)" (PipeWire, no driver or root).
-- **Second screen:** start it inside MeshDrop on the PC, then open **Second screen** in MeshDrop on the phone or tablet. For the first Wi-Fi connection, compare the code shown on both devices and approve on the PC.
+  PC as "<phone> camera (Reefora Drop)" and "<phone> microphone (Reefora Drop)" (PipeWire, no driver or root).
+- **Second screen:** start it inside Reefora Drop on the PC, then open **Second screen** in Reefora Drop on the phone or tablet. For the first Wi-Fi connection, compare the code shown on both devices and approve on the PC.
 
 </details>
 
 <details>
 <summary><b>🔁 Continue on another device</b></summary>
 
-- **PC browser → phone:** add the **MeshDrop Handoff** browser extension once (App Hub → MeshDrop →
+- **PC browser → phone:** add the **Reefora Drop Handoff** browser extension once (Reefora Hub → Reefora Drop →
   *Extension*, or Home → Continue on phone → "Get the extension folder"). Then in `brave://extensions`,
   `chrome://extensions` or `opera://extensions`, turn on Developer mode and *Load unpacked* the
   **MeshDrop Browser Extension** folder in Documents. On the phone, Home → **Continue from PC** opens the page
   your PC browser shows: the same scroll position, and for YouTube the same second. The extension talks only
-  to MeshDrop on this PC (127.0.0.1).
+  to Reefora Drop on this PC (127.0.0.1).
 - **Phone → PC:** in Chrome, YouTube or any app, Share → **Continue on PC**. A video playing on the phone
-  continues at the same second (this needs MeshDrop's notification access).
+  continues at the same second (this needs Reefora Drop's notification access).
 
 </details>
 
@@ -228,8 +230,8 @@ and a list of who is watching.
 - **What plays:** YouTube links; Google Drive links (shared "anyone with the link"; the room PC relays them);
   Dropbox links; links to video files; your own videos ("Play a video from this PC…" on the PC, "Your video…"
   in the player).
-- **Where rooms live:** on your MeshDrop PC, never in an outside cloud. On your Wi-Fi the room works at once;
-  friends elsewhere need the hub's internet address. Friends without MeshDrop open the link in any browser.
+- **Where rooms live:** on your Reefora Drop PC, never in an outside cloud. On your Wi-Fi the room works at once;
+  friends elsewhere need the hub's internet address. Friends without Reefora Drop open the link in any browser.
 - A room ends when you press End, or after 6 hours with nobody in it.
 
 </details>
@@ -285,10 +287,10 @@ ciphertext.
 <details>
 <summary><b>📶 No Wi-Fi router</b></summary>
 
-MeshDrop works without a Wi-Fi network in three ways. Settings → *How to connect with no Wi-Fi router*
+Reefora Drop works without a Wi-Fi network in three ways. Settings → *How to connect with no Wi-Fi router*
 has the same steps.
 
-**Bluetooth.** Pair the devices once in the system Bluetooth settings. Paired MeshDrop devices then
+**Bluetooth.** Pair the devices once in the system Bluetooth settings. Paired Reefora Drop devices then
 connect over Bluetooth by themselves when they share no network. Each paired device has a link choice:
 *Auto* (Wi-Fi when there is one, else Bluetooth), *Wi-Fi only* or *Bluetooth only*. Settings → *Send
 everything over Bluetooth* turns Bluetooth on for all of them. Files, clipboard, remote control, media
@@ -299,15 +301,15 @@ link. The camera needs Wi-Fi. Bluetooth is slow (about 1–2 Mbit/s), so send la
 local-only hotspot: Android picks its name and password, and it never shares mobile data. Devices linked
 over Bluetooth get the name and password by themselves. Any other device can scan the QR code or type
 them in under *Join a hotspot*. A PC joins on its own when its Wi-Fi is free. A phone asks first. If the
-PC's Wi-Fi is on a network, MeshDrop asks before it leaves that network. If devices do not find each
-other on a hotspot, MeshDrop also tries the addresses the host sent.
+PC's Wi-Fi is on a network, Reefora Drop asks before it leaves that network. If devices do not find each
+other on a hotspot, Reefora Drop also tries the addresses the host sent.
 
 **USB or Bluetooth tethering.** Plug the phone into the PC. On the phone, turn on Settings → Network →
 Hotspot & tethering → *USB tethering*. Bluetooth tethering is in the same place and works over a paired
-phone. Either one makes a small network between the phone and the PC, and MeshDrop finds the phone on it.
+phone. Either one makes a small network between the phone and the PC, and Reefora Drop finds the phone on it.
 
 **No mobile data.** Settings → *Never use the phone's mobile data* (on by default, on Linux). On a phone's
-hotspot or tether, the PC then takes no internet route or DNS from the phone, so only MeshDrop uses that
+hotspot or tether, the PC then takes no internet route or DNS from the phone, so only Reefora Drop uses that
 link. The change is for that connection only and is not saved to the profile. Turn the setting off, or
 reconnect, to undo it.
 
@@ -327,7 +329,7 @@ CGNAT and suggests a way in:
 |---|---|---|
 | **Tailscale Funnel** | free Tailscale account; `sudo tailscale up`; allow Funnel for this PC | ✅ |
 | **Cloudflare tunnel** | a domain in your Cloudflare account; `cloudflared tunnel login` | ✅ |
-| **Port forwarding** | a public IP; a free duckdns.org name (MeshDrop gets a Let's Encrypt certificate and asks the router via UPnP/NAT-PMP) | ❌ |
+| **Port forwarding** | a public IP; a free duckdns.org name (Reefora Drop gets a Let's Encrypt certificate and asks the router via UPnP/NAT-PMP) | ❌ |
 
 The address becomes the hub's internet address: your devices use it when they are away, and watch parties and
 internet links point at it. From a terminal: `meshdrop hub reach detect | tailscale | cloudflare HOST |

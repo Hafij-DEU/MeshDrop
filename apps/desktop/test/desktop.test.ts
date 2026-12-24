@@ -40,7 +40,7 @@ describe('GNOME shortcut', () => {
     const cmds = gnomeShortcutCommands('<Primary><Alt>c', '/opt/MeshDrop/meshdrop-desktop', [`${BASE}/custom0/`]);
     expect(cmds[0]).toEqual(['gsettings', 'set', 'org.gnome.settings-daemon.plugins.media-keys', 'custom-keybindings', `['${BASE}/custom0/', '${BASE}/custom1/']`]);
     const schema = `org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:${BASE}/custom1/`;
-    expect(cmds).toContainEqual(['gsettings', 'set', schema, 'name', 'MeshDrop: send clipboard']);
+    expect(cmds).toContainEqual(['gsettings', 'set', schema, 'name', 'Reefora Drop: send clipboard']);
     expect(cmds).toContainEqual(['gsettings', 'set', schema, 'command', '/opt/MeshDrop/meshdrop-desktop --send-clipboard']);
     expect(cmds).toContainEqual(['gsettings', 'set', schema, 'binding', '<Primary><Alt>c']);
   });

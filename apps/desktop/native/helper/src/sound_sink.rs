@@ -216,7 +216,7 @@ impl Jitter {
 pub fn run(args: &[String]) -> Result<()> {
     let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
     let node = value("--node").unwrap_or_else(|| "meshdrop-sound".into());
-    let name = value("--name").unwrap_or_else(|| "MeshDrop sound".into());
+    let name = value("--name").unwrap_or_else(|| "Reefora Drop sound".into());
     let rate: u32 = value("--rate").map(|v| v.parse()).transpose().context("--rate")?.unwrap_or(48_000);
     let channels: u32 = value("--channels").map(|v| v.parse()).transpose().context("--channels")?.unwrap_or(2);
     anyhow::ensure!((8_000..=192_000).contains(&rate) && (1..=2).contains(&channels), "unsupported format");

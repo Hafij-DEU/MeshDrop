@@ -283,7 +283,7 @@ export class Injector {
       let err = '';
       const timer = setTimeout(() => {
         p.kill();
-        reject(new Error(t('The phone did not start MeshDrop over wireless debugging.')));
+        reject(new Error(t('The phone did not start Reefora Drop over wireless debugging.')));
       }, 10_000);
       p.stderr!.on('data', (c: Buffer) => (err += c.toString()));
       p.stdout!.on('data', (c: Buffer) => {
@@ -532,7 +532,7 @@ export class Kvm {
     let p: ChildProcess;
     this.#direct = this.#d.direct?.() ?? this.#direct;
     if (!this.#direct.on) {
-      this.#fail(t('MeshDrop may not read this PC\'s mouse and keyboard yet. Press Set up once (it asks for your password one time; apps you run can then read the keyboard too).'));
+      this.#fail(t('Reefora Drop may not read this PC\'s mouse and keyboard yet. Press Set up once (it asks for your password one time; apps you run can then read the keyboard too).'));
       return;
     }
     try {
@@ -729,8 +729,8 @@ export class Kvm {
     const key = LaneDrive.newKey();
     const r = await this.#d.appSend(target.deviceId, { kind: 'kvm-start', key: key.toString('base64'), mode: target.mode });
     const b = (r.body ?? {}) as Record<string, unknown>;
-    if (r.status === 403) throw new Error(t('Allow this PC on the phone first: MeshDrop on the phone › Remote › "A PC\'s mouse and keyboard".'));
-    if (r.status !== 200 || typeof b.port !== 'number') throw new Error(t('The phone did not answer. Update MeshDrop on the phone.'));
+    if (r.status === 403) throw new Error(t('Allow this PC on the phone first: Reefora Drop on the phone › Remote › "A PC\'s mouse and keyboard".'));
+    if (r.status !== 200 || typeof b.port !== 'number') throw new Error(t('The phone did not answer. Update Reefora Drop on the phone.'));
     const s: Session = {
       target,
       asked,
@@ -750,11 +750,11 @@ export class Kvm {
     };
     if (asked === 'adb' && target.mode === 'a11y' && !s.inject) {
       void this.#d.appSend(target.deviceId, { kind: 'kvm-stop' }).catch(() => undefined);
-      throw new Error(t('No USB cable or wireless debugging to this phone. Plug it in, turn on Wireless debugging, or turn on "MeshDrop: PC mouse and keyboard" in its Accessibility settings.'));
+      throw new Error(t('No USB cable or wireless debugging to this phone. Plug it in, turn on Wireless debugging, or turn on "Reefora Drop: PC mouse and keyboard" in its Accessibility settings.'));
     }
     if (target.mode === 'a11y' && !s.inject && b.a11yStopped === true)
-      throw new Error(t('Android on the phone stopped "MeshDrop: PC mouse and keyboard" although it is switched on. On the phone, turn it off and on again in Accessibility; on Xiaomi, also allow Autostart for MeshDrop.'));
-    if (target.mode === 'a11y' && !s.inject) throw new Error(t('Turn on "MeshDrop: PC mouse and keyboard" in the phone\'s Accessibility settings, or use Wireless debugging.'));
+      throw new Error(t('Android on the phone stopped "Reefora Drop: PC mouse and keyboard" although it is switched on. On the phone, turn it off and on again in Accessibility; on Xiaomi, also allow Autostart for Reefora Drop.'));
+    if (target.mode === 'a11y' && !s.inject) throw new Error(t('Turn on "Reefora Drop: PC mouse and keyboard" in the phone\'s Accessibility settings, or use Wireless debugging.'));
     if (target.mode === 'adb') s.injector = await this.#d.adb.injector(serial!);
     const host = await this.#d.lanHost(target.deviceId).catch(() => null);
     if (host) {

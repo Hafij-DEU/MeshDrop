@@ -362,7 +362,7 @@ final class QrShare {
             text = "The hotspot started without an address.";
             throw new IOException(text);
         }
-        String name = android.os.Build.MODEL + " (MeshDrop)";
+        String name = android.os.Build.MODEL + " (Reefora Drop)";
         String code;
         if (RustCore.chosen()) {
             CoreReceiver r = new CoreReceiver(gen, name, (String) hs.get("ssid"), (String) hs.get("psk"), ip);

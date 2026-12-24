@@ -480,7 +480,7 @@ pub fn call_async(req: Value, done: impl FnOnce(String) + Send + 'static) {
         let r = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(call(req))).await;
         done(match r {
             Ok(r) => answer(r),
-            Err(_) => json!({ "ok": false, "error": "MeshDrop core stopped unexpectedly." }).to_string(),
+            Err(_) => json!({ "ok": false, "error": "Reefora Drop core stopped unexpectedly." }).to_string(),
         });
     });
 }

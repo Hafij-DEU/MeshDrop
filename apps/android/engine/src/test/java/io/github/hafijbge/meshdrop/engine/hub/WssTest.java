@@ -55,7 +55,7 @@ public class WssTest {
     @Before
     public void start() throws Exception {
         File d = tmp.newFolder("pki");
-        sh(d, "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-subj", "/CN=MeshDrop test CA", "-days", "2");
+        sh(d, "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-subj", "/CN=Reefora Drop test CA", "-days", "2");
         sh(d, "openssl", "req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", "srv.key", "-out", "srv.csr", "-subj", "/CN=localhost");
         Files.write(new File(d, "ext.cnf").toPath(), "subjectAltName=DNS:localhost\n".getBytes(StandardCharsets.UTF_8));
         sh(d, "openssl", "x509", "-req", "-in", "srv.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-out", "srv.pem", "-days", "2", "-extfile", "ext.cnf");

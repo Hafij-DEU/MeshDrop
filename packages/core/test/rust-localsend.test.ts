@@ -56,7 +56,7 @@ const until = async (f: () => boolean, ms = 4000) => {
   }
 };
 
-const me: LsInfo = { alias: 'MeshDrop PC', version: '2.0', deviceModel: 'Linux', deviceType: 'desktop', fingerprint: 'a'.repeat(64), port: 53317, protocol: 'https', download: false };
+const me: LsInfo = { alias: 'Reefora Drop PC', version: '2.0', deviceModel: 'Linux', deviceType: 'desktop', fingerprint: 'a'.repeat(64), port: 53317, protocol: 'https', download: false };
 const sender = { alias: 'Pixel <b>', version: '2.0', deviceModel: 'Pixel 8', deviceType: 'mobile', fingerprint: 'f'.repeat(64), port: 53317, protocol: 'https', download: false };
 
 /** A LocalSend sender written from the protocol text (no client certificate, self-signed server). */
@@ -194,7 +194,7 @@ describe.skipIf(!have)('Rust LocalSend sender', () => {
     closers.push(() => clearInterval(auto));
     await rustChild('lsSend', { peer, self: me, paths: [join(d, 'a.txt')], text: 'and a note' });
     expect(readFileSync(join(d, 'inbox', 'a.txt'), 'utf8')).toBe('hello from rust');
-    expect(events.find((e) => e.type === 'received')).toMatchObject({ text: 'and a note', from: { alias: 'MeshDrop PC' } });
+    expect(events.find((e) => e.type === 'received')).toMatchObject({ text: 'and a note', from: { alias: 'Reefora Drop PC' } });
     clearInterval(auto);
     const no = setInterval(() => r.pending()[0] && r.reject(r.pending()[0]!.id), 20);
     closers.push(() => clearInterval(no));
@@ -218,7 +218,7 @@ describe.skipIf(!have)('Rust LocalSend sender', () => {
   it('registers with the TypeScript receiver', async () => {
     const { peer, events } = await tsReceiver();
     expect(await rustChild<boolean>('lsRegister', { peer, self: me })).toBe(true);
-    expect(events[0]).toMatchObject({ type: 'register', info: { alias: 'MeshDrop PC' } });
+    expect(events[0]).toMatchObject({ type: 'register', info: { alias: 'Reefora Drop PC' } });
   });
 });
 

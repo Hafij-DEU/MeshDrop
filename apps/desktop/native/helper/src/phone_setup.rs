@@ -179,7 +179,7 @@ fn setup() -> Result<serde_json::Value> {
         if let Ok(m) = shell(&d.serial, &["getprop", "ro.product.manufacturer"]) {
             let m = m.to_lowercase();
             if m.contains("xiaomi") || m.contains("redmi") || m.contains("poco") {
-                r["hint"] = json!("On the phone: Settings > Apps > MeshDrop > Battery saver > No restrictions.");
+                r["hint"] = json!("On the phone: Settings > Apps > Reefora Drop > Battery saver > No restrictions.");
             }
         }
         out.push(r);

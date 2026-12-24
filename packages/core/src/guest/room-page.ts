@@ -6,7 +6,7 @@ export const ROOM_PAGE = {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MeshDrop room</title>
+<title>Reefora Drop room</title>
 <link rel="stylesheet" href="/r/app.css">
 </head>
 <body data-token="{{TOKEN}}">

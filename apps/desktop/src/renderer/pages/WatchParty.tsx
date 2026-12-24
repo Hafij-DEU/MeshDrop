@@ -20,7 +20,7 @@ export function WatchParty({ state, run }: { state: AppState; run: Run }) {
     <section>
       <p className="lead">{t('Watch together, in step')}</p>
       <p className="muted">
-        {t('Host a room and share its 6-character code. Everyone sees the same moment: play, pause, jump and speed follow along for everybody. YouTube, Google Drive and Dropbox links, links to video files, and videos from your {device} all work. Friends without MeshDrop join in their browser.', { device: android ? t('phone') : t('PC') })}
+        {t('Host a room and share its 6-character code. Everyone sees the same moment: play, pause, jump and speed follow along for everybody. YouTube, Google Drive and Dropbox links, links to video files, and videos from your {device} all work. Friends without Reefora Drop join in their browser.', { device: android ? t('phone') : t('PC') })}
       </p>
 
       <h2>{t('Host a watch party')}</h2>
@@ -126,7 +126,7 @@ export function WatchParty({ state, run }: { state: AppState; run: Run }) {
           {t('Join')}
         </button>
       </form>
-      <p className="muted">{t('Got a link from a friend? Open it in your browser: it works without MeshDrop.')}</p>
+      <p className="muted">{t('Got a link from a friend? Open it in your browser: it works without Reefora Drop.')}</p>
     </section>
   );
 }

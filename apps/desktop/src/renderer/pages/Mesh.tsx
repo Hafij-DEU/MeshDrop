@@ -149,7 +149,7 @@ export function Mesh({ state, run }: { state: AppState; run: Run }) {
                     const code = await window.meshdrop.scanQr!();
                     if (!code) return;
                     const link = meshLink(code);
-                    if (!link) throw new Error(t('That QR code is not a MeshDrop invite.'));
+                    if (!link) throw new Error(t('That QR code is not a Reefora Drop invite.'));
                     if (isPairLink(link)) {
                       await window.meshdrop.join(link);
                       return t('Paired with {name}', { name: pairLinkName(link) || t('this PC') });
@@ -228,7 +228,7 @@ export function Mesh({ state, run }: { state: AppState; run: Run }) {
             <p className="muted rcard-sub">
               {android
                 ? t('New devices join with an invite from a PC in this mesh: on the PC open Mesh → Add a device, then scan the QR code with the new device. A phone or PC on this Wi-Fi can also be paired straight away under Send.')
-                : t('Show a one-time QR code. Scan it with the new phone or paste it into MeshDrop on the other PC.')}
+                : t('Show a one-time QR code. Scan it with the new phone or paste it into Reefora Drop on the other PC.')}
             </p>
           </div>
           {!android && !invite && (

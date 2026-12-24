@@ -118,7 +118,7 @@ describe('bluezPlatform (M14)', () => {
     expect(calls).toEqual([]);
   });
 
-  it('a2dpStreams names the MeshDrop device behind each Bluetooth audio source', () => {
+  it('a2dpStreams names the Reefora Drop device behind each Bluetooth audio source', () => {
     const devices: Record<string, string> = { 'AA:AA:AA:AA:AA:AA': 'phone-id' };
     expect(a2dpStreams(
       [{ address: 'AA:AA:AA:AA:AA:AA', name: 'POCO' }, { address: 'BB:BB:BB:BB:BB:BB', name: 'Tablet' }],

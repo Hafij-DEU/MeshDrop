@@ -158,7 +158,7 @@ function showMain(): void {
     win.focus();
     return;
   }
-  win = makeWindow({ width: 980, height: 680, minWidth: 720, minHeight: 520, title: 'MeshDrop' });
+  win = makeWindow({ width: 980, height: 680, minWidth: 720, minHeight: 520, title: 'Reefora Drop' });
   win.on('close', (e) => {
     // Closed to the tray: the window hides and MeshDrop keeps receiving.
     if (!quitting && tray && settings?.get().closeToTray) {
@@ -200,7 +200,7 @@ function rebuildTray(): void {
   const receiving = controller?.receiving ?? true;
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: t('Open MeshDrop'), click: showMain },
+      { label: t('Open Reefora Drop'), click: showMain },
       { label: t('Send clipboard…'), click: showPicker },
       { type: 'separator' },
       {
@@ -230,7 +230,7 @@ function rebuildTray(): void {
 function createTray(): void {
   try {
     tray = new Tray(nativeImage.createFromPath(join(ICONS, 'tray.png')));
-    tray.setToolTip('MeshDrop');
+    tray.setToolTip('Reefora Drop');
     tray.on('click', showMain);
     rebuildTray();
   } catch {
@@ -281,7 +281,7 @@ function showNote(o: Electron.NotificationConstructorOptions, onClick: () => voi
 const platform: Platform = {
   notify(title, body, onClick) {
     if (!Notification.isSupported()) return;
-    showNote({ title, body }, onClick ?? showMain); // a plain notification opens MeshDrop ("open MeshDrop to accept")
+    showNote({ title, body }, onClick ?? showMain); // a plain notification opens Reefora Drop ("open Reefora Drop to accept")
   },
   notifyCall(title, body, onClick) {
     if (!Notification.isSupported()) return () => {};
@@ -524,7 +524,7 @@ function registerWinShortcut(binding: string, strict: boolean): void {
 }
 
 function ctl(): AppController {
-  if (!controller) throw new Error('MeshDrop is still starting');
+  if (!controller) throw new Error('Reefora Drop is still starting');
   return controller;
 }
 
@@ -997,7 +997,7 @@ function wireIpc(): void {
     const options = {
       type: 'question' as const, title: 'Upload remaining files',
       message: 'Continue “' + label + '” in its original Google Drive folder?',
-      detail: 'MeshDrop checks for matching files first and waits for the connection if Drive is unavailable.',
+      detail: 'Reefora Drop checks for matching files first and waits for the connection if Drive is unavailable.',
       buttons: ['Cancel', 'Upload remaining'], defaultId: 0, cancelId: 0, noLink: true,
     };
     const answer = win ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options);
@@ -1045,8 +1045,8 @@ function wireIpc(): void {
     const label = str(name, 256);
     const warning = {
       type: 'warning' as const, title: 'Remove upload permanently',
-      message: 'Remove “' + label + '” from MeshDrop?',
-      detail: 'MeshDrop will cancel any remaining transfers and forget this upload. Local files and files already on Google Drive will be kept.',
+      message: 'Remove “' + label + '” from Reefora Drop?',
+      detail: 'Reefora Drop will cancel any remaining transfers and forget this upload. Local files and files already on Google Drive will be kept.',
       buttons: ['Cancel', 'Remove upload'], defaultId: 0, cancelId: 0, noLink: true,
     };
     const answer = win ? await dialog.showMessageBox(win, warning) : await dialog.showMessageBox(warning);
@@ -1193,7 +1193,7 @@ if (CLIP_HELPER) {
         if (!TEST) void gdrive.start().catch((error: unknown) => console.error('Could not start Google Drive:', error));
       } catch (error) {
         console.error('Could not load the Google Drive queue:', error);
-        if (!TEST) dialog.showErrorBox('Google Drive queue unavailable', 'MeshDrop could not open its saved Google Drive queue.');
+        if (!TEST) dialog.showErrorBox('Google Drive queue unavailable', 'Reefora Drop could not open its saved Google Drive queue.');
       }
       await startController();
       syncPhoneMusic(settings?.get().phoneMusic !== false);
@@ -1212,8 +1212,8 @@ if (CLIP_HELPER) {
       }
     } catch (x) {
       const msg = x instanceof Error ? x.message : String(x);
-      console.error(`MeshDrop could not start: ${x instanceof Error ? (x.stack ?? msg) : msg}`);
-      if (!TEST) dialog.showErrorBox('MeshDrop could not start', msg);
+      console.error(`Reefora Drop could not start: ${x instanceof Error ? (x.stack ?? msg) : msg}`);
+      if (!TEST) dialog.showErrorBox('Reefora Drop could not start', msg);
     }
     rebuildTray();
     if (clip) showPicker();

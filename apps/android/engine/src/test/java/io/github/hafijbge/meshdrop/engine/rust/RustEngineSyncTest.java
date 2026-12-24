@@ -118,7 +118,7 @@ public class RustEngineSyncTest {
             assertThrows(IOException.class, () -> rust.syncPut("Trip", PICKED, List.of(pcId), "Trip"));
             rust.syncNow(null);
             partner = (Map<?, ?>) ((List<?>) ((Map<?, ?>) ((List<?>) rust.syncStatus().get("folders")).get(0)).get("partners")).get(0);
-            assertEquals("MeshDrop lost access to this folder: choose it again", ((Map<?, ?>) partner.get("last")).get("error"));
+            assertEquals("Reefora Drop lost access to this folder: choose it again", ((Map<?, ?>) partner.get("last")).get("error"));
             granted.set(true);
             assertEquals("Holiday", rust.syncPut("Holiday", PICKED, List.of(pcId), "Trip").name);
             rust.syncRemove("Holiday");

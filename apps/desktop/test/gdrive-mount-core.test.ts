@@ -65,16 +65,16 @@ describe.each(engineKind() === 'rust' ? ['core', 'typescript'] : ['typescript'])
     put('a.txt', 'one');
     put('dir/b.txt', 'two');
     put('dir/in/c.txt', 'three');
-    expect(await paste({ paths: ['a.txt', 'dir'] })).toBe('Queued 3 file(s) in MeshDrop.');
+    expect(await paste({ paths: ['a.txt', 'dir'] })).toBe('Queued 3 file(s) in Reefora Drop.');
     expect(server.onDrive()).toEqual({ 'Work/a.txt': 'one', 'Work/dir/b.txt': 'two', 'Work/dir/in/c.txt': 'three' });
     expect(drive.getPublicState().transfers.map((t) => [t.fileName, t.driveFolderName, t.batchName]).sort()).toEqual([
-      ['a.txt', 'My Drive / Work', '2 items from Harbor Files'], ['b.txt', 'My Drive / Work / dir', '2 items from Harbor Files'], ['c.txt', 'My Drive / Work / dir / in', '2 items from Harbor Files'],
+      ['a.txt', 'My Drive / Work', '2 items from Reefora Files'], ['b.txt', 'My Drive / Work / dir', '2 items from Reefora Files'], ['c.txt', 'My Drive / Work / dir / in', '2 items from Reefora Files'],
     ]);
     expect(await paste({ paths: ['a.txt'] })).toBe('Already available on Google Drive.');
     expect(await refused(paste({ paths: ['dir'] }))).toEqual(['dir', true]);
     put('a.txt', 'one, changed');
     expect(await refused(paste({ paths: ['a.txt'] }))).toEqual(['a.txt', false]);
-    expect(await paste({ paths: ['a.txt'], conflict: 'numbered' })).toBe('Queued 1 file(s) in MeshDrop.');
+    expect(await paste({ paths: ['a.txt'], conflict: 'numbered' })).toBe('Queued 1 file(s) in Reefora Drop.');
     put('dir/b.txt', 'two, changed');
     put('dir/new.txt', 'four');
     server.add('in 2', work.id, Buffer.from('x'));

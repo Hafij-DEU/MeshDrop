@@ -22,7 +22,7 @@ function explain(tr: TransferView): string {
   const e = tr.error ?? '';
   if (/^http-403\b/.test(e)) return t('{name} has not paired with this device yet. On {name}, open Send → Add a device and press Pair for this device.', { name: tr.alias });
   if (/^http-503 paused/.test(e)) return t('{name} has paused receiving.', { name: tr.alias });
-  if (/ECONNREFUSED|EHOSTUNREACH|ETIMEDOUT|timed out/i.test(e)) return t('{name} did not answer. Is MeshDrop open on it, on the same Wi-Fi?', { name: tr.alias });
+  if (/ECONNREFUSED|EHOSTUNREACH|ETIMEDOUT|timed out/i.test(e)) return t('{name} did not answer. Is Reefora Drop open on it, on the same Wi-Fi?', { name: tr.alias });
   return e;
 }
 

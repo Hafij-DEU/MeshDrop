@@ -447,7 +447,7 @@ mod tests {
     fn parses_look() {
         let args: Vec<String> = ["--device", "/dev/video0", "--mirror", "--rotate", "90"].map(String::from).to_vec();
         assert_eq!(parse(&args).unwrap(), (Outputs { device: Some("/dev/video0".into()), node: None }, Look { mirror: true, rotate: 90 }));
-        let args: Vec<String> = ["--node", "meshdrop-camera", "--description", "Phone camera (MeshDrop)"].map(String::from).to_vec();
-        assert_eq!(parse(&args).unwrap().0.node, Some(("meshdrop-camera".into(), "Phone camera (MeshDrop)".into())));
+        let args: Vec<String> = ["--node", "meshdrop-camera", "--description", "Phone camera (Reefora Drop)"].map(String::from).to_vec();
+        assert_eq!(parse(&args).unwrap().0.node, Some(("meshdrop-camera".into(), "Phone camera (Reefora Drop)".into())));
     }
 }

@@ -26,7 +26,7 @@ export function autostartFile(execPath: Exec): string {
   return [
     '[Desktop Entry]',
     'Type=Application',
-    'Name=MeshDrop',
+    'Name=Reefora Drop',
     'Comment=Send files between your devices',
     `Exec=${execLine(execPath)} --hidden`,
     'Icon=meshdrop-desktop',
@@ -69,7 +69,7 @@ export function gnomeShortcutCommands(binding: string, execPath: Exec, existing:
   const schema = `${MEDIA_KEYS}.custom-keybinding:${path}`;
   return [
     ['gsettings', 'set', MEDIA_KEYS, 'custom-keybindings', `[${list}]`],
-    ['gsettings', 'set', schema, 'name', 'MeshDrop: send clipboard'],
+    ['gsettings', 'set', schema, 'name', 'Reefora Drop: send clipboard'],
     ['gsettings', 'set', schema, 'command', `${execLine(execPath)} --send-clipboard`],
     ['gsettings', 'set', schema, 'binding', binding],
   ];
@@ -77,7 +77,9 @@ export function gnomeShortcutCommands(binding: string, execPath: Exec, existing:
 
 export const READ_KEYBINDINGS = ['gsettings', 'get', MEDIA_KEYS, 'custom-keybindings'];
 
-export const NAUTILUS_SCRIPT = 'Send with MeshDrop';
+export const NAUTILUS_SCRIPT = 'Send with Reefora Drop';
+/** Its name before the app was renamed: removed when the new one is written. */
+const OLD_NAUTILUS_SCRIPT = 'Send with MeshDrop';
 
 function nautilusScriptsDir(): string {
   return join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'nautilus', 'scripts');
@@ -86,7 +88,7 @@ function nautilusScriptsDir(): string {
 /** Files → right-click → Scripts → Send with MeshDrop: hands the selection to the running app. */
 function nautilusScript(execPath: Exec): string {
   const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-  return ['#!/bin/sh', '# Installed by MeshDrop: right-click files in Files, then Scripts → Send with MeshDrop.', `exec ${(typeof execPath === 'string' ? [execPath] : execPath).map(sh).join(' ')} --send "$@"`, ''].join('\n');
+  return ['#!/bin/sh', '# Installed by Reefora Drop: right-click files in Files, then Scripts → Send with Reefora Drop.', `exec ${(typeof execPath === 'string' ? [execPath] : execPath).map(sh).join(' ')} --send "$@"`, ''].join('\n');
 }
 
 /** Writes the script when Files is in use here (its data folder exists) and it changed; returns whether it is there. */
@@ -98,6 +100,8 @@ export function installNautilusScript(execPath: Exec, dir = nautilusScriptsDir()
   mkdirSync(dir, { recursive: true });
   writeFileAtomic(file, body);
   chmodSync(file, 0o755);
+  const old = join(dir, OLD_NAUTILUS_SCRIPT);
+  if (existsSync(old) && readFileSync(old, 'utf8').includes('# Installed by MeshDrop')) rmSync(old, { force: true });
   return true;
 }
 

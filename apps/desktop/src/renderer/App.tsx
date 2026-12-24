@@ -641,7 +641,7 @@ export function App() {
   const status = !state
     ? ''
     : state.mode === 'client-only'
-      ? t('Receiving is handled by the MeshDrop background service')
+      ? t('Receiving is handled by the Reefora Drop background service')
       : state.error
         ? t('Not receiving')
         : state.receiving
@@ -821,7 +821,7 @@ export function App() {
         <div className="brand">
           <span className="logo" aria-hidden="true" />
           <span className="brand-text">
-            MeshDrop
+            Reefora Drop
             {state && (
               <span className="brand-status">
                 <span className={`status-dot${state.receiving ? ' on' : ''}`} aria-hidden="true" />
@@ -910,7 +910,7 @@ export function App() {
       <header className="appbar">
         <span className="brand">
           <span className="logo" aria-hidden="true" />
-          MeshDrop
+          Reefora Drop
         </span>
         <QuickPrefs />
         <button

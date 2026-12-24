@@ -269,7 +269,7 @@ export class BtLinks extends EventEmitter {
     if (cur) return cur;
     const p = Promise.resolve()
       .then(async () => this.#adopt(await this.#o.platform.dial(address), address, true))
-      .catch(() => undefined) // away, or not a MeshDrop device
+      .catch(() => undefined) // away, or not a Reefora Drop device
       .finally(() => this.#dialing.delete(address));
     this.#dialing.set(address, p);
     return p;

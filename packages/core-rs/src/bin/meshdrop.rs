@@ -621,7 +621,7 @@ async fn cmd_listen(base: &Value, args: &[String]) -> R<i32> {
     // the hub link. Exit 0 so a systemd unit does not restart-loop.
     if let Some((pid, port)) = live_listener(&e.home, &e.id).await {
         if pid != std::process::id() as i64 {
-            out(&format!("MeshDrop is already receiving on this home (pid {pid}, port {port}); not starting another listener"));
+            out(&format!("Reefora Drop is already receiving on this home (pid {pid}, port {port}); not starting another listener"));
             return Ok(0);
         }
     }
@@ -1177,7 +1177,7 @@ async fn cmd_reach(base: &Value, args: &[String], o: &Opts) -> R<i32> {
     let m = reach_manager(&home);
     let sub = args.first().map(String::as_str).unwrap_or("status");
     let rest = if args.is_empty() { &args[..] } else { &args[1..] };
-    let applied = || out(if listener_running(&home) { "saved; restart `meshdrop listen` (or the MeshDrop app) to apply it" } else { "saved; `meshdrop listen` applies it" });
+    let applied = || out(if listener_running(&home) { "saved; restart `meshdrop listen` (or the Reefora Drop app) to apply it" } else { "saved; `meshdrop listen` applies it" });
     match sub {
         "status" => {
             let c = m.config();

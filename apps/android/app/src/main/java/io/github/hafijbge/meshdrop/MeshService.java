@@ -139,7 +139,7 @@ public final class MeshService extends Service {
         PendingIntent pause = PendingIntent.getService(this, 2, toggle, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notify)
-                .setContentTitle("MeshDrop")
+                .setContentTitle("Reefora Drop")
                 .setContentText(receiving ? Tr.t("Ready to receive on this network") : Tr.t("Receiving paused"))
                 .setContentIntent(open)
                 .setOngoing(true)

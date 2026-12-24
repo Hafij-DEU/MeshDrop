@@ -2309,7 +2309,7 @@ export class Engine extends EventEmitter {
   /** Opens a watch party here; the host key opens it as host (the creator's link carries it in #h=). */
   watchCreate(name: string): { code: string; hostToken: string; links: string[] } {
     const r = this.requireRunning();
-    if (!r.guest && !r.hub && !r.relayHub) throw new Error('Watch parties need the MeshDrop PC (its guest port is in use).');
+    if (!r.guest && !r.hub && !r.relayHub) throw new Error('Watch parties need the Reefora Drop PC (its guest port is in use).');
     this.watch.start();
     const room = this.watch.create(name);
     return { code: room.code, hostToken: room.hostToken, links: this.watchLinks(room.code) };

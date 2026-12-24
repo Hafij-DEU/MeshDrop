@@ -363,10 +363,7 @@ body { background: var(--bg); }
 .sidebar { position: sticky; top: var(--titlebar-height, 0px); height: calc(100vh - var(--titlebar-height, 0px)); display: flex; flex-direction: column; gap: 18px; padding: 22px 14px 16px;
   background: var(--side); backdrop-filter: blur(14px); border-inline-end: 1px solid var(--border); }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 750; font-size: 19px; letter-spacing: 0.2px; padding: 0 8px; }
-.logo { flex: none; width: 34px; height: 34px; border-radius: 11px; background: var(--grad); box-shadow: 0 4px 14px var(--glow); position: relative; }
-.logo::before, .logo::after { content: ''; position: absolute; border-radius: 50%; background: #fff; }
-.logo::before { width: 8px; height: 8px; left: 7px; top: 15px; box-shadow: 13px -7px 0 #fff, 13px 7px 0 #fff; }
-.logo::after { width: 18px; height: 2px; left: 10px; top: 18px; border-radius: 2px; opacity: 0.7; transform: rotate(0deg); }
+.logo { flex: none; width: 36px; height: 36px; background: url('./logo.png') center / contain no-repeat; }
 .nav { display: flex; flex-direction: column; gap: 4px; }
 .nav-item { display: flex; align-items: center; gap: 12px; width: 100%; text-align: start; border: 0; background: none; padding: 10px 12px; border-radius: 12px; color: var(--text); font-weight: 550; }
 .nav-item:not(:disabled):hover { background: color-mix(in srgb, var(--accent) 9%, transparent); box-shadow: none; }

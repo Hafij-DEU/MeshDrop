@@ -61,7 +61,7 @@ describe('Wireless Debugging reconnection', () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it('does not connect a discovered phone if MeshDrop stopped during discovery', async () => {
+  it('does not connect a discovered phone if Reefora Drop stopped during discovery', async () => {
     const controller = new AbortController();
     const connect = vi.fn();
     await runWirelessAdbReconnect({

@@ -352,10 +352,10 @@ class StreamClient(
 
         val magic = ByteArray(4)
         input.readFully(magic)
-        if (!magic.contentEquals(Protocol.MAGIC)) throw IOException("This PC is not running MeshDrop Second screen")
+        if (!magic.contentEquals(Protocol.MAGIC)) throw IOException("This PC is not running Reefora Drop Second screen")
         val version = input.readUnsignedByte()
         if (version != Protocol.VERSION) {
-            throw IOException("The PC app is out of date (protocol v$version). Update MeshDrop on the PC.")
+            throw IOException("The PC app is out of date (protocol v$version). Update Reefora Drop on the PC.")
         }
         setVideoSize(input.readUnsignedShort(), input.readUnsignedShort())
         val codec = input.readUnsignedByte()

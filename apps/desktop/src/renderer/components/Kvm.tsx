@@ -255,7 +255,7 @@ export function KvmPc({ state, run, phones }: { state: AppState; run: Run; phone
         )}
         {k.on && view.directRule && (
           <div className="kvm-rule-row">
-            <span className="muted">{t('Set up once is done: MeshDrop and apps you run can read the keyboard.')}</span>
+            <span className="muted">{t('Set up once is done: Reefora Drop and apps you run can read the keyboard.')}</span>
             <button className="link" onClick={() => void run(() => window.meshdrop.kvmDirect(false))}>
               {t('Undo set up')}
             </button>
@@ -381,7 +381,7 @@ export function KvmPc({ state, run, phones }: { state: AppState; run: Run; phone
           <label className="srow srow-click">
             <span className="srow-text">
               <span className="srow-label">{t('Switch by pushing past the edge without the shortcut')}</span>
-              <span className="srow-hint">{t('Off by default: Ubuntu does not tell apps where the pointer is, so MeshDrop guesses, and a guess that drifts can switch while you are only clicking.')}</span>
+              <span className="srow-hint">{t('Off by default: Ubuntu does not tell apps where the pointer is, so Reefora Drop guesses, and a guess that drifts can switch while you are only clicking.')}</span>
             </span>
             <span className="srow-ctrl">
               <Switch checked={k.edges === true} label={t('Switch by pushing past the edge without the shortcut')} onChange={(on) => void save({ edges: on })} />
@@ -455,7 +455,7 @@ export function KvmPc({ state, run, phones }: { state: AppState; run: Run; phone
         <details className="help kvm-help">
           <summary>{t('How Normal and Wireless debugging differ')}</summary>
           <p className="muted">
-            {t('Normal works on every phone: turn on "MeshDrop: PC mouse and keyboard" in its Accessibility settings. Clicks become taps, the wheel scrolls, and typing goes into the field you tap.')}
+            {t('Normal works on every phone: turn on "Reefora Drop: PC mouse and keyboard" in its Accessibility settings. Clicks become taps, the wheel scrolls, and typing goes into the field you tap.')}
           </p>
           <p className="muted">
             {t('Wireless debugging is a real mouse and keyboard (hover, right click, live drags, every key), but the phone needs Developer options and pairing once; after a phone restart, turn wireless debugging on again.')}
@@ -631,7 +631,7 @@ export function KvmPhone({ state, run, pcs }: { state: AppState; run: Run; pcs: 
       </ul>
       {some && p.a11yStopped && (
         <p className="error-text">
-          {t('Android stopped "MeshDrop: PC mouse and keyboard" although it is switched on. Turn it off and on again in Accessibility. On Xiaomi, also allow Autostart for MeshDrop.')}
+          {t('Android stopped "Reefora Drop: PC mouse and keyboard" although it is switched on. Turn it off and on again in Accessibility. On Xiaomi, also allow Autostart for Reefora Drop.')}
         </p>
       )}
       {some && (

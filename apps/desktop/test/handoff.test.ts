@@ -60,7 +60,7 @@ describe('the extension door', () => {
 });
 
 describe('the extension package', () => {
-  it('carries the app version: App Hub updates the unpacked copy when the release is newer', () => {
+  it('carries the app version: Reefora Hub updates the unpacked copy when the release is newer', () => {
     const json = (p: string) => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8')) as { version: string; version_name?: string };
     const manifest = json('../../browser-extension/manifest.json');
     const app = json('../package.json').version;

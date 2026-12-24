@@ -98,7 +98,7 @@ export function startMountPasteServer(
       res.writeHead(conflict ? 409 : 400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ message, conflict }));
     }
   });
-  server.on('error', (error) => console.error('MeshDrop mounted Drive paste:', error));
+  server.on('error', (error) => console.error('Reefora Drop mounted Drive paste:', error));
   server.listen(path, () => {
     try {
       chmodSync(path, 0o600);

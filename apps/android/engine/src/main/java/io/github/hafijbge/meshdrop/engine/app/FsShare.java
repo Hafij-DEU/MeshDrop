@@ -265,7 +265,7 @@ public final class FsShare {
                 text = "That device does not share its files. Turn on \"Let my devices open my files\" there.";
                 break;
             case "permission":
-                text = "Allow MeshDrop to open files on that phone first (it asks there now).";
+                text = "Allow Reefora Drop to open files on that phone first (it asks there now).";
                 break;
             case "not-found":
                 text = "That file or folder is not there any more.";
@@ -278,7 +278,7 @@ public final class FsShare {
                 break;
             default:
                 text = status == 400 || code.equals("bad-message") || code.equals("unknown")
-                        ? "Update MeshDrop on that device to open its files."
+                        ? "Update Reefora Drop on that device to open its files."
                         : "The device answered " + status + (code.isEmpty() ? "" : " (" + code + ")") + ".";
         }
         return new IOException(Tr.t(text));

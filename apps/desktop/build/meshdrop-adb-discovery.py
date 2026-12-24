@@ -1,4 +1,4 @@
-"""One-shot Avahi lookup for devices already paired with MeshDrop's ADB."""
+"""One-shot Avahi lookup for devices already paired with Reefora Drop's ADB."""
 
 import json
 import re

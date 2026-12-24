@@ -138,7 +138,7 @@ export function onCoreKvm(id: number, hear: (news: Record<string, unknown>) => v
 function core(): Addon {
   if (addon) return addon;
   const path = coreAddonPath();
-  if (!existsSync(path)) throw new Error(`MeshDrop core not found at ${path}`);
+  if (!existsSync(path)) throw new Error(`Reefora Drop core not found at ${path}`);
   const m = { exports: {} as Addon };
   process.dlopen(m, path);
   addon = m.exports;

@@ -54,7 +54,7 @@ export function WebcamPc({ state, run, phones }: { state: AppState; run: Run; ph
     <div className="cam-stack">
       {WINDOWS && (
         <div className="banner warn" role="alert">
-          {t('That PC cannot do this yet: sound, camera and microphone need MeshDrop on Linux for now.')}
+          {t('That PC cannot do this yet: sound, camera and microphone need Reefora Drop on Linux for now.')}
         </div>
       )}
 
@@ -215,7 +215,7 @@ export function WebcamPc({ state, run, phones }: { state: AppState; run: Run; ph
               </div>
               <p className="muted rcard-sub">
                 {liveMic
-                  ? t('Pick the MeshDrop microphone in your call or recording app.')
+                  ? t('Pick the Reefora Drop microphone in your call or recording app.')
                   : activePhone
                     ? mic.on
                       ? t('Connecting to microphone on {name}…', { name: activePhone.alias })
@@ -277,7 +277,7 @@ function CameraTest() {
     void (async () => {
       try {
         const devices = await navigator.mediaDevices.enumerateDevices();
-        const camera = devices.find((d) => d.kind === 'videoinput' && /meshdrop/i.test(d.label));
+        const camera = devices.find((d) => d.kind === 'videoinput' && /meshdrop|reefora drop/i.test(d.label));
         if (!camera) throw new Error(t('"MeshDrop camera" was not found on this PC.'));
         stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: camera.deviceId } }, audio: false });
         if (stopped || !video.current) return stream.getTracks().forEach((track) => track.stop());
@@ -347,7 +347,7 @@ export function WebcamPhone({ pcs }: { pcs: DeviceView[] }) {
         setLook(r.body as PcWebcam);
         setError(undefined);
       } else if (r.status === 400 || r.status === 404) {
-        setError(t('Update MeshDrop on {name} to work its webcam from here.', { name: pc.alias }));
+        setError(t('Update Reefora Drop on {name} to work its webcam from here.', { name: pc.alias }));
       } else if (r.status === 403) {
         setError(t("{name} uses another phone's camera. Stop it on {name} first.", { name: pc.alias }));
       } else setError(t('{name} could not do it.', { name: pc.alias }));

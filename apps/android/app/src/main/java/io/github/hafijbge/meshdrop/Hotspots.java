@@ -61,7 +61,7 @@ final class Hotspots {
                 }
             }, new Handler(Looper.getMainLooper()));
         } catch (SecurityException e) {
-            throw new IOException("Allow MeshDrop to find nearby devices (location on Android 12 and older), then try again.", e);
+            throw new IOException("Allow Reefora Drop to find nearby devices (location on Android 12 and older), then try again.", e);
         } catch (IllegalStateException e) {
             throw new IOException("Turn off this phone's own hotspot or tethering, then try again.", e);
         }
@@ -95,7 +95,7 @@ final class Hotspots {
         psk = unquote(psk);
         if (ssid == null || ssid.isEmpty() || psk == null || psk.length() < 8) {
             stop();
-            throw new IOException("The hotspot started without a name or password MeshDrop can share.");
+            throw new IOException("The hotspot started without a name or password Reefora Drop can share.");
         }
         // the hotspot's address shows up a moment after it starts
         List<String> fresh = new ArrayList<>();
@@ -149,7 +149,7 @@ final class Hotspots {
         try {
             cm.requestNetwork(req, cb, 90_000); // the user may take a while to answer Android's dialog
         } catch (SecurityException e) {
-            throw new IOException("Allow MeshDrop to find nearby devices (location on Android 12 and older), then try again.", e);
+            throw new IOException("Allow Reefora Drop to find nearby devices (location on Android 12 and older), then try again.", e);
         }
         await(done, 95);
         if (got[0] == null) {

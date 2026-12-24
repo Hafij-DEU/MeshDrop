@@ -39,7 +39,7 @@ export function Handoff({ state, run }: { state: AppState; run: Run }) {
       ) : (
         <>
           <p className="muted">
-            {t('Add the MeshDrop extension to your browser once, so MeshDrop knows which page you are on (and how far you scrolled, and where a video is). It talks only to MeshDrop on this PC.')}
+            {t('Add the Reefora Drop extension to your browser once, so Reefora Drop knows which page you are on (and how far you scrolled, and where a video is). It talks only to Reefora Drop on this PC.')}
           </p>
           <ol className="steps">
             <li>

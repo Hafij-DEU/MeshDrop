@@ -168,9 +168,9 @@ private fun PairingCard(state: OverlayState, actions: OverlayActions, modifier: 
             Spacer(Modifier.height(8.dp))
             Text(
                 if (verify) {
-                    "Open Second screen in MeshDrop on ${state.hostName.value}. Only continue if its code matches this one."
+                    "Open Second screen in Reefora Drop on ${state.hostName.value}. Only continue if its code matches this one."
                 } else {
-                    "On the PC's MeshDrop Second screen page, confirm the match and choose Allow once or Always allow."
+                    "On the PC's Reefora Drop Second screen page, confirm the match and choose Allow once or Always allow."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color(0xFFB0B3C6),

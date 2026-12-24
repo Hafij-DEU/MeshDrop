@@ -25,7 +25,7 @@ export function phoneLoginStatus(): { paired: boolean; available: boolean; keyri
 }
 
 async function admin(action: 'enroll' | 'forget' | 'keyring-on' | 'keyring-off' | 'auto-select-on' | 'auto-select-off'): Promise<{ code?: string }> {
-  if (!available()) throw new Error('Install MeshDrop’s Ubuntu package with GNOME to use phone sign-in.');
+  if (!available()) throw new Error('Install Reefora Drop’s Ubuntu package with GNOME to use phone sign-in.');
   const { stdout } = await run('/usr/bin/pkexec', [helper, action], {
     timeout: 120_000, maxBuffer: 16_384,
   });

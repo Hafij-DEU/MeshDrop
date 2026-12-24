@@ -9,7 +9,7 @@ test('the app starts on Home; its tiles and tabs lead to every page', async () =
   const app = await electron.launch({ args: [MAIN], env: appEnv(home) });
   try {
     const win = await app.firstWindow();
-    await expect(win).toHaveTitle('MeshDrop');
+    await expect(win).toHaveTitle('Reefora Drop');
     for (const tile of ['send', 'received', 'remote', 'find', 'watch', 'devices', 'mesh', 'settings']) await expect(win.locator(`[data-tile="${tile}"]`)).toBeVisible();
     await win.locator('[data-tile="remote"]').click();
     await expect(win.getByRole('heading', { name: 'Remote control & find' })).toBeVisible();

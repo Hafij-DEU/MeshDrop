@@ -1573,7 +1573,7 @@ pub(crate) fn reply(op: impl FnOnce() -> Result<Value>) -> String {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(op)) {
         Ok(Ok(v)) => json!({ "ok": true, "value": v }),
         Ok(Err(e)) => json!({ "ok": false, "error": format!("{e:#}") }),
-        Err(_) => json!({ "ok": false, "error": "MeshDrop core stopped unexpectedly." }),
+        Err(_) => json!({ "ok": false, "error": "Reefora Drop core stopped unexpectedly." }),
     }
     .to_string()
 }

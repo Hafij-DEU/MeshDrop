@@ -21,7 +21,8 @@
   !insertmacro meshdropPowerShell add
   ; tell running programs (Explorer, new terminals) that PATH changed: WM_SETTINGCHANGE to all windows
   SendMessage 0xFFFF 0x1A 0 "STR:Environment" /TIMEOUT=5000
-  CreateShortCut "$SENDTO\MeshDrop.lnk" "$INSTDIR\MeshDrop.exe" "--send" "$INSTDIR\MeshDrop.exe" 0
+  Delete "$SENDTO\MeshDrop.lnk"
+  CreateShortCut "$SENDTO\Reefora Drop.lnk" "$INSTDIR\MeshDrop.exe" "--send" "$INSTDIR\MeshDrop.exe" 0
 !macroend
 
 !macro customUnInstall
@@ -30,4 +31,5 @@
   !insertmacro meshdropPowerShell remove
   SendMessage 0xFFFF 0x1A 0 "STR:Environment" /TIMEOUT=5000
   Delete "$SENDTO\MeshDrop.lnk"
+  Delete "$SENDTO\Reefora Drop.lnk"
 !macroend

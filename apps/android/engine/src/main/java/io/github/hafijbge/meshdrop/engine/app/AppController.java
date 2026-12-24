@@ -189,7 +189,7 @@ public final class AppController {
 
     private MeshEngine e() {
         MeshEngine x = engine;
-        if (x == null) throw new IllegalStateException("MeshDrop is not running");
+        if (x == null) throw new IllegalStateException("Reefora Drop is not running");
         return x;
     }
 
@@ -426,7 +426,7 @@ public final class AppController {
             boolean msg = ev.data.get("text") != null;
             String what = n == 0 ? Tr.t("A message") : n == 1 ? (msg ? Tr.t("1 file and a message") : Tr.t("1 file"))
                     : msg ? Tr.t("{n} files and a message", "n", n) : Tr.t("{n} files", "n", n);
-            platform.notify(Tr.t("A guest wants to send"), Tr.t("{what}: open MeshDrop to accept or decline.", "what", what), null);
+            platform.notify(Tr.t("A guest wants to send"), Tr.t("{what}: open Reefora Drop to accept or decline.", "what", what), null);
         }
         if (ev.type.equals("failed") && s.notifications) platform.notify(Tr.t("A guest send could not be saved"), Tr.t("The files were uploaded but could not be saved ({error}).", "error", ev.data.get("error")), null);
         if (ev.type.equals("received")) {
@@ -748,7 +748,7 @@ public final class AppController {
         MeshEngine x = engine;
         if (x == null || stopped || s.backupTarget.isEmpty()) return false;
         if (!platform.mediaPermission()) {
-            backupError = "MeshDrop needs permission to read your photos and videos.";
+            backupError = "Reefora Drop needs permission to read your photos and videos.";
             changed();
             return false;
         }
@@ -1937,7 +1937,7 @@ public final class AppController {
     @SuppressWarnings("unchecked")
     private Map<String, Object> watchCreate(String name) throws IOException {
         String pc = watchPc();
-        if (pc == null) throw new IOException("Watch parties run on your MeshDrop PC: none is reachable now.");
+        if (pc == null) throw new IOException("Watch parties run on your Reefora Drop PC: none is reachable now.");
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("kind", "watch-create");
         m.put("name", name);

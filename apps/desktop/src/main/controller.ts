@@ -223,7 +223,7 @@ const MAX_RECOVERY_BYTES = 1024 * 1024;
 /** Settings the engine is created with: changing one restarts it. */
 const ENGINE_KEYS = ['alias', 'inbox', 'port', 'discovery', 'bluetooth'] as const;
 
-const CLIENT_ONLY = 'Receiving is handled by the MeshDrop background service on this PC. Stop it first (systemctl --user stop meshdrop).';
+const CLIENT_ONLY = 'Receiving is handled by the Reefora Drop background service on this PC. Stop it first (systemctl --user stop meshdrop).';
 /** How often client-only mode checks that the background service is still there. */
 const LISTENER_RECHECK_MS = 30_000;
 
@@ -606,7 +606,7 @@ export class AppController extends EventEmitter {
   }
 
   get #e(): Engine {
-    if (!this.#engine) throw new Error('MeshDrop is not running');
+    if (!this.#engine) throw new Error('Reefora Drop is not running');
     return this.#engine;
   }
 
@@ -761,7 +761,7 @@ export class AppController extends EventEmitter {
       const n = ev.files.length;
       const what = n > 0 ? `${n} file${n === 1 ? '' : 's'}${ev.text !== undefined ? ' and a message' : ''}` : 'a message';
       const title = ev.via === 'localsend' ? 'A LocalSend device wants to send' : ev.via === 'addon' ? `A ${ev.transport ?? 'nearby'} device wants to send` : 'A guest wants to send';
-      this.#platform.notify(title, `${what}: open MeshDrop to accept or decline.`);
+      this.#platform.notify(title, `${what}: open Reefora Drop to accept or decline.`);
     }
     if (ev.type === 'failed' && s.notifications) this.#platform.notify(t('A guest send could not be saved'), t('The files were uploaded but could not be saved ({error}).', { error: ev.error }));
     if (ev.type === 'received') {
@@ -1109,12 +1109,12 @@ export class AppController extends EventEmitter {
     throw new Error(
       code === 'permission'
         ? body.what === 'sms'
-          ? t('Allow SMS on that phone: tap the notification MeshDrop just showed there, or open MeshDrop › Permissions on it.')
-          : t('Allow Phone on that phone: tap the notification MeshDrop just showed there, or open MeshDrop › Permissions on it.')
+          ? t('Allow SMS on that phone: tap the notification Reefora Drop just showed there, or open Reefora Drop › Permissions on it.')
+          : t('Allow Phone on that phone: tap the notification Reefora Drop just showed there, or open Reefora Drop › Permissions on it.')
         : code === 'bad-number'
           ? t('That number is not valid.')
           : code === 'unknown' || r.status === 404
-            ? t('Update MeshDrop on that phone to read SMS and calls without USB debugging.')
+            ? t('Update Reefora Drop on that phone to read SMS and calls without USB debugging.')
             : t('That phone could not do it. Try again.'),
     );
   }
@@ -1167,7 +1167,7 @@ export class AppController extends EventEmitter {
     const r = await this.#e.appSend(deviceId, { kind: 'mesh-invite', uri }, 15_000);
     if (r.status !== 200) {
       const err = (r.body as { error?: string } | null)?.error;
-      throw new Error(err === 'already-in-mesh' ? t('That device is already in a mesh.') : err === 'not-found' ? t('Update MeshDrop on that device first.') : t('The device did not take the invite ({error}).', { error: err ?? String(r.status) }));
+      throw new Error(err === 'already-in-mesh' ? t('That device is already in a mesh.') : err === 'not-found' ? t('Update Reefora Drop on that device first.') : t('The device did not take the invite ({error}).', { error: err ?? String(r.status) }));
     }
   }
 
@@ -1719,7 +1719,7 @@ export class AppController extends EventEmitter {
         else
           p.notify(
             kind === 'camera' ? t('Phone camera connected') : t('Phone microphone connected'),
-            t('{name}: pick "{device} (MeshDrop)" in your video or call app.', { name: alias ?? t('Your phone'), device: kind === 'camera' ? 'Phone camera' : 'Phone microphone' }),
+            t('{name}: pick "{device} (Reefora Drop)" in your video or call app.', { name: alias ?? t('Your phone'), device: kind === 'camera' ? 'Phone camera' : 'Phone microphone' }),
           );
       }
     }
@@ -1749,8 +1749,8 @@ export class AppController extends EventEmitter {
     const name = this.#e.devices().find((d) => d.deviceId === deviceId)?.alias ?? t('That phone');
     const r = await this.#e.appSend(deviceId, { kind: 'cast-start', what: kind, ...(camera === 'back' ? { back: true } : {}) });
     if (r.status === 200) return;
-    if (r.status === 403) throw new Error(t('{name} does not let this PC start it. On {name}, open MeshDrop and turn on "Allow this PC" on this PC\'s card.', { name }));
-    if (r.status === 404 || r.status === 400) throw new Error(t('Update MeshDrop on {name} to start this from here.', { name }));
+    if (r.status === 403) throw new Error(t('{name} does not let this PC start it. On {name}, open Reefora Drop and turn on "Allow this PC" on this PC\'s card.', { name }));
+    if (r.status === 404 || r.status === 400) throw new Error(t('Update Reefora Drop on {name} to start this from here.', { name }));
     throw new Error(t('{name} could not start it.', { name }));
   }
 
@@ -1980,7 +1980,7 @@ export class AppController extends EventEmitter {
   async importRecovery(path: string, passphrase: string): Promise<void> {
     this.#notClientOnly();
     if (!isAbsolute(path)) throw new Error('Choose a recovery file.');
-    if (statSync(path).size > MAX_RECOVERY_BYTES) throw new Error('That is not a MeshDrop recovery file.');
+    if (statSync(path).size > MAX_RECOVERY_BYTES) throw new Error('That is not a Reefora Drop recovery file.');
     const text = readFileSync(path, 'utf8');
     const e = this.#e;
     await e.stop();
@@ -2290,7 +2290,7 @@ export class AppController extends EventEmitter {
   /** "Continue on this phone": the page opens there at the same spot. */
   async handoffSend(to: string, raw?: unknown): Promise<boolean> {
     const { page: s, url } = this.#page(raw === undefined ? this.#browser : raw);
-    if (!url) throw new Error('No page to hand over: open it in your browser (with the MeshDrop extension).');
+    if (!url) throw new Error('No page to hand over: open it in your browser (with the Reefora Drop extension).');
     const r = await this.#e.appSend(to, { kind: 'handoff', url, title: s!.title ?? url });
     return r.status === 200;
   }

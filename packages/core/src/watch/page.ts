@@ -26,7 +26,7 @@ export const WATCH_PAGE = {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Watch party · MeshDrop</title>
+<title>Watch party · Reefora Drop</title>
 <link rel="stylesheet" href="/w/app.css">
 </head>
 <body>

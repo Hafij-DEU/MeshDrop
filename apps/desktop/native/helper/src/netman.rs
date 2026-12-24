@@ -216,7 +216,7 @@ fn host() -> Result<Value> {
                 let msg = e.to_string();
                 let low = msg.to_lowercase();
                 if low.contains("setuid root") || low.contains("nonewprivs") || low.contains("not authorized") {
-                    bail!("Turn on Hotspot from your top-right Quick Settings menu or Harbor Settings, then toggle Direct Wi-Fi on here.");
+                    bail!("Turn on Hotspot from your top-right Quick Settings menu or Reefora Settings, then toggle Direct Wi-Fi on here.");
                 }
                 bail!("Could not start concurrent hotspot while keeping \"{network}\" connected: {msg}");
             }
@@ -224,7 +224,7 @@ fn host() -> Result<Value> {
     }
     let (ssid, psk) = saved_hotspot();
     if !network.is_empty() {
-        bail!("Turn on Hotspot from your top-right Quick Settings menu or Harbor Settings so your router Wi-Fi stays connected.");
+        bail!("Turn on Hotspot from your top-right Quick Settings menu or Reefora Settings so your router Wi-Fi stays connected.");
     }
     let _ = run("nmcli", &["connection", "delete", "id", HOTSPOT_PROFILE]);
     run(

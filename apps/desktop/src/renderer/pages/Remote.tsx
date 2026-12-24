@@ -22,7 +22,7 @@ const BELL_ICON = 'M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0
 const ERRORS: Record<string, string> = {
   'remote-off': mark('That PC does not allow this device yet: on the PC, open More → Remote and tick this device under "Devices that may control this PC".'),
   'input-unavailable': mark('The PC cannot take input right now.'),
-  unsupported: mark('That PC cannot do this yet: sound, camera and microphone need MeshDrop on Linux for now.'),
+  unsupported: mark('That PC cannot do this yet: sound, camera and microphone need Reefora Drop on Linux for now.'),
   'not-playing': mark('The PC hears no Bluetooth audio from this phone now.'),
 };
 

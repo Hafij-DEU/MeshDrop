@@ -41,7 +41,7 @@ public final class PhoneLoginActivity extends Activity {
         String pairingCode = getIntent().getStringExtra("pair");
         if (pairingCode != null) {
             new AlertDialog.Builder(this).setTitle("Pair for Ubuntu sign-in?")
-                    .setMessage("Only pair with the Ubuntu PC whose MeshDrop page displayed this code.")
+                    .setMessage("Only pair with the Ubuntu PC whose Reefora Drop page displayed this code.")
                     .setNegativeButton("Cancel", (dialog, button) -> finish())
                     .setOnCancelListener(dialog -> finish())
                     .setPositiveButton("Pair", (dialog, button) -> begin(pairingCode, null)).show();

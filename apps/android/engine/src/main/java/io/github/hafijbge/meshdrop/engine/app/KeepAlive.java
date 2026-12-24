@@ -36,13 +36,13 @@ public final class KeepAlive {
 
     public static List<Map<String, Object>> steps(String rom, boolean batteryUnrestricted, boolean notificationsAllowed) {
         List<Map<String, Object>> out = new ArrayList<>();
-        out.add(step("battery", "Battery: let MeshDrop run without restrictions", batteryUnrestricted));
+        out.add(step("battery", "Battery: let Reefora Drop run without restrictions", batteryUnrestricted));
         out.add(step("notifications", "Allow notifications (received files, the background service)", notificationsAllowed));
         if (rom.equals("miui")) {
-            out.add(step("autostart", "Autostart: turn MeshDrop on (Security → Permissions → Autostart)", false));
-            out.add(step("battery-saver", "Battery saver: set MeshDrop to \"No restrictions\"; also lock it in Recents", false));
+            out.add(step("autostart", "Autostart: turn Reefora Drop on (Security → Permissions → Autostart)", false));
+            out.add(step("battery-saver", "Battery saver: set Reefora Drop to \"No restrictions\"; also lock it in Recents", false));
         } else if (rom.equals("hios")) {
-            out.add(step("autostart", "Phone Master → Auto-start: allow MeshDrop, and remove it from background freezing", false));
+            out.add(step("autostart", "Phone Master → Auto-start: allow Reefora Drop, and remove it from background freezing", false));
         }
         return out;
     }

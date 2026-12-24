@@ -241,7 +241,7 @@ impl Relocate<'_> {
     /// Moves or copies `item` from `parent` to `to` under `name`, or what is in it into the folder `merge`.
     fn go<'b>(&'b self, item: &'b Value, parent: &'b str, to: &'b str, name: &'b str, merge: Option<&'b str>) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'b>> {
         Box::pin(async move {
-            anyhow::ensure!(!self.j.stopped(), "MeshDrop quit before this was done.");
+            anyhow::ensure!(!self.j.stopped(), "Reefora Drop quit before this was done.");
             let id = need(item, "id")?;
             if is_folder(item) && (merge.is_some() || !self.cut) {
                 let (children, _) = contents(self.j, id).await?;

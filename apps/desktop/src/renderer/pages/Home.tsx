@@ -393,7 +393,7 @@ function GoogleDriveHomeCard({
       if (!res.queued && !res.deferred) return;
       await onRefreshGd?.();
       onOpenDrive?.('uploads');
-      if (res.deferred) return 'Waiting for Drive. MeshDrop will retry automatically.';
+      if (res.deferred) return 'Waiting for Drive. Reefora Drop will retry automatically.';
       return `Queued ${res.queued} file(s) for fast upload`;
     });
 
@@ -737,7 +737,7 @@ export function Home({
                 <span className={`status-dot${onlineAll > 0 ? ' on' : ''}`} aria-hidden="true" />
                 {onlineAll > 0
                   ? t('{n} online on your mesh', { n: onlineAll })
-                  : t('MeshDrop ready · waiting for nearby devices')}
+                  : t('Reefora Drop ready · waiting for nearby devices')}
               </div>
               <h1 className="tablet-hero-title">{state.self.alias}</h1>
               <p className="muted tablet-hero-sub">

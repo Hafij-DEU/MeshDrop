@@ -77,7 +77,7 @@ export function SoundView({ state, run, peers }: { state: AppState; run: Run; pe
     <div className="sound-stack">
       {!android && WINDOWS && (
         <div className="banner warn" role="alert">
-          {t('That PC cannot do this yet: sound, camera and microphone need MeshDrop on Linux for now.')}
+          {t('That PC cannot do this yet: sound, camera and microphone need Reefora Drop on Linux for now.')}
         </div>
       )}
       {!android && state.btScanning && (

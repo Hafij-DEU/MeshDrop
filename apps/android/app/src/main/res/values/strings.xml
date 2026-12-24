@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="kvm_a11y_label">MeshDrop: PC mouse and keyboard</string>
-    <string name="kvm_a11y_desc">Lets a PC you paired with MeshDrop use this phone with its mouse, touchpad and keyboard: it taps, swipes and types what the PC sends while you move the pointer past the PC screen edge. MeshDrop reads nothing from your screen; it only looks for the text field you type into.</string>
+    <string name="kvm_a11y_label">Reefora Drop: PC mouse and keyboard</string>
+    <string name="kvm_a11y_desc">Lets a PC you paired with Reefora Drop use this phone with its mouse, touchpad and keyboard: it taps, swipes and types what the PC sends while you move the pointer past the PC screen edge. Reefora Drop reads nothing from your screen; it only looks for the text field you type into.</string>
 </resources>

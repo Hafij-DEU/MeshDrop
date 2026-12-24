@@ -25,7 +25,7 @@ function LanGuests({ state, run }: { state: AppState; run: Run }) {
       <div className="rcard">
         <p className="muted">
           {state.mode === 'client-only'
-            ? t('The MeshDrop background service is receiving on this PC: guest links are not available in this window.')
+            ? t('The Reefora Drop background service is receiving on this PC: guest links are not available in this window.')
             : t('Guest links are not available: their port (53320) is used by another app.')}
         </p>
       </div>

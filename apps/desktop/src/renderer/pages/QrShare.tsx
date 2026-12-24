@@ -64,7 +64,7 @@ export function QrShare({ run }: { state: AppState; run: Run }) {
     return (
       <div className="sm-card sm-off">
         <p className="lead">{t('Share to Xiaomi is off')}</p>
-        <p className="muted">{t('Swap files with Xiaomi phones (ShareMe): they use their app, you use MeshDrop.')}</p>
+        <p className="muted">{t('Swap files with Xiaomi phones (ShareMe): they use their app, you use Reefora Drop.')}</p>
         <p className="muted" style={{ fontSize: 12 }}>{t('Not affiliated with Xiaomi. ShareMe is a trademark of Xiaomi.')}</p>
         <button className="primary" onClick={() => void run(() => api.qrShareSetEnabled!(true)).then((s) => s && setSt(s))}>
           {t('Turn on Share to Xiaomi')}

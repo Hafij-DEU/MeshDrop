@@ -14,7 +14,7 @@ function Root() {
   if (location.hash === '#picker') return <ClipboardPicker key={l} />;
   return (
     <>
-      {hasThemedTitleBar && <header className="meshdrop-titlebar">MeshDrop</header>}
+      {hasThemedTitleBar && <header className="meshdrop-titlebar">Reefora Drop</header>}
       <App key={l} />
     </>
   );

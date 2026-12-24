@@ -68,7 +68,7 @@ it('rejects a different mount without queuing or removing a Cut source', async (
   const path = join(home, 'other.txt');
   writeFileSync(path, contents);
   await expect(manager.uploadMountedPaste({ ...mount, port: 47296, paths: [path], cut: true }))
-    .rejects.toThrow('different MeshDrop session');
+    .rejects.toThrow('different Reefora Drop session');
   expect(manager.getPublicState().transfers).toEqual([]);
   expect(existsSync(path)).toBe(true);
 });

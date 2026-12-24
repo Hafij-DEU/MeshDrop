@@ -72,12 +72,12 @@ const html = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MeshDrop</title>
+<title>Reefora Drop</title>
 <link rel="stylesheet" href="/l/app.css">
 </head>
 <body>
 <main>
-  <header><h1>MeshDrop</h1></header>
+  <header><h1>Reefora Drop</h1></header>
   <p id="status" role="status"></p>
   <section id="pw" hidden>
     <h2>Password</h2>

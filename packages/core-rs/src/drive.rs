@@ -345,7 +345,7 @@ fn start(a: Value) -> Result<Value> {
     let j = job.clone();
     let task = crate::runtime().spawn(async move {
         let end = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(run)).await;
-        j.set(|s| s.end = Some(end.unwrap_or_else(|_| json!({ "ok": false, "kind": "bug", "error": "MeshDrop core stopped unexpectedly." }))));
+        j.set(|s| s.end = Some(end.unwrap_or_else(|_| json!({ "ok": false, "kind": "bug", "error": "Reefora Drop core stopped unexpectedly." }))));
     });
     *job.task.lock().unwrap() = Some(task);
     Ok(json!(id))

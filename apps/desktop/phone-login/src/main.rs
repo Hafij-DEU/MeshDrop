@@ -601,7 +601,7 @@ fn systemctl(args: &[&str]) -> Result<()> {
     {
         return Ok(());
     }
-    Err("Ubuntu could not start MeshDrop’s boot service.".into())
+    Err("Ubuntu could not start Reefora Drop’s boot service.".into())
 }
 
 fn enroll(account: &str) -> Result<Value> {
@@ -611,7 +611,7 @@ fn enroll(account: &str) -> Result<Value> {
             .lines()
             .any(|line| line == "ID=ubuntu")
     {
-        return Err("Install the MeshDrop Ubuntu package to enable phone sign-in.".into());
+        return Err("Install the Reefora Drop Ubuntu package to enable phone sign-in.".into());
     }
     for path in script.ancestors().filter(|path| *path != Path::new("/")) {
         trusted(path)?;

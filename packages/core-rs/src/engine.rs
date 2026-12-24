@@ -3460,7 +3460,7 @@ impl Engine {
     pub fn watch_create(&self, name: &str) -> Result<Value> {
         let r = self.require_running()?;
         if r.guest_port == 0 && r.hub.is_none() && r.relay_hub.is_none() {
-            bail!("Watch parties need the MeshDrop PC (its guest port is in use).");
+            bail!("Watch parties need the Reefora Drop PC (its guest port is in use).");
         }
         let w = self.watch();
         w.start();

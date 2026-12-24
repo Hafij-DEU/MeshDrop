@@ -48,7 +48,7 @@ function TailscaleSetup({ reach, run }: { reach: ReachView; run: Run }) {
   const steps: [string, React.ReactNode][] = [
     [t('Install Tailscale (free) in a terminal'), cmd('curl -fsSL https://tailscale.com/install.sh | sh')],
     [t('Sign in: open the link it prints'), cmd('sudo tailscale up')],
-    [t('Let MeshDrop turn the funnel on and off'), cmd('sudo tailscale set --operator=$USER')],
+    [t('Let Reefora Drop turn the funnel on and off'), cmd('sudo tailscale set --operator=$USER')],
     [
       t('Turn on HTTPS certificates'),
       <>
@@ -68,7 +68,7 @@ function TailscaleSetup({ reach, run }: { reach: ReachView; run: Run }) {
         </>
       ),
     ],
-    [t('Press Apply. Then open MeshDrop once on each phone on the same Wi-Fi, so it learns the new address.'), null],
+    [t('Press Apply. Then open Reefora Drop once on each phone on the same Wi-Fi, so it learns the new address.'), null],
   ];
   return (
     <div className="setup">

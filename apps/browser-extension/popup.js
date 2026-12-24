@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 (async () => {
   const st = await api.runtime.sendMessage({ type: 'status' });
   if (!st) {
-    $('status').textContent = 'The MeshDrop app is not running on this PC.';
+    $('status').textContent = 'The Reefora Drop app is not running on this PC.';
     $('status').className = 'err';
     return;
   }

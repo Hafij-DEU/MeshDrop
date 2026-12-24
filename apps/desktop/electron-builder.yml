@@ -66,15 +66,16 @@ linux:
   maintainer: Hafij-BGE <mdhafijur.rahman@ogr.deu.edu.tr>
   synopsis: Send files between your devices, on the LAN or through your own hub
   description: >-
-    MeshDrop sends files, folders, text and clipboard between your PC and phones, end-to-end
+    Reefora Drop (formerly MeshDrop) sends files, folders, text and clipboard between your PC and phones, end-to-end
     encrypted, over the local network or through a hub on your own PC. Includes the meshdrop
     command line.
   syncDesktopName: true
   desktop:
     entry:
+      Name: Reefora Drop
       Comment: Send files between your devices
       StartupWMClass: meshdrop
-      Keywords: share;send;transfer;files;clipboard;
+      Keywords: MeshDrop;share;send;transfer;files;clipboard;
 win:
   target:
     - target: nsis
@@ -106,7 +107,8 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: MeshDrop
+  shortcutName: Reefora Drop
+  uninstallDisplayName: Reefora Drop ${version}
   runAfterFinish: true
   deleteAppDataOnUninstall: false
   include: build/installer.nsh

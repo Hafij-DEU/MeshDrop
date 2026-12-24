@@ -46,7 +46,7 @@ describe('M14 netman', () => {
     for (const d of devices) expect(d.device).not.toBe('');
   });
 
-  it('guards only the hotspot MeshDrop joined, never a network the user picked', () => {
+  it('guards only the hotspot Reefora Drop joined, never a network the user picked', () => {
     const base = { device: 'x', type: 'ethernet', state: 100, connection: 'c', metered: 'no (guessed)', driver: 'e1000e' };
     expect(isPhoneLink(base)).toBe(false);
     expect(isPhoneLink({ ...base, type: 'wifi', metered: 'yes (guessed)' })).toBe(false); // a hotspot the user joined

@@ -51,7 +51,7 @@ final class AndroidBt implements BtPlatform {
                 out.add(new Bonded(d.getAddress(), name == null ? d.getAddress() : name));
             }
         } catch (SecurityException e) {
-            throw new IOException("MeshDrop may not use Bluetooth.", e);
+            throw new IOException("Reefora Drop may not use Bluetooth.", e);
         }
         return out;
     }
@@ -80,13 +80,13 @@ final class AndroidBt implements BtPlatform {
             s = a.getRemoteDevice(address).createRfcommSocketToServiceRecord(SERVICE);
             stopScan(a);
         } catch (SecurityException e) {
-            throw new IOException("MeshDrop may not use Bluetooth.", e);
+            throw new IOException("Reefora Drop may not use Bluetooth.", e);
         }
         try {
             s.connect();
         } catch (IOException | SecurityException e) {
             closeQuietly(s);
-            throw e instanceof IOException ? (IOException) e : new IOException("MeshDrop may not use Bluetooth.", e);
+            throw e instanceof IOException ? (IOException) e : new IOException("Reefora Drop may not use Bluetooth.", e);
         }
         return wrap(s);
     }
@@ -107,7 +107,7 @@ final class AndroidBt implements BtPlatform {
         try {
             ss = adapter().listenUsingRfcommWithServiceRecord("MeshDrop", SERVICE);
         } catch (SecurityException e) {
-            throw new IOException("MeshDrop may not use Bluetooth.", e);
+            throw new IOException("Reefora Drop may not use Bluetooth.", e);
         }
         server = ss;
         Thread t = new Thread(() -> {

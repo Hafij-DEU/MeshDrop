@@ -347,14 +347,14 @@ export class NetMan {
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         if (/setuid root|NoNewPrivs|not authorized/i.test(msg)) {
-          throw new Error('Turn on Hotspot from your top-right Quick Settings menu or Harbor Settings, then toggle Direct Wi-Fi on here.');
+          throw new Error('Turn on Hotspot from your top-right Quick Settings menu or Reefora Settings, then toggle Direct Wi-Fi on here.');
         }
         throw new Error(`Could not start concurrent hotspot while keeping "${w.network}" connected: ${msg}`);
       }
     }
     const h = savedHotspot();
     if (w.network) {
-      throw new Error('Turn on Hotspot from your top-right Quick Settings menu or Harbor Settings so your router Wi-Fi stays connected.');
+      throw new Error('Turn on Hotspot from your top-right Quick Settings menu or Reefora Settings so your router Wi-Fi stays connected.');
     }
     await this.#run('nmcli', ['connection', 'delete', 'id', HOTSPOT_PROFILE]).catch(() => undefined);
     await this.#run('nmcli', hotspotArgs(w.device, h.ssid, h.psk));

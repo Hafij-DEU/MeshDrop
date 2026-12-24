@@ -262,7 +262,7 @@ async function cmdListen(base: EngineOptions, args: string[]): Promise<number> {
   // the hub link. Exit 0 so a systemd unit does not restart-loop.
   const other = await liveListener(e.home, e.identity.deviceId);
   if (other && other.pid !== process.pid) {
-    out(`MeshDrop is already receiving on this home (pid ${other.pid}, port ${other.port}); not starting another listener`);
+    out(`Reefora Drop is already receiving on this home (pid ${other.pid}, port ${other.port}); not starting another listener`);
     return 0;
   }
   const sizes = new Map<string, number>(); // sessionId -> total bytes
@@ -703,7 +703,7 @@ async function cmdReach(base: EngineOptions, args: string[], values: { 'token-fi
   const home = base.home!;
   const m = new ReachManager({ home, ingressPort: () => DEFAULT_INGRESS_PORT, attachPublic: () => {}, publish: async () => {} });
   const [sub, ...rest] = args;
-  const applied = () => out(listenerRunning(home) ? 'saved; restart `meshdrop listen` (or the MeshDrop app) to apply it' : 'saved; `meshdrop listen` applies it');
+  const applied = () => out(listenerRunning(home) ? 'saved; restart `meshdrop listen` (or the Reefora Drop app) to apply it' : 'saved; `meshdrop listen` applies it');
   switch (sub ?? 'status') {
     case 'status': {
       const c = m.config;

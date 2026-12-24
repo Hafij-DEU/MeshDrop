@@ -69,7 +69,7 @@ export function startHandoffServer(h: HandoffHooks, port = HANDOFF_PORT): Promis
   server.headersTimeout = 10_000;
   server.requestTimeout = 60_000;
   return new Promise((resolve) => {
-    server.once('error', () => resolve(null)); // the port is taken (another MeshDrop): no handoff here
+    server.once('error', () => resolve(null)); // the port is taken (another Reefora Drop): no handoff here
     server.listen(port, '127.0.0.1', () => resolve(server));
   });
 }

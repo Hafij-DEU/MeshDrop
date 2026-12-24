@@ -62,7 +62,7 @@
         android:dataExtractionRules="@xml/no_backup"
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="MeshDrop"
+        android:label="Reefora Drop"
         android:requestLegacyExternalStorage="true"
         android:supportsRtl="true"
         android:theme="@style/Theme.MeshDrop"
@@ -180,7 +180,7 @@
         <service
             android:name=".NotifyListener"
             android:exported="true"
-            android:label="MeshDrop: show notifications on your PC"
+            android:label="Reefora Drop: show notifications on your PC"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />

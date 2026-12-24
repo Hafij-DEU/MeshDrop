@@ -125,7 +125,7 @@ describe('mediaPipe', () => {
   });
 
   // browsers and call apps (Chrome, Zoom) only list V4L2 cameras: a v4l2loopback device carries the phone too
-  it('finds the MeshDrop loopback camera device', () => {
+  it('finds the Reefora Drop loopback camera device', () => {
     const d = mkdtempSync(join(tmpdir(), 'md-v4l-'));
     tmps.push(d);
     const dev = (n: string, name: string) => {

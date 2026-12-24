@@ -1141,7 +1141,7 @@ impl BtLinks {
         let fut: BoxFut<'static, Option<Arc<BtLink>>> = Box::pin(async move {
             let r = match me.o.platform.dial(&a).await {
                 Ok(conn) => me.adopt(conn, a.clone(), true).await,
-                Err(_) => None, // away, or not a MeshDrop device
+                Err(_) => None, // away, or not a Reefora Drop device
             };
             me.lock().dialing.remove(&a);
             r

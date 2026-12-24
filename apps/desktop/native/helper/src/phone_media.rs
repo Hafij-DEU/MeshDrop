@@ -55,7 +55,7 @@ fn owned(value: Value<'_>) -> OwnedValue {
 }
 
 pub(crate) fn root_properties(session: Option<&Session>) -> HashMap<&'static str, OwnedValue> {
-    let identity = session.map_or("MeshDrop Phone".to_string(), |s| format!("MeshDrop · {}", s.model));
+    let identity = session.map_or("Reefora Drop Phone".to_string(), |s| format!("Reefora Drop · {}", s.model));
     HashMap::from([
         ("CanQuit", owned(false.into())),
         ("CanRaise", owned(false.into())),
@@ -147,7 +147,7 @@ impl Root {
     fn has_track_list(&self) -> bool { false }
     #[zbus(property)]
     fn identity(&self) -> String {
-        self.0.with(|s| s.map_or("MeshDrop Phone".to_string(), |s| format!("MeshDrop · {}", s.model)))
+        self.0.with(|s| s.map_or("Reefora Drop Phone".to_string(), |s| format!("Reefora Drop · {}", s.model)))
     }
     #[zbus(property)]
     fn desktop_entry(&self) -> String { "meshdrop".into() }

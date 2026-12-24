@@ -83,7 +83,7 @@ final class SafSyncFolder implements SyncFolder {
                         c.isNull(4) ? 0 : c.getLong(4)));
             }
         } catch (SecurityException e) {
-            throw new IOException("MeshDrop lost access to the sync folder: choose it again", e);
+            throw new IOException("Reefora Drop lost access to the sync folder: choose it again", e);
         }
         return out;
     }

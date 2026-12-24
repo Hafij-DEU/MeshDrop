@@ -30,8 +30,8 @@ export function QrInvite({ invite, onRenew, run, group }: { invite: Invite; onRe
       <div className="invite-side">
         <p>
           {group
-            ? t('Scan it with the MeshDrop app on each of your devices (Send → Add a device → Scan QR). They all join, and every device then sees every other one.')
-            : t('Scan with the MeshDrop app on the other device, or paste the link there. It works once.')}
+            ? t('Scan it with the Reefora Drop app on each of your devices (Send → Add a device → Scan QR). They all join, and every device then sees every other one.')
+            : t('Scan with the Reefora Drop app on the other device, or paste the link there. It works once.')}
         </p>
         <div className="row">
           <input aria-label={t('Invite link')} readOnly value={invite.uri} className="grow" onFocus={(e) => e.target.select()} />

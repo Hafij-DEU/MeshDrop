@@ -24,7 +24,7 @@ export function PairedDevices({ state, run }: { state: AppState; run: Run }) {
       const code = await window.meshdrop.scanQr!();
       if (!code) return;
       const link = meshLink(code);
-      if (!link) throw new Error(t('That QR code is not a MeshDrop QR.'));
+      if (!link) throw new Error(t('That QR code is not a Reefora Drop QR.'));
       const r = await window.meshdrop.join(link);
       if (r === 'paired') return t('Paired with {name}', { name: pairLinkName(link) || t('this PC') });
       return r === 'member' ? t('Joined the mesh') : t('Invite accepted; finishing when the hub is reachable');
@@ -92,7 +92,7 @@ export function PairedDevices({ state, run }: { state: AppState; run: Run }) {
             <div className="rcard-head">
               <div>
                 <h2>{t('Paired devices')}</h2>
-                <p className="muted rcard-sub">{t('Unpair a device to stop trusting it, or to pair it again from scratch (for example after reinstalling MeshDrop on it).')}</p>
+                <p className="muted rcard-sub">{t('Unpair a device to stop trusting it, or to pair it again from scratch (for example after reinstalling Reefora Drop on it).')}</p>
               </div>
             </div>
             {trusted.length === 0 ? (
@@ -159,7 +159,7 @@ type SetupResult = Awaited<ReturnType<NonNullable<typeof window.meshdrop.setupPh
 
 const WHY: Record<Exclude<SetupResult[number]['status'], 'done'>, string> = {
   unauthorized: mark('On the phone, tap Allow on "Allow USB debugging?", then press the button again.'),
-  'not-installed': mark('Install MeshDrop on it first (App Hub, or the APK).'),
+  'not-installed': mark('Install Reefora Drop on it first (Reefora Hub, or the APK).'),
   offline: mark('The phone is not answering: unplug it and plug it in again.'),
   failed: mark('Could not talk to the phone.'),
 };
@@ -173,7 +173,7 @@ function PhoneSetup({ run }: { run: Run }) {
         <div>
           <h2>{t('Set up a phone (USB)')}</h2>
           <p className="muted rcard-sub">
-            {t('Some phones (Xiaomi above all) stop apps in the background. Plug the phone into this PC with USB debugging on (Settings → Developer options), then press the button: MeshDrop is allowed to run in the background, start by itself and use the camera, microphone and notifications, with no questions later. Nothing else on the phone changes; you can turn USB debugging off afterwards.')}
+            {t('Some phones (Xiaomi above all) stop apps in the background. Plug the phone into this PC with USB debugging on (Settings → Developer options), then press the button: Reefora Drop is allowed to run in the background, start by itself and use the camera, microphone and notifications, with no questions later. Nothing else on the phone changes; you can turn USB debugging off afterwards.')}
           </p>
         </div>
         <button

@@ -73,7 +73,7 @@ fn dispatch(request: Request) -> Result<Value> {
         Request::Monitors => return Ok(json!(backend::list_monitors()?)),
         Request::Start { home, options } => {
             if !home.is_absolute() {
-                bail!("Invalid MeshDrop profile");
+                bail!("Invalid Reefora Drop profile");
             }
             let home = home.join("second-screen");
             let settings = settings(&home, options)?;

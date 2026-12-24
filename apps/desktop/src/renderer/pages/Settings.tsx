@@ -85,12 +85,12 @@ function NoWifiHelp({ android }: { android: boolean }) {
         <li>
           <b>{t('Bluetooth')}</b>:{' '}
           {android
-            ? t("pair the devices once in the phone's Bluetooth settings. Paired MeshDrop devices then connect by themselves when they share no network. Files, clipboard, remote control, media keys, notifications and sound work over Bluetooth; the camera needs Wi-Fi. Choose Auto, Wi-Fi only or Bluetooth only per device under Paired devices.")
-            : t("pair the devices once in the system's Bluetooth settings. Paired MeshDrop devices then connect by themselves when they share no network. Files, clipboard, remote control, media keys, notifications and sound work over Bluetooth; the camera needs Wi-Fi. Choose Auto, Wi-Fi only or Bluetooth only per device under Paired devices.")}
+            ? t("pair the devices once in the phone's Bluetooth settings. Paired Reefora Drop devices then connect by themselves when they share no network. Files, clipboard, remote control, media keys, notifications and sound work over Bluetooth; the camera needs Wi-Fi. Choose Auto, Wi-Fi only or Bluetooth only per device under Paired devices.")
+            : t("pair the devices once in the system's Bluetooth settings. Paired Reefora Drop devices then connect by themselves when they share no network. Files, clipboard, remote control, media keys, notifications and sound work over Bluetooth; the camera needs Wi-Fi. Choose Auto, Wi-Fi only or Bluetooth only per device under Paired devices.")}
         </li>
         <li>
           <b>{t('Phone hotspot')}</b>:{' '}
-          {t('start a hotspot on a phone and join it from the other devices. MeshDrop finds them as on any network; if it does not, add the device by its address (Send → Add a device).')}
+          {t('start a hotspot on a phone and join it from the other devices. Reefora Drop finds them as on any network; if it does not, add the device by its address (Send → Add a device).')}
         </li>
         <li>
           <b>{t('USB tethering')}</b>:{' '}
@@ -101,7 +101,7 @@ function NoWifiHelp({ android }: { android: boolean }) {
         {!android && (
           <li>
             {t(
-              'With "never use the phone\'s mobile data" on, this PC keeps its internet and DNS off a phone\'s hotspot that MeshDrop joined: MeshDrop works over it, nothing else does. A hotspot or tether you join yourself works as usual.',
+              'With "never use the phone\'s mobile data" on, this PC keeps its internet and DNS off a phone\'s hotspot that Reefora Drop joined: Reefora Drop works over it, nothing else does. A hotspot or tether you join yourself works as usual.',
             )}
           </li>
         )}
@@ -216,7 +216,7 @@ export function About() {
       <div className="about-hero">
         <span className="logo" aria-hidden="true" />
         <div>
-          <p className="about-name">MeshDrop</p>
+          <p className="about-name">Reefora Drop</p>
           <p className="muted">{t('Developed by Md. Hafijur Rahman')}</p>
         </div>
         <span className="about-version">{__APP_VERSION__}</span>
@@ -270,7 +270,7 @@ export function GeneralPage({ state, run }: PageProps) {
   return (
     <SectionedPage sections={sections}>
       {perms && (
-        <Group title={mark('Permissions')} hint={t('What MeshDrop needs from the system. Anything amber still needs you.')}>
+        <Group title={mark('Permissions')} hint={t('What Reefora Drop needs from the system. Anything amber still needs you.')}>
           <PermissionRows state={state} run={run} inSettings />
         </Group>
       )}
@@ -284,7 +284,7 @@ export function GeneralPage({ state, run }: PageProps) {
       </Group>
       {!android && (
         <Group title={mark('Start-up')}>
-          <SettingSwitch k="autostart" label={mark('Start MeshDrop when I log in')} hint={t('So your devices can always reach this PC')} value={value} set={set} />
+          <SettingSwitch k="autostart" label={mark('Start Reefora Drop when I log in')} hint={t('So your devices can always reach this PC')} value={value} set={set} />
           <SettingSwitch k="startHidden" label={mark('Start in the tray (no window)')} value={value} set={set} />
           <SettingSwitch k="closeToTray" label={mark('Keep running in the tray when the window is closed')} hint={t('Closing the window does not stop receiving')} value={value} set={set} />
         </Group>
@@ -293,7 +293,7 @@ export function GeneralPage({ state, run }: PageProps) {
         <Group title={mark('Keyboard shortcut')}>
           <Row
             label={mark('Keyboard shortcut')}
-            hint={WINDOWS ? t('A shortcut that opens a small window to send what is on your clipboard (while MeshDrop runs, also in the tray).') : t('Adds a GNOME shortcut that opens a small window to send what is on your clipboard.')}
+            hint={WINDOWS ? t('A shortcut that opens a small window to send what is on your clipboard (while Reefora Drop runs, also in the tray).') : t('Adds a GNOME shortcut that opens a small window to send what is on your clipboard.')}
             stack
           >
             <span className="row">
@@ -343,7 +343,7 @@ export function GeneralPage({ state, run }: PageProps) {
           <div role="dialog" aria-modal="true" aria-labelledby="sc-title" className="modal">
             <h2 id="sc-title">{t('Add this shortcut?')}</h2>
             <p>
-              {WINDOWS ? t('MeshDrop will open “Send clipboard” when you press ') : t('GNOME will run “MeshDrop: send clipboard” when you press ')}<code>{keysLabel(binding)}</code>.{WINDOWS ? t(' It replaces the one set before.') : t(' Your other custom shortcuts stay as they are.')}
+              {WINDOWS ? t('Reefora Drop will open “Send clipboard” when you press ') : t('GNOME will run “Reefora Drop: send clipboard” when you press ')}<code>{keysLabel(binding)}</code>.{WINDOWS ? t(' It replaces the one set before.') : t(' Your other custom shortcuts stay as they are.')}
             </p>
             <div className="row">
               <button onClick={() => setConfirm(false)}>{t('Cancel')}</button>
@@ -511,7 +511,7 @@ export function NotificationsPage({ state, value, set, go }: { state: AppState; 
   };
   return (
     <>
-      <Group title={mark('MeshDrop')}>
+      <Group title={mark('Reefora Drop')}>
         <SettingSwitch k="notifications" label={mark('Show notifications')} hint={t('When files arrive or a device asks for something')} value={value} set={set} />
       </Group>
       <Group title={mark('Notifications from your phone')}>
@@ -613,7 +613,7 @@ export function NoWifiPage({ state, run, value, set }: PageProps & { value: S; s
       {(!android || state.noWifi) && (
         <Group title={mark('Hotspot')}>
           {!android && (
-            <SettingSwitch k="tetherNoData" label={mark("When MeshDrop joins a phone's hotspot, never use the phone's mobile data")} value={value} set={set} />
+            <SettingSwitch k="tetherNoData" label={mark("When Reefora Drop joins a phone's hotspot, never use the phone's mobile data")} value={value} set={set} />
           )}
           {state.noWifi && (
             <div className="sgroup-pad">

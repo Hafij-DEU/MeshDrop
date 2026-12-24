@@ -96,9 +96,9 @@ export function DeviceFiles({ state, run }: { state: AppState; run: Run }) {
     const how = await run(() => window.meshdrop.fsOpenApp!(device.deviceId));
     setNote(
       how === 'none'
-        ? t('Harbor Files is not installed. Use the list below, or get Harbor Files from App Hub.')
+        ? t('Reefora Files is not installed. Use the list below, or get Reefora Files from Reefora Hub.')
         : how === 'old'
-          ? t('Update Harbor Files to open devices from MeshDrop. Until then, use the list below.')
+          ? t('Update Reefora Files to open devices from Reefora Drop. Until then, use the list below.')
           : '',
     );
   };
@@ -236,8 +236,8 @@ export function DeviceFiles({ state, run }: { state: AppState; run: Run }) {
               {t('Copy files here')}
             </button>
             {window.meshdrop.fsOpenApp && (
-              <button onClick={() => void openApp()} title={t('Open in Harbor Files (or the file manager when it is not installed)')}>
-                {t('Open in Harbor Files')}
+              <button onClick={() => void openApp()} title={t('Open in Reefora Files (or the file manager when it is not installed)')}>
+                {t('Open in Reefora Files')}
               </button>
             )}
             <div className="gdrive-view-toggle" role="group" aria-label="View mode">

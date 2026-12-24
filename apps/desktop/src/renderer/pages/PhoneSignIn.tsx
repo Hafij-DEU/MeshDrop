@@ -36,10 +36,10 @@ export function PhoneSignIn({ run }: { run: Run }) {
     <Group>
       <p>{android
         ? t('Pair with an Ubuntu PC to receive its sign-in notification. Tap it and confirm with your fingerprint.')
-        : t('At the Ubuntu sign-in screen, MeshDrop sends a notification to your paired phone when both devices are on the same network. Approve it on your phone to sign in. If automatic sign-in is off, select your Ubuntu account after approval.')}</p>
+        : t('At the Ubuntu sign-in screen, Reefora Drop sends a notification to your paired phone when both devices are on the same network. Approve it on your phone to sign in. If automatic sign-in is off, select your Ubuntu account after approval.')}</p>
       <p className="muted">{t('Your Ubuntu password is always available. A disk-encryption prompt during boot comes first.')}</p>
       {status && !status.available && (
-        <p>{android ? t('Phone sign-in requires Android 11 or newer.') : t('Install the MeshDrop Ubuntu package on a PC using GNOME to set up phone sign-in.')}</p>
+        <p>{android ? t('Phone sign-in requires Android 11 or newer.') : t('Install the Reefora Drop Ubuntu package on a PC using GNOME to set up phone sign-in.')}</p>
       )}
       {status?.available && (
         <div className="row">
@@ -102,7 +102,7 @@ export function PhoneSignIn({ run }: { run: Run }) {
       )}
       {invite && (
         <div>
-          <p>{t('Open Phone sign-in in MeshDrop on your phone, then scan this code within three minutes.')}</p>
+          <p>{t('Open Phone sign-in in Reefora Drop on your phone, then scan this code within three minutes.')}</p>
           <img className="qr" width={210} height={210} alt={t('Phone sign-in pairing code')}
             src={`data:image/svg+xml;base64,${btoa(invite.qrSvg)}`} />
         </div>

@@ -39,7 +39,7 @@ public final class DeviceFilesAccessActivity extends Activity {
         }
         new AlertDialog.Builder(this)
                 .setTitle(Tr.t("Let {app} open your devices' files?", "app", String.valueOf(label)))
-                .setMessage(Tr.t("{app} can then open the files of your paired PCs and phones through MeshDrop. You can stop it in MeshDrop's settings.", "app", String.valueOf(label)))
+                .setMessage(Tr.t("{app} can then open the files of your paired PCs and phones through Reefora Drop. You can stop it in Reefora Drop's settings.", "app", String.valueOf(label)))
                 .setPositiveButton(Tr.t("Allow"), (d, w) -> {
                     Set<String> s = new HashSet<>(sp.getStringSet("allowed", new HashSet<>()));
                     s.add(caller);

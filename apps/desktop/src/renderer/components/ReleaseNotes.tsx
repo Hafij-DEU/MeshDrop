@@ -24,6 +24,10 @@ function atOrBefore(a: string, b: string): boolean {
 // Newest first. Every nightly adds its entry here together with its What's new entry below.
 const pageChanges: readonly { version: string; changes: readonly PageChange[] }[] = [
   {
+    version: '0.14.0',
+    changes: [],
+  },
+  {
     version: '0.13.7',
     changes: [],
   },
@@ -573,6 +577,16 @@ const pageChanges: readonly { version: string; changes: readonly PageChange[] }[
 ];
 
 const releases = [
+  {
+    version: '0.14.0',
+    date: '2026-12-24',
+    features: [],
+    items: [
+      ['New', 'MeshDrop is now called Reefora Drop, and its icon has a small coral. It is the same app: your settings, paired devices, files and Google Drive sign-in stay as they are.'],
+      ['Improved', 'Devices that still have MeshDrop keep working with Reefora Drop. Received files still go to the MeshDrop folder in Downloads.'],
+      ['Improved', 'Harbor Files and App Hub are called Reefora Files and Reefora Hub here, their new names.'],
+    ],
+  },
   {
     version: '0.13.7',
     date: '2026-12-24',

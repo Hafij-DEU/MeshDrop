@@ -80,7 +80,7 @@ export function PermissionRows({ state, run, inSettings }: { state: AppState; ru
     return (
       <>
         {(state.keepAlive?.steps ?? []).map((s) => (
-          <Row key={s.id} label={s.label} find={`perm:${s.id}`} hint={s.id === 'battery' || s.id === 'battery-saver' ? t('So the phone does not stop MeshDrop in the background') : undefined}>
+          <Row key={s.id} label={s.label} find={`perm:${s.id}`} hint={s.id === 'battery' || s.id === 'battery-saver' ? t('So the phone does not stop Reefora Drop in the background') : undefined}>
             <Chip ok={!!s.done} />
             {!s.done && api.keepAliveAction && <button className="primary" onClick={act(s.id)}>{t('Allow')}</button>}
           </Row>
@@ -138,7 +138,7 @@ export function PermissionRows({ state, run, inSettings }: { state: AppState; ru
       )}
       {!inSettings && (
       <>
-      <Row label={mark('Start MeshDrop when I log in')} hint={t('So your devices can always reach this PC')} asLabel>
+      <Row label={mark('Start Reefora Drop when I log in')} hint={t('So your devices can always reach this PC')} asLabel>
         <Switch checked={value.autostart} onChange={(on) => set({ autostart: on })} />
       </Row>
       <Row label={mark('Show notifications')} hint={t('When files arrive or a device asks for something')} asLabel>
@@ -176,8 +176,8 @@ export function Setup({ state, run, onDone }: { state: AppState; run: Run; onDon
     <div className="setup">
       <div className="setup-box">
         <span className="logo setup-logo" aria-hidden="true" />
-        <h1>{t('Set up MeshDrop')}</h1>
-        <p className="muted">{t('Give MeshDrop what it needs now, so nothing stops it later.')}</p>
+        <h1>{t('Set up Reefora Drop')}</h1>
+        <p className="muted">{t('Give Reefora Drop what it needs now, so nothing stops it later.')}</p>
         <div className="sgroup-card">
           <Row label={mark('Language')}>
             <LanguageSelect />

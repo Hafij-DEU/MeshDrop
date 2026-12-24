@@ -70,13 +70,13 @@ final class MediaCast {
         if (ctx.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED) return;
         Activity a = MainActivity.current; // FrontActivity asks on its own before it starts anything
         if (a != null) a.runOnUiThread(() -> a.requestPermissions(new String[] {perm}, 11));
-        throw new IOException("Allow MeshDrop to use the " + what + ", then tap again.");
+        throw new IOException("Allow Reefora Drop to use the " + what + ", then tap again.");
     }
 
     void starting(String kind) throws IOException {
         if (kind.equals("camera")) need(Manifest.permission.CAMERA, "camera");
         if (kind.equals("mic") || kind.equals("sound")) need(Manifest.permission.RECORD_AUDIO, kind.equals("mic") ? "microphone" : "phone's sound (Android files it under the microphone)");
-        if (!kind.equals("audio") && !MainActivity.resumed && FrontActivity.shown == null) throw new IOException("Open MeshDrop on the phone to start the camera, microphone or sound.");
+        if (!kind.equals("audio") && !MainActivity.resumed && FrontActivity.shown == null) throw new IOException("Open Reefora Drop on the phone to start the camera, microphone or sound.");
         Object[] answer = kind.equals("sound") ? askToCapture() : null;
         running.merge(kind, 1, Integer::sum);
         applyTypes();

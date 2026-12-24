@@ -202,7 +202,7 @@ export function fsRefused(status: number, code: string): Error {
           : code === 'denied'
             ? t('That device does not allow this.')
             : status === 400 || code === 'bad-message' || code === 'unknown'
-              ? t('Update MeshDrop on that device to open its files.')
+              ? t('Update Reefora Drop on that device to open its files.')
               : t('The device answered {status}.', { status: `${status}${code ? ` (${code})` : ''}` }),
   );
 }

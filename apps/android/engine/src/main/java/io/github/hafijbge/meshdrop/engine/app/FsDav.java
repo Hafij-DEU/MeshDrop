@@ -98,7 +98,7 @@ public final class FsDav {
         ServerSocket s = new ServerSocket();
         s.setReuseAddress(true);
         try {
-            s.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT)); // stable: Harbor Files keeps the address
+            s.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT)); // stable: Reefora Files keeps the address
         } catch (IOException busy) {
             s.close();
             s = new ServerSocket();

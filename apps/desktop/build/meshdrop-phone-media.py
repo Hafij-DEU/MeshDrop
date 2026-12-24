@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Expose MeshDrop phone playback as a local Linux media player."""
+"""Expose Reefora Drop phone playback as a local Linux media player."""
 
 from dataclasses import dataclass
 from hashlib import sha256
@@ -55,7 +55,7 @@ class Session:
 def root_properties(session):
     return {
         "CanQuit": False, "CanRaise": False, "HasTrackList": False,
-        "Identity": f"MeshDrop · {session.model}" if session else "MeshDrop Phone",
+        "Identity": f"Reefora Drop · {session.model}" if session else "Reefora Drop Phone",
         "DesktopEntry": "meshdrop", "SupportedUriSchemes": [], "SupportedMimeTypes": [],
     }
 
